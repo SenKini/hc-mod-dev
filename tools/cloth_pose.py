@@ -1,0 +1,327 @@
+# -*- coding: utf-8 -*-
+"""Skeleton / linear-blend-skinning helper: pose the HC rig offline.
+
+The path ids in body_skel.json cover every Transform in the bundle, so any bone name
+(cf_s_*, cf_j_*, cf_s_sk_*) can be posed here and the same transform is then applied to
+the body mesh and to the garment weights.
+
+usage as a library:
+    sk = Skeleton("work/geom/body_skel.json")
+    sk.set_pose({"cf_s_shoulder01_L": (axis, deg), ...})
+    Vp = sk.skin(weights, positions)
+
+CLI: python tools/cloth_pose.py <skel.json> [--pose name] --list
+"""
+import json
+import math
+import sys
+
+import numpy as np
+
+AXES = {"x": np.array([1.0, 0, 0]), "y": np.array([0, 1.0, 0]), "z": np.array([0, 0, 1.0])}
+
+
+def quat_to_mat(q):
+    x, y, z, w = q
+    n = math.sqrt(x * x + y * y + z * z + w * w) or 1.0
+    x, y, z, w = x / n, y / n, z / n, w / n
+    return np.array([
+        [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+        [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+        [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
+    ])
+
+
+def axis_angle_mat(axis, deg):
+    a = np.asarray(axis, dtype=np.float64)
+    a = a / (np.linalg.norm(a) or 1.0)
+    t = math.radians(deg)
+    c, s = math.cos(t), math.sin(t)
+    x, y, z = a
+    return np.array([
+        [c + x * x * (1 - c), x * y * (1 - c) - z * s, x * z * (1 - c) + y * s],
+        [y * x * (1 - c) + z * s, c + y * y * (1 - c), y * z * (1 - c) - x * s],
+        [z * x * (1 - c) - y * s, z * y * (1 - c) + x * s, c + z * z * (1 - c)],
+    ])
+
+
+class Skeleton:
+    def __init__(self, path, prefer_pids=None):
+        d = json.load(open(path, encoding="utf-8"))
+        self.path = path
+        self.by_pid = {int(k): v for k, v in d["transforms"].items()}
+        prefer = set(int(p) for p in (prefer_pids or []))
+        self.name_pid = {}
+        for pid, t in self.by_pid.items():
+            nm = t["name"]
+            if not nm or nm == "?":
+                continue
+            if nm not in self.name_pid or (pid in prefer and self.name_pid[nm] not in prefer):
+                self.name_pid[nm] = pid
+        self.rest_world = {}
+        self.rest_rot = {}
+        self.pose_rot = {}
+        self._compute_rest()
+
+    def merge(self, path, only_names=None):
+        """Add another bundle's transforms (e.g. the clothes prefab skeleton) so that
+        skirt bones (cf_s_sk_*) can be posed.  Only names not already known are taken."""
+        d = json.load(open(path, encoding="utf-8"))
+        other = {int(k): v for k, v in d["transforms"].items()}
+        only = set(only_names) if only_names else None
+        # keep entries whose name is wanted, plus all their ancestors
+        keep = set()
+        for pid, t in other.items():
+            if only is None or t["name"] in only:
+                cur = pid
+                while cur is not None and cur in other and cur not in keep:
+                    keep.add(cur)
+                    cur = other[cur]["father"]
+        remap = {}
+        for pid in keep:
+            new = pid
+            while new in self.by_pid:
+                new -= 2 ** 62
+            remap[pid] = new
+        added = 0
+        for pid in keep:
+            t = dict(other[pid])
+            new = remap[pid]
+            father = t["father"]
+            t["father"] = remap.get(father, father)
+            self.by_pid[new] = t
+            nm = t["name"]
+            if nm and nm != "?" and nm not in self.name_pid:
+                self.name_pid[nm] = new
+            added += 1
+        self.rest_world = {}
+        self.rest_rot = {}
+        self._compute_rest()
+        return added
+
+    def pose_from_rest(self, posed_rot):
+        pass
+
+    def _world(self, pid, cache, stack=None):
+        if pid in cache:
+            return cache[pid]
+        t = self.by_pid.get(pid)
+        if t is None:
+            cache[pid] = np.eye(4)
+            return cache[pid]
+        loc = np.eye(4)
+        loc[:3, :3] = quat_to_mat(t["rot"]) @ np.diag(t["scl"])
+        loc[:3, 3] = t["pos"]
+        father = t["father"]
+        if father is None or father not in self.by_pid:
+            cache[pid] = loc
+        else:
+            cache[pid] = self._world(father, cache) @ loc
+        return cache[pid]
+
+    def _compute_rest(self):
+        for pid in self.by_pid:
+            self._world(pid, self.rest_world)
+        for pid, m in self.rest_world.items():
+            self.rest_rot[pid] = m[:3, :3].copy()
+
+    # -- posing -------------------------------------------------------------
+    def clear_pose(self):
+        self.pose_rot = {}
+
+    def set_anchors(self, pids):
+        """pids of the bones a mesh is actually bound to.  Used to pick, among the many
+        same-named Transform copies in a bundle, the one that drives those bones."""
+        self.anchor_score = {}
+        for pid in pids or []:
+            cur, guard = pid, 0
+            while cur is not None and guard < 64:
+                self.anchor_score[cur] = self.anchor_score.get(cur, 0) + 1
+                t = self.by_pid.get(cur)
+                cur = t["father"] if t else None
+                guard += 1
+
+    def pid_for(self, bone):
+        cands = [pid for pid, t in self.by_pid.items() if t["name"] == bone]
+        if not cands:
+            raise KeyError("bone not found: " + bone)
+        if self.anchor_score:
+            cands.sort(key=lambda p: -self.anchor_score.get(p, 0))
+        return cands[0]
+
+    def rotate(self, bone, axis, deg):
+        pid = self.pid_for(bone)
+        if isinstance(axis, str):
+            axis = AXES[axis]
+        R = axis_angle_mat(axis, deg)
+        prev = self.pose_rot.get(pid, np.eye(3))
+        self.pose_rot[pid] = R @ prev
+
+    def set_pose(self, spec):
+        """spec: {bone: (axis, deg)} or {bone: [(axis,deg), ...]}"""
+        self.clear_pose()
+        for bone, val in (spec or {}).items():
+            if isinstance(val, tuple) and len(val) == 2 and not isinstance(val[0], (list, tuple)):
+                self.rotate(bone, val[0], val[1])
+            else:
+                for ax, dg in val:
+                    self.rotate(bone, ax, dg)
+
+    def posed_world(self):
+        """World matrices with the pose applied.  A bone's extra rotation is applied
+        about its own head in world space, and inherited by its children."""
+        cache = {}
+
+        def w(pid, depth=0):
+            if pid in cache:
+                return cache[pid]
+            t = self.by_pid.get(pid)
+            if t is None:
+                cache[pid] = np.eye(4)
+                return cache[pid]
+            loc = np.eye(4)
+            loc[:3, :3] = quat_to_mat(t["rot"]) @ np.diag(t["scl"])
+            loc[:3, 3] = t["pos"]
+            father = t["father"]
+            base = (w(father, depth + 1) @ loc) if (father is not None and father in self.by_pid) else loc
+            R = self.pose_rot.get(pid)
+            if R is not None:
+                head = self.rest_world[pid][:3, 3]
+                T = np.eye(4)
+                T[:3, 3] = head
+                Ti = np.eye(4)
+                Ti[:3, 3] = -head
+                Rm = np.eye(4)
+                Rm[:3, :3] = R
+                base = T @ Rm @ Ti @ base
+            cache[pid] = base
+            return base
+
+        for pid in self.by_pid:
+            w(pid)
+        return cache
+
+    # -- skinning -----------------------------------------------------------
+    def skin_matrices(self, bone_names, posed=None):
+        posed = posed or self.posed_world()
+        out = []
+        for nm in bone_names:
+            pid = self.name_pid.get(nm)
+            if pid is None:
+                out.append(None)
+                continue
+            out.append(posed[pid] @ np.linalg.inv(self.rest_world[pid]))
+        return out
+
+    def skin_indexed(self, V, W, I, bones, posed=None):
+        """Game-style skinning: W,(n,4) weights; I,(n,4) indices into `bones`."""
+        M = self.skin_matrices(bones, posed)
+        nb = len(bones)
+        Mm = np.tile(np.eye(4), (nb + 1, 1, 1))
+        for k in range(nb):
+            if M[k] is not None:
+                Mm[k] = M[k]
+        Ii = np.asarray(I, dtype=np.int64).copy()
+        Ii[(Ii < 0) | (Ii >= nb)] = nb
+        Vh = np.concatenate([np.asarray(V, float), np.ones((len(V), 1))], axis=1)
+        acc = np.zeros((len(V), 4))
+        tot = np.zeros(len(V))
+        for k in range(W.shape[1]):
+            w = np.asarray(W[:, k], float)
+            sel = w > 1e-6
+            if not np.any(sel):
+                continue
+            mat = Mm[Ii[sel, k]]
+            pts = np.einsum("ni,nij->nj", Vh[sel], mat.transpose(0, 2, 1))
+            acc[sel] += pts * w[sel, None]
+            tot[sel] += w[sel]
+        bad = tot < 1e-6
+        if np.any(bad):
+            acc[bad] = Vh[bad]
+        return acc[:, :3] / np.where(tot < 1e-6, 1.0, tot)[:, None]
+
+    def skin_named(self, V, weights4, posed=None):
+        """weights4: list of [ [w, boneName], ... ] per vertex (as in fit json)."""
+        names = sorted({nm for ws in weights4 for _, nm in ws if nm})
+        idx = {nm: i for i, nm in enumerate(names)}
+        W = np.zeros((len(weights4), 4))
+        I = np.zeros((len(weights4), 4), dtype=np.int64)
+        for v, ws in enumerate(weights4):
+            for k, (w, nm) in enumerate(ws[:4]):
+                W[v, k] = float(w)
+                I[v, k] = idx.get(nm, -1)
+        return self.skin_indexed(V, W, I, names, posed)
+
+
+POSE_PRESETS = {
+    "tpose": {},
+    "apose": {
+        "cf_j_shoulder_L": ("z", 12), "cf_j_shoulder_R": ("z", -12),
+        "cf_j_arm00_L": ("z", 28), "cf_j_arm00_R": ("z", -28),
+    },
+    "arms_fwd": {
+        "cf_j_arm00_L": ("y", 45), "cf_j_arm00_R": ("y", -45),
+        "cf_j_forearm01_L": ("y", 25), "cf_j_forearm01_R": ("y", -25),
+    },
+    "arms_up": {
+        "cf_j_arm00_L": ("z", -70), "cf_j_arm00_R": ("z", 70),
+        "cf_j_forearm01_L": ("z", -20), "cf_j_forearm01_R": ("z", 20),
+    },
+    "bend_fwd": {
+        "cf_j_spine01": ("x", 20), "cf_j_spine02": ("x", 14), "cf_j_neck": ("x", -12),
+        "cf_j_arm00_L": ("z", 30), "cf_j_arm00_R": ("z", -30),
+    },
+    "bend_side": {
+        "cf_j_spine01": ("z", 16), "cf_j_spine02": ("z", 12),
+    },
+    "twist": {
+        "cf_j_waist01": ("y", 28), "cf_j_spine02": ("y", 16),
+    },
+    "legs_split": {
+        "cf_j_thigh00_L": ("z", -24), "cf_j_thigh00_R": ("z", 24),
+        "cf_j_leg01_L": ("x", 20), "cf_j_leg01_R": ("x", -20),
+    },
+    "sit": {
+        "cf_j_thigh00_L": ("x", 85), "cf_j_thigh00_R": ("x", 85),
+        "cf_j_leg01_L": ("x", -85), "cf_j_leg01_R": ("x", -85),
+        "cf_j_spine01": ("x", 6),
+    },
+    "walk": {
+        "cf_j_thigh00_L": ("x", 30), "cf_j_thigh00_R": ("x", -26),
+        "cf_j_leg01_L": ("x", -24), "cf_j_leg01_R": ("x", 8),
+        "cf_j_arm00_L": ("y", 22), "cf_j_arm00_R": ("y", -16),
+        "cf_j_spine02": ("y", 6),
+    },
+    "crouch": {
+        "cf_j_thigh00_L": ("x", 60), "cf_j_thigh00_R": ("x", 60),
+        "cf_j_leg01_L": ("x", -95), "cf_j_leg01_R": ("x", -95),
+        "cf_j_spine01": ("x", 22),
+    },
+}
+
+
+if __name__ == "__main__":
+    sk = Skeleton(sys.argv[1])
+    if "--list" in sys.argv:
+        print("bones (%d transforms, %d named):" % (len(sk.by_pid), len(sk.name_pid)))
+        for nm in sorted(sk.name_pid)[:200]:
+            print("  ", nm)
+    if "--pose" in sys.argv:
+        name = sys.argv[sys.argv.index("--pose") + 1]
+        sk.set_pose(POSE_PRESETS[name])
+        W = sk.posed_world()
+        for probe in ("cf_s_thigh02_L", "cf_s_leg02_L", "cf_s_spine03", "cf_s_hand_L"):
+            pid = sk.name_pid.get(probe)
+            if pid is None:
+                continue
+            print("POSE %-9s %-14s head rest %s -> posed %s" % (
+                name, probe,
+                np.round(sk.rest_world[pid][:3, 3], 4), np.round(W[pid][:3, 3], 4)))
+    if "--skin-test" in sys.argv:
+        npz = sys.argv[sys.argv.index("--skin-test") + 1]
+        d = np.load(npz, allow_pickle=True)
+        V = d["positions"].astype(float)
+        Wt = d["weights"].astype(float)
+        I = d["bone_indices"].astype(int)
+        names = sk.raw_bones if hasattr(sk, "raw_bones") else None
+        print("SKIN> bones needed from caller")

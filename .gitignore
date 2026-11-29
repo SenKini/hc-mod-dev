@@ -1,0 +1,12 @@
+# 中间产物
+work/
+probe/
+*.bak
+*_bak0_unity3d
+*.blend1
+__pycache__/
+tools/_*.py
+tools/bin/
+
+# 交付压缩包（按需现场打）
+dist/*.zip

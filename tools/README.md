@@ -1,0 +1,100 @@
+# tools/ 说明（服装线）
+
+只保留服装制作**当前在用**的脚本 + `ab/`（打包与写网格核心）。完整用途与命令见 [`docs/02-工具链与环境.md`](../docs/02-工具链与环境.md)，流程见 [`docs/08-流程-服装.md`](../docs/08-流程-服装.md)。
+
+## 取证 / 查看
+
+| 脚本 | 作用 |
+| --- | --- |
+| `geom_dump.py list\|dump` | 查 bundle 内容；把某网格导出成 npz（顶点/法线/UV/权重/三角形）。**任何离线分析前先 dump**；多段顶点流（发型）也能解，维度按 offset **分 stream** 反推 |
+| `skel_dump.py <bundle> <mesh> <out.json>` | 导出骨架 rest 变换（每个 Transform 的局部 pos/rot/scale + father）与某网格的 SMR 骨序（Unity 四元数是 x,y,z,w） |
+| `blend_geom_export.py` | Blender 无头：`.blend` 任一 obj → 同格式 npz（世界坐标、按材质记 tri_mat），基线/视图工具的源侧输入 |
+| `probe_cloth.py list\|bundle` | 解列表行（ChaListData）/ 丢包内 GameObject、SMR、材质、贴图 |
+| `probe_cloth2.py <bundle> <prefab>` | 按 prefab 名打印对象树 + `ChaClothesComponent` 字段 + 每个 SMR 的网格/通道/材质 |
+| `probe_cloth_bones.py <bundle>` | 逐 SMR 打印顶点数 / 骨骼数 / 顶点通道（选模板第一步） |
+| `probe_cloth_mat.py <bundle>` | 材质贴图槽 → 实际 Texture2D 名（查主图是哪张） |
+| `hc_inventory.py co_top\|co_bot` | 全库统计：每个 AB 里有哪些条目、包多大 |
+| `cloth_template_score.py` | 选模板评分器：结构硬门槛 + 纵向覆盖 + 轮廓距离 → 0~100 分与 JSON 快照 |
+
+## 基线（s/A/t）
+
+| 脚本 | 作用 |
+| --- | --- |
+| `baseline_solve.py` | 配对点/测量 → 闭式相似变换 `s·A+t`（`A` 由轴/手性先验 24 选 1）；`--loo` 留一法、`--measure` 用距离比定 `s`、4×4 矩阵落盘；自由拟合与先验差 >5° 会告警 |
+| `joint_read.py` | 关节三读数（npz+skel）：骨点 rest head / 权重区域质心 / 父子骨混叠带质心 |
+| `joint_read_blend.py` | 同上，Blender 侧：armature 骨点 + 顶点组质心 |
+| `baseline_validate.py` | 源件按 `s·A+t` 变换后逐顶点算到素体的有符号距离（陷入率/最深/中位间隙），给定高度出截面表 |
+| `baseline_view.py` | 同一变换后在素体上出正交三视图；`--zoom` 局部放大、`--ref` A/B 对照 |
+| `fit_view.py` | `baseline_view.py` 的渲染依赖（正交软件光栅 + 相机旋转） |
+
+## 拟合与构建
+
+| 脚本 | 作用 |
+| --- | --- |
+| `cloth_src_export.py` | Blender 无头：`.blend` → 三角形 + UV + 世界坐标顶点 JSON（含 tri_mat / 连通块 / 贴图） |
+| `geom_npz_to_fit.py` | `geom_dump` 的 npz → `hc_write_mesh` 的 fit json（带骨骼名） |
+| `cloth_align.py` | 对齐：均匀 `s` + 平移 `t`，损失只由穿透驱动（`--w-float 0 --w-prior 0`） |
+| `cloth_register_bottom.py` | 内裤确定性配准：角色尺度 + 腰口高度 + 深度中心（不跑优化器） |
+| `cloth_deform.py` | 分件修复：焊接重合顶点 → 三线性笼格 → 解 Laplacian 位移场；`--only`/`--apply-only` 只动真穿模件，`--rigid`/`--cyl*`/`--shift`/`--polish` 等算子 |
+| `cloth_fix.py` | 细分、三角形级弦切/poke、凹面搭桥与硬投影收尾 |
+| `cloth_chord.py` | 弦切回推：顶点读数全 0 但凹面大三角形跨过体面时，采样三角形内部并沿法向推回 |
+| `cloth_snap.py` | 悬空件回贴 + 端头回接 + 层叠让位（`--rejoin --to`、`--over --over-gap`） |
+| `cloth_weights.py` | 身体最近三角形重心插值 + 裙骨程序化权重 |
+| `hcmesh.py` | 几何基座：有符号距离、反向射线、光栅化、连通块、UV 采样 |
+| `cloth_build.py` | 按 fit json 写多槽网格 + 塌陷多余槽 + 换贴图 + 改 AB 名 |
+| `hc_cloth_list.py` | 生成服装列表行；改写 MainAB + 4 个贴图 AB 列；`--no-mask` 置零 BodyMask/BraMask |
+| `build_thumb_bundle.py` / `thumb_icon.py` | 生成缩略图 bundle / 把 PNG 写进已有 bundle（内联 RGBA32） |
+
+## 手套线
+
+| 脚本 | 作用 |
+| --- | --- |
+| `glove_src_parts.py` | 按**连通块**把源 `手套` 材质拆出来摆到游戏空间（每侧用各自 `t`，**不镜像**）。`--comp 3,4` 是左手喇叭袖口，`--comp 0,1,2,5,6,7` 是右手全长手套 |
+| `glove_sock.py` | 手部覆盖件：取体表 `\|x\|>x0` 的三角面沿法线外推成贴皮壳，UV/材质从 donor 手套最近的布面投影。`--sides R` 只做右手。**内置 `weld_groups`**：素体的贴图接缝是位置重合、索引不同的两份顶点，不归一就会被外推开 1–2 mm（掌缘横向那道缝） |
+| `glove_refine.py` | 线性 1→4 细分（UV 中点插值、材质 id 下传）。**硬表面小件（袖口/护腕/扣具）做 band 之前要先细分**：`band` 只推顶点，大三角形会从皮肤鼓起处弦切过去，顶点全在皮外也照样穿模 |
+| `glove_band.py` | 硬挺小件（袖口/腕带）的局部外推：只把穿透顶点沿体表法向推出去、位移在件内平滑；**不**做径向放大（会把翻片撑离手腕）。结尾有 `collapse_groups`，防止把输入件里的接缝重新拉开 |
+| `glove_pack.py` | 装入：贴皮壳 → `hc_write_mesh` 的 fit json。权重 = 体表最近三角形重心插值后映射到模板 52 骨；UV1 取模板自己的小窗（不填 UV0） |
+| `glove_hands.py` | 验收：双手同机位渲染 + 逐像素露皮/穿透 + 镜像自检（**镜像一致不算验证**，见 docs/15 §5） |
+| `glove_view.py` | 从**打包后的 bundle** 读回网格、用包内贴图按 UV 采样出图——离线最接近游戏内观感的一张 |
+
+> 源手套**左右不同款**（右手全长手套、左手仅喇叭袖口），完整证据见 `docs/14-手套mod可行性审视.md` §12。
+> 已删除的旧线（逐指重定向 `glove_digits/repair/tips/fit`、径向放大 `glove_cuff`、开口边下摆 `glove_hem`、诊断 `glove_inflate/liner/seam/punch`）于 2026-11-22 随过程文件清理移除；它们为什么被弃用，结论保留在 docs/15 §12 的反模式清单里。
+
+## 饰品线（刚性件，见 docs/16）
+
+| 脚本 | 作用 |
+| --- | --- |
+| `acc_place_mask.py` | 头部件摆位三段：源头部→游戏面部平移配准（固定轴先验 + 角色尺度）→ 相对位姿归一到源件 → 最小间隙归一到源件；输出**挂点局部**坐标 |
+| `acc_place_body.py` | 身体件摆位：直接套服装线标定的 `s/t`（或给源/游戏骨锚点），出挂点局部坐标；`--body` 会报世界空间的间隙/穿透 |
+| `acc_bake_tex.py` | 把配件 UV 覆盖的图集逐三角形重采样成独立贴图（边距 + 膨胀），UV 重映射到 [0,1]；**v 要按 `y=(1-v)·H` 翻**；`--repack` 按 UV 岛密排（覆盖率 4%→30% 级别），`--fill-bg` 用最近岛色铺满背景 |
+| `acc_write_mesh.py` | 写饰品网格：通道语义显式声明、维度按 offset 反推、**清空 `m_StreamData` 改内联**、按模板节点链换算坐标。**不要用 `hc_write_mesh.py`**（它按服装的通道序号取数） |
+| `acc_attach_tex.py` | 把烘焙好的 PNG **就地替换**指定的贴图槽（默认 `_Main_texture`，`--prop` 可换 `_Main_color_mask` 等），强制 `m_TextureFormat=4`（RGBA32，绕开 DXT 编码器）；模板包里有多件时用 `--material` 点名 |
+| `acc_flat_material.py` | 把材质改成「贴图直通」：`_Main_color_01..04`/`_Sub_color_*` 全白、`_Matcaponoff=0`、`_Shadow_power=0.5`。HC 服装的颜色本来由颜色槽乘出来，塞彩色图后会被二次上色压黑（见 docs/16 §12.6） |
+| `acc_icon.py` | 出 128² 缩略图：按 UV 采样包内贴图渲染、按像素包围盒居中裁切；`--sheet 'y,p;y,p;...'` 先拼候选视角挑；带 cull 渲染，节点有旋转的件要给 `--node-rot` |
+| `acc_rebrand.py` | 给饰品包换身份：内部 `AssetBundle.m_Name` / `m_AssetBundleName`、`m_Container` 资源路径、prefab 名（= 列表行 MainData），并把 `defColor01..04` 抹白。两个 mod 抄同一个原版包时内部名会撞，后加载的直接失败（选得中、无模型） |
+| `acc_cab.py` | 换包内 **SerializedFile 的 CAB 名**。改 `m_Name` 不算改身份——Unity 用 CAB 判"是否同一个包"，同源复制的包 CAB 一字不差，第二个 `LoadFromFile` 直接失败（`another AssetBundle with the same files is already loaded`）。新旧名等长，保存后对整份字节替换，连带修 `m_StreamData.path` 里的 `archive:/CAB-*/…resS` |
+| `acc_check_set.py` | 扫整套包（主包 / 缩略图 / 列表包）报 **CAB 名与 AB 名的唯一性**、提示"内部名还是模板名"，并做**顶点流布局门禁**：按 `m_Channels` 声明推导的 stride/总长必须等于 `m_DataSize`，蒙皮件再查权重和 ∈[0.999,1.001] 与骨索引 < SMR 骨数。装机前的必跑项，`RESULT PASS` 才装 |
+| `acc_rig_skirt.py` | 把布片蒙到**原版配件自带的物理骨链**上（配件不能绑素体 `cf_j_sk_*`）：换顶点/UV/索引、按「列 × 层」生成权重、重烘 bindpose、归零摆位节点、重写 `rendNormal`。⚠️ 骨架**不动**，只适用于骨链本来就包得住网格的窄布片（披风/单侧裙摆）；环绕式裙片会被塌到中轴根骨、动起来撕开 |
+| `acc_rig_skirt2.py` | 同上，但**允许搬骨**：把模板链路按「每层裙片在弧上的分位质心」重新落位、逐级反算 local position，再烘 bindpose。`--mode single`（默认）只用一条链纵向 5 层——同一高度只有一根骨，跨链边恒为 0，结构上不可能撕裂；`--mode fan` 三列扇形，横向贴合但同层骨距 0.5 m，摆幅不一致就撕。⚠️ `--uv-from` 不能省（place json 的 uv0 全是 0） |
+| `acc_prune_dup.py` | 清掉包里不属于我们的渲染物：① root 子树之外的第二套 prefab（SMR `m_Enabled=0`、`ChaAccessoryComponent.rendNormal=[]`）；② **所有模板特效**（`ParticleSystem`/`TrailRenderer`/`LineRenderer` 所在 GameObject `m_IsActive=0`，粒子再 `playOnAwake/looping=0`）。⚠️ 模板的特效挂在会被搬动的骨上，不关就会从裙摆下方喷雾（`docs/16 §12.10`）。`--fx-only` 只做第 ② 项，刚性件用它 |
+| `acc_skirt_scan.py` | 扫原版库：每个带 DynamicBone 的蒙皮件报顶点数 / 骨数 / DB 数 / 骨链包围盒 / **顶点到主骨距离的 p50·p95·max**。选骨骼模板前先跑它，别凭"看着像"挑 |
+| `acc_pose_check.py` | 用 Unity 的蒙皮公式 `p' = Σ w·(M·B)·p` 验"骨头动了网格跟不跟"：先报**顶点到主骨距离**（>0.20 m 会告警——静止偏差为 0 也可能已经塌了），再报静止偏差，再转指定的骨若干度报位移分布。`--prefab` 过滤共用同一 mesh 的另一个 prefab。**顶点流布局从 `m_Channels` 推导、不硬编码 stride**——写死过一次 UV 的字节数，结果写入器与校验器一起错、离线全绿（`docs/16 §12.9`） |
+| `acc_view.py` | 从 bundle 读回网格 + 用包内贴图按 UV 采样渲染五视图；`--extra 'hair_f.npz:4a2b33,...'` 可把头发等参照件画在配件之下，用来看互穿；`--center/--dist/--node-rot` 给身体件用 |
+| `verify_acc.py` | 饰品三件套验收（包/网格/贴图绑定/清单行/缩略图），默认读游戏目录；模板包里有多件时必须 `--mesh` 点名 |
+
+> 饰品的网格没有骨骼、顶点在外置 `.resS` 流里、通道里没有 tangent——这三条让它和服装线工具不通用，
+> 具体坑与判据见 `docs/16-饰品mod.md`。配件的互穿验收仍用 `cloth_pair.py`（见 docs/16 §13）。
+
+## 验收
+
+| 脚本 | 作用 |
+| --- | --- |
+| `cloth_verify.py` | **通用检验入口**：`prepare` 缓存素体+骨架；`check --bundle <任意服装包>` 自动发现槽位/材质/权重并跑五类缺陷，输出 HARD/REVIEW/PASS + JSON |
+| `cloth_check.py` | 五类缺陷 × 多姿势（陷入/浮空/像素穿模/变形/分裂），JSON + 热力渲染；`--auto-float` |
+| `cloth_report.py` | 按材质验收表，`--align` 把基准换到对齐后的源网格 |
+| `cloth_pair.py` | 两件服装三角形相交 + 里层露头顶点，`PASS/FAIL` + JSON |
+| `cloth_pose.py` / `cloth_preview.py` | 骨架 LBS 摆姿 / 透视渲染（材质色、热力、贴图） |
+
+## ab/
+
+打包与写网格核心，仅 4 个：`hc_package.py`（抽包/打包，`cloth_build`/`hc_cloth_list` 走它）、`hc_write_mesh.py`（写网格，`cloth_build` 走它）、`hc_list.py`（列表数据结构，被 `hc_package`/`hc_cloth_list`/`hc_inventory`/`probe_cloth` import）、`hc_validate_bundle.py`（打包后校验 AB 结构，防启动崩溃）。
