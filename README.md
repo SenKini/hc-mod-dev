@@ -2,7 +2,7 @@
 
 把 Blender（MMD）花火服装与头发做成 HoneyCome 可用 MOD 的可复现工作区。交付件：
 `dist/Sparkle_Cloth/`（上衣 + 内裤 + 手套 + 四件饰品：面具 / 发带 / 后裙 / 腰饰）、
-`dist/Sparkle_Hair/`（前发 + 后发）。
+`dist/Sparkle_Hair/`（前发 + 后发）、`dist/HC_Heelz/`（高跟鞋插件）。
 
 - 目标游戏：`D:\game_copy\HC`（v2.0.7 整合包，Unity 2021.3.14f1 / IL2CPP / BepInEx 6，无 Sideloader ⇒ 走 hardmod）。
 - 源素材：`blender\花火1.0_Tpose_上衣.blend`、`花火1.0_Tpose_内裤.blend`、`花火1.0_Tpose_头发.blend`。
@@ -100,6 +100,19 @@ $py = 'C:\Users\SenKini\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\pytho
 `tools/hc_cc.py`（界面模型与校验）· `tools/hc_ops.py`（命令入口）· `tools/hc_shot.py`（核对截屏）。
 偏移补偿与实测行位缓存在 `assets/ui/`。
 
+## 高跟鞋插件
+
+`dist/HC_Heelz/` 是 HC 的高跟鞋插件：穿带跟的鞋时按预设抬高 `cf_n_height`、旋转
+`cf_j_foot_L/R` 与 `cf_j_toes_L/R`，换鞋/脱鞋后恢复原版。内置原版 `o_shoes_pumps00`
+预设（0.05 m / 25° / 15°），`H` 键开 GUI，`Edit Mode` 调参、`Save Config` 存当前鞋。
+
+```powershell
+# 安装：把 dist/HC_Heelz/BepInEx 覆盖到游戏根目录
+Copy-Item 'dist\HC_Heelz\BepInEx' 'D:\game_copy\HC\' -Recurse -Force
+```
+
+实现、HC 适配的三个时序问题与实机验收见 [23](docs/23-高跟鞋插件-实现与验证.md)。
+
 ## 文档
 
 | 文档 | 内容 |
@@ -118,5 +131,8 @@ $py = 'C:\Users\SenKini\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\pytho
 | [19-头发mod](docs/19-头发mod.md) | **逐件日志（头发）**：为什么走 cloth 直通材质、坐标与尺度、双马尾姿势怎么修、摆位读数、打包模板的硬条件与 UnityPy 三次静默丢改动、裁包后重建 preload 表（死 pathID = 点选闪退）、列表行与 CAB 唯一性、交付门禁 |
 | [02-工具链与环境](docs/02-工具链与环境.md) | 本机环境与 `tools/` 工具地图 |
 | [21-女角色创建界面操作脚本方案](docs/21-女角色创建界面操作脚本方案.md) | 捏人界面的脚本化：坐标模型、点击偏移三层成因与自校准、逐动作校验、手册动作到命令的对照表 |
+| [22-高跟鞋插件-外部调研](docs/22-高跟鞋插件-外部调研.md) | KK/KKS 高跟原理、HC 插件栈、Swdz HighHeels 方案与未决问题 |
+| [23-高跟鞋插件-实现与验证](docs/23-高跟鞋插件-实现与验证.md) | 重编译 Swdz 源码、HC 上的三个时序修复、构建命令、实机验收读数与限制 |
 | [dist/Sparkle_Cloth/README](dist/Sparkle_Cloth/README.md) | 装法、源几何、对齐量、修复与验收读数 |
 | [dist/Sparkle_Hair/README](dist/Sparkle_Hair/README.md) | 装法、文件清单、发色固定方式 |
+| [dist/HC_Heelz/README](dist/HC_Heelz/README.md) | 高跟鞋插件装法、GUI 用法、预设格式与注意事项 |

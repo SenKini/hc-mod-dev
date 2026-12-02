@@ -7,6 +7,13 @@ probe/
 __pycache__/
 tools/_*.py
 tools/bin/
+tools/dotnet-sdk/
+tools/dotnet-home/
+tools/ilspy/
+tools/nuget/
+tools/temp/
+src/**/bin/
+src/**/obj/
 
 # 交付压缩包（按需现场打）
 dist/*.zip
