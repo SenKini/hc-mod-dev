@@ -1,4 +1,4 @@
-﻿# HoneyCome 服装 MOD 工作区
+# HoneyCome 服装 MOD 工作区
 
 把 Blender（MMD）花火服装与头发做成 HoneyCome 可用 MOD 的可复现工作区。交付件：
 `dist/Sparkle_Cloth/`（上衣 + 内裤 + 手套 + 四件饰品：面具 / 发带 / 后裙 / 腰饰）、
@@ -84,6 +84,22 @@ $py = 'C:\Users\SenKini\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\pytho
 Unity 判"同一个包"用的是包内 SerializedFile 的 CAB 名，同源复制的包会让第二个直接拒载，
 表现为"列表里选得中、模型不出现"。原理与日志见 [16 §12.8](docs/16-饰品mod.md)。
 
+## 界面操作脚本（创建角色 · 女角色）
+
+把「启动游戏 → 创建角色 → 女角色」这一段界面做成可脚本操作的流程，方案与坐标表见
+[21](docs/21-女角色创建界面操作脚本方案.md)。
+
+```powershell
+$py = 'C:\Users\SenKini\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe'
+& $py tools/hc_ops.py enter          # 标题 → 创建角色 → 女角色
+& $py tools/hc_ops.py calibrate      # 反推并补偿鼠标注入偏移
+& $py tools/hc_ops.py cat 1; & $py tools/hc_ops.py sub 1 0; & $py tools/hc_ops.py slider 0 70
+```
+
+`tools/hc_ui.py`（Win32 注入与截屏）· `tools/hc_locate.py`（元素定位）·
+`tools/hc_cc.py`（界面模型与校验）· `tools/hc_ops.py`（命令入口）· `tools/hc_shot.py`（核对截屏）。
+偏移补偿与实测行位缓存在 `assets/ui/`。
+
 ## 文档
 
 | 文档 | 内容 |
@@ -101,5 +117,6 @@ Unity 判"同一个包"用的是包内 SerializedFile 的 CAB 名，同源复制
 | [20-经验-浮空曲面件的贴合与验收](docs/20-经验-浮空曲面件的贴合与验收.md) | **通用经验（浮空件贴合）**：射线覆盖判据（H/K/B/透 四分类）、先判定"透过去看到的是什么"（法线点积辨内壁）、五种修法的代价排序、加层只有"不可见位置"合法、边缘局部贴皮的硬约束、构建改动证明与离线/实机差异的分工。适用于任何有意悬空的曲面件 |
 | [19-头发mod](docs/19-头发mod.md) | **逐件日志（头发）**：为什么走 cloth 直通材质、坐标与尺度、双马尾姿势怎么修、摆位读数、打包模板的硬条件与 UnityPy 三次静默丢改动、裁包后重建 preload 表（死 pathID = 点选闪退）、列表行与 CAB 唯一性、交付门禁 |
 | [02-工具链与环境](docs/02-工具链与环境.md) | 本机环境与 `tools/` 工具地图 |
+| [21-女角色创建界面操作脚本方案](docs/21-女角色创建界面操作脚本方案.md) | 捏人界面的脚本化：坐标模型、点击偏移三层成因与自校准、逐动作校验、手册动作到命令的对照表 |
 | [dist/Sparkle_Cloth/README](dist/Sparkle_Cloth/README.md) | 装法、源几何、对齐量、修复与验收读数 |
 | [dist/Sparkle_Hair/README](dist/Sparkle_Hair/README.md) | 装法、文件清单、发色固定方式 |
