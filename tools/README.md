@@ -85,6 +85,18 @@
 > 饰品的网格没有骨骼、顶点在外置 `.resS` 流里、通道里没有 tangent——这三条让它和服装线工具不通用，
 > 具体坑与判据见 `docs/16-饰品mod.md`。配件的互穿验收仍用 `cloth_pair.py`（见 docs/16 §13）。
 
+## 离线验证（契约 → 内核 → 门禁 → 预览）
+
+装进游戏之前的完整验证链，方案、命令、失败模式与边界见 [`docs/25-离线验证-方案.md`](../docs/25-离线验证-方案.md)，判据口径见 `docs/orchestration/offline-verify/C1`–`C3`。
+
+| 脚本 | 作用 |
+| --- | --- |
+| `hc_equiv.py check\|batch\|neg` | **等价门禁**：`check --bundle <包>` 逐行给 `HARD`/`REVIEW`/`PASS` 并带 `data-equal:` / `unverifiable:` 证据；`batch --root <交付目录>` 扫整套；`neg` 跑 13 个负样本回归。退出码 0 PASS / 1 HARD / 2 REVIEW / 3 输入错误。`runtime.probe` 在 `work/probe/` 无真值时恒为 REVIEW |
+| `hcr/cli.py selftest\|snapshot\|lists` | **离线内核**：`selftest` 跑 9 项不依赖游戏的自检；`snapshot --all-samples --out work/kernel` 按 C1 §5 schema 出 6 件快照；`lists` 校验全部列表链 |
+| `hcr/compare.py` | 内核快照 vs `work/probe/` 运行时真值的逐字段 `max\|Δ\|` 表；缺真值即 `NO-TRUTH` |
+| `hcr_view.py export\|--scenes` | **可控渲染预览器**：`export` 把包读成带三角形/UV/贴图像素的快照，出图只读快照 JSON；`--scenes` 六类部位各出四视角，`--sweep` 加四模式 × xray 对照；`flat` 分样本件色（`--flat-color`）与身体参照色（`--flat-body-color`） |
+| `probe_run.py` | 真值采集：装插件 → 启动游戏 → 进捏人 → 逐件应用 → 落 `work/probe/on\|off` → 退出。当前未打通（节点/材质/截图） |
+
 ## 验收
 
 | 脚本 | 作用 |
