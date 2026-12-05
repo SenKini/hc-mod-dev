@@ -79,7 +79,7 @@ COLOR_FLOATS = ("_Matcaponoff", "_Main_color_switchtest", "_ShadowColorON")
 COLOR_01 = "_Main_color_01"
 MATCAP_TEX = ("_Mat_cap_01", "_Mat_cap_02", "_Mat_cap_03")
 MAIN_TEX_SLOTS = ("_Create_main_texture", "_Main_texture")
-# 遮罩类槽：与主图共用同一张贴图 = 错绑（docs/16 §12.6 发黑/满屏花纹的成因）
+# 遮罩类槽：与主图共用同一张贴图 = 错绑（docs/08-饰品与挂件.md 发黑/满屏花纹的成因）
 MASK_SLOT_PAT = ("_mask", "_matcap", "_normal", "_detail", "_lamp", "_anisotropy",
                  "_luminescence", "_speclar", "_line", "_emission", "_outerline",
                  "_hairstyle", "_haircolor")
@@ -567,7 +567,7 @@ def check_meshes(rep, b):
         rs = W.sum(axis=1)
         badw = float(((rs < W_SUM[0]) | (rs > W_SUM[1])).mean())
         # 全零权重的退化网格（顶点退化成一个点、位置在模板里的占位坐标）是编辑器残留，
-        # 不参与蒙皮也不出图；只有"有体积却无权"才算坏（docs/17 R8 形态学分诊）。
+        # 不参与蒙皮也不出图；只有"有体积却无权"才算坏（docs/12-排障方法.md R8 形态学分诊）。
         span = 0.0
         fixed0 = geom_dump.norm_channels([dict(c) for c in ch], len(data), n)
         offs0, st0, _t0 = geom_dump.layout(fixed0, n)
@@ -681,7 +681,7 @@ def check_materials(rep, b, listrow):
             if tp:
                 shared.setdefault(tp, []).append(k)
         # 同图两槽：遮罩类槽（色相/卡通/法线细节/matcap/自发光/各向异性）**必须**和大图分开
-        # （docs/16 §12.6：这类小图当主图用就是发黑/满屏花纹）。允许共用的大图槽对只有列表里列出的。
+        # （docs/08-饰品与挂件.md：这类小图当主图用就是发黑/满屏花纹）。允许共用的大图槽对只有列表里列出的。
         main_slot = next((k for k in MAIN_TEX_SLOTS if ppid((te.get(k) or {}).get("m_Texture"))),
                          None)
         for tp, ks in shared.items():

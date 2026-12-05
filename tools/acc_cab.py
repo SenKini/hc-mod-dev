@@ -8,7 +8,7 @@ CAB 名一字不差，于是第二个包 `LoadFromFile` 直接失败：
     The AssetBundle 'hanabi_backskirt01.unity3d' can't be loaded because
     another AssetBundle with the same files is already loaded.
 
-表现就是列表里点得中、缩略图正常、模型不出现。docs/16 §12.8。
+表现就是列表里点得中、缩略图正常、模型不出现。docs/08-饰品与挂件.md。
 
 顺带处理第二层：Mesh / Texture2D 的 `m_StreamData.path` 里写着
 `archive:/CAB-xxx/CAB-xxx.resS`，只改文件目录表不改对象内路径的话，顶点/贴图会去读

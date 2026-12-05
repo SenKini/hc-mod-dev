@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """把饰品材质改成"贴图直通"，让 _Main_texture 的颜色原样出现在游戏里。
 
-背景（docs/16 §13）：HC 的服装/饰品材质是**可染色**的——`_Main_texture` 存的是
+背景（docs/08-饰品与挂件.md）：HC 的服装/饰品材质是**可染色**的——`_Main_texture` 存的是
 白底 + 图案（原版实测 mean=255），真正的颜色来自 `_Main_color_mask` 的分区
 （蓝=color_01 区，青=color_02 区）乘上 `_Main_color_01..04` 四个颜色槽。
 我们自己烘焙的彩色图集塞进 `_Main_texture` 后，颜色又被槽色乘了一遍：

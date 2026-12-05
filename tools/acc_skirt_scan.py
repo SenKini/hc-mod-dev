@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """扫描原版饰品库：每件"带 DynamicBone 的蒙皮件"的骨链覆盖半径。
 
-背景（docs/16 §12.7）：后裙第一次做物理版失败，根因不是权重算法，是**骨链覆盖体积包不住网格**。
+背景（docs/08-饰品与挂件.md）：后裙第一次做物理版失败，根因不是权重算法，是**骨链覆盖体积包不住网格**。
 被就近塌到中轴根骨的顶点在静止时看不出来（bindpose 原样送回），DynamicBone 一动就整片甩开。
 
 所以选模板不能用"看着像"来定，要用一个数：
@@ -74,7 +74,7 @@ def read_channels(mesh_tree):
     """按 m_Channels 解顶点流。返回 {名字: ndarray}。
 
     stream 起点按 16 字节对齐累加（原版 40n/8n/28n 恰好整除；顶点数变了必须显式对齐，
-    见 docs/16 坑表第 27 条）。stride 由该 stream 内各通道的最大 offset+size 反推。
+    见 docs/08-饰品与挂件.md 坑表第 27 条）。stride 由该 stream 内各通道的最大 offset+size 反推。
     """
     vd = mesh_tree.get("m_VertexData") or {}
     chans = vd.get("m_Channels") or []

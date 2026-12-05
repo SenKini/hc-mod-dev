@@ -7,20 +7,20 @@
 把 `abdata/` 整个覆盖进 `D:\game_copy\HC\abdata\`（保留目录结构），然后重启游戏。
 
 ```
-abdata/chara/MOD/hanabi/cloth/hanabi_top01.unity3d        上衣模型（2.69 MB）
-abdata/chara/MOD/hanabi/cloth/hanabi_bot01.unity3d        内裤模型（3.25 MB）
-abdata/chara/MOD/hanabi/cloth/hanabi_gloves01.unity3d     手套模型（2.09 MB）
-abdata/chara/MOD/hanabi/acc/hanabi_mask01.unity3d         面具模型（474 KB，饰品，不蒙皮）
-abdata/chara/MOD/hanabi/acc/hanabi_hairband01.unity3d     发带模型（1.20 MB，饰品）
-abdata/chara/MOD/hanabi/acc/hanabi_backskirt01.unity3d    后裙模型（1.31 MB，饰品）
-abdata/chara/MOD/hanabi/acc/hanabi_waistcharm01.unity3d   腰饰模型（839 KB，饰品）
-abdata/chara/thumb/hanabi_top.unity3d                     上衣缩略图（176 KB）
-abdata/chara/thumb/hanabi_bot.unity3d                     内裤缩略图（176 KB）
-abdata/chara/thumb/hanabi_gloves.unity3d                  手套缩略图（94 KB）
-abdata/chara/thumb/hanabi_mask01.unity3d                  面具缩略图（94 KB）
-abdata/chara/thumb/hanabi_hairband.unity3d                发带缩略图（173 KB）
-abdata/chara/thumb/hanabi_backskirt.unity3d               后裙缩略图（183 KB）
-abdata/chara/thumb/hanabi_waistcharm.unity3d              腰饰缩略图（173 KB）
+abdata/chara/MOD/hanabi/cloth/hanabi_top01.unity3d        上衣模型（2 691 353 B）
+abdata/chara/MOD/hanabi/cloth/hanabi_bot01.unity3d        内裤模型（3 253 920 B）
+abdata/chara/MOD/hanabi/cloth/hanabi_gloves01.unity3d     手套模型（2 087 509 B）
+abdata/chara/MOD/hanabi/acc/hanabi_mask01.unity3d         面具模型（484 960 B，饰品，不蒙皮）
+abdata/chara/MOD/hanabi/acc/hanabi_hairband01.unity3d     发带模型（1 448 152 B，饰品）
+abdata/chara/MOD/hanabi/acc/hanabi_backskirt01.unity3d    后裙模型（3 855 037 B，饰品）
+abdata/chara/MOD/hanabi/acc/hanabi_waistcharm01.unity3d   腰饰模型（1 007 430 B，饰品）
+abdata/chara/thumb/hanabi_top.unity3d                     上衣缩略图（176 361 B）
+abdata/chara/thumb/hanabi_bot.unity3d                     内裤缩略图（176 377 B）
+abdata/chara/thumb/hanabi_gloves.unity3d                  手套缩略图（93 697 B）
+abdata/chara/thumb/hanabi_mask01.unity3d                  面具缩略图（93 705 B）
+abdata/chara/thumb/hanabi_hairband.unity3d                发带缩略图（176 745 B）
+abdata/chara/thumb/hanabi_backskirt.unity3d               后裙缩略图（187 361 B）
+abdata/chara/thumb/hanabi_waistcharm.unity3d              腰饰缩略图（176 769 B）
 abdata/list/characustom/000_845010_hanabi_top.unity3d     上衣列表行（ID 845010，`[hanabi] 花火上装`）
 abdata/list/characustom/000_845011_hanabi_bot.unity3d     内裤列表行（ID 845011，`[hanabi] 花火内裤`）
 abdata/list/characustom/000_845020_hanabi_gloves.unity3d  手套列表行（ID 845020，`[hanabi] 花火手套`）
@@ -35,12 +35,12 @@ abdata/list/characustom/000_845033_hanabi_waistcharm.unity3d 腰饰列表行（I
 **后裙与腰饰同槽，二选一**（用户定的：两件都属于腰部饰品）；面具和发带可以和它们同穿。
 缩略图统一来自 `assets/icon/sparkle_avatar_1306.png`（128²、带 alpha）——服装与四件饰品同一张，
 包里各存一份 128² 的副本。曾经按件复制成 `hanabi_{mask,hairband,backskirt,waistcharm}.png`，
-四份与原件逐字节相同，2026-11-27 已删（见 docs/18 §6）。
+四份与原件逐字节相同，2026-11-27 已删（见 docs/08-饰品与挂件.md）。
 
 - **上衣不再禁用下装**：列表行第 7 列 `Coordinate = 0`（与复制源「パーカー」行相同），上衣可与任意下装/内裤同时穿着。
 - ID 落在 845xxx 私有段；七件各用一个不同的原版底包做缩略图，避免 PathID 撞车导致后装的件被拒载。
 - 列表行的 BodyMask / BraMask 四列置 `0`：本服装不隐去身体任何区域；主贴图列指向包内实际的 `t_cf_top_parker01`、`t_cf_bot_denim01`。
-- 面具/发带/腰饰是**刚性件**（`MeshFilter` + 挂点局部坐标，无骨骼权重），后裙是**蒙皮件**（借用原版配件的物理骨链 + DynamicBone）。装配路线与服装不同，踩坑记录见 [docs/16](../../docs/16-饰品mod.md)。
+- 面具/发带/腰饰是**刚性件**（`MeshFilter` + 挂点局部坐标，无骨骼权重），后裙是**蒙皮件**（借用原版配件的物理骨链 + DynamicBone）。装配路线与服装不同，踩坑记录见 [docs/08](../../docs/08-饰品与挂件.md)。
 
 ## 源几何
 
@@ -75,7 +75,7 @@ abdata/list/characustom/000_845033_hanabi_waistcharm.unity3d 腰饰列表行（I
 
 ## 验收（离线，装进游戏的同一批 bundle 复测）
 
-口径与阈值见 [docs/12-服装拟合验证](../../docs/12-服装拟合验证.md)。通用入口：
+口径与阈值见 [docs/05](../../docs/05-验证与门禁.md)。通用入口：
 
 ```
 tools/cloth_verify.py check --bundle D:\game_copy\HC\abdata\chara\MOD\hanabi\cloth\hanabi_top01.unity3d --game D:\game_copy\HC --poses tpose
@@ -118,7 +118,7 @@ glove_src_parts.py  --comp 0,1,2,5,6,7  → rightglove_src  (920 v)
 glove_sock.py (--sides R)  → 贴皮壳，按位置归一的顶点组（素体手部 220 个接缝副本）
 glove_refine.py (左袖口细分 1 级) → 550 v：大三角形会弦切进皮肤，先细分再推
 glove_band.py (--clear 0.0016 / 0.0028) → 硬挺小件局部外推
-join → work/glove/candF.npz  1677 v / 2756 t
+join → candF.npz  1677 v / 2756 t
 ```
 
 打包链：
@@ -132,11 +132,11 @@ tools/ab/hc_write_mesh.py 写入 o_gloves_01（1677 v / 2756 t），UV1 固定�
 
 UV1 说明：模板手套的 UV1 不是第二套 UV，整个网格挤在 0.022×0.003 的小窗里（采样 DetailMask 的一个色块）。`hc_write_mesh` 默认拿 UV0 填 UV1，会让 shader 用 UV1 时跑到贴图别处；这里按模板 UV1 的中位值固定。
 
-验收（`tools/cloth_verify.py check` + `work/tmp/hands.py` 逐像素）：
+验收（`tools/cloth_verify.py check` + `tools/glove_hands.py` 逐像素）：
 
 | 指标 | 结果 |
 | --- | --- |
-| 陷入（T-pose / walk / twist） | 15~17 顶点、最深 4.0 mm，**全部落在右手腕带内壁**（贴着腕轴那一圈，被外壁完全包住，任何视角不可见；见 docs/14 §15.4） |
+| 陷入（T-pose / walk / twist） | 15~17 顶点、最深 4.0 mm，**全部落在右手腕带内壁**（贴着腕轴那一圈，被外壁完全包住，任何视角不可见；见 docs/07-手套.md） |
 | 像素穿模 | 0.00% |
 | 姿态 strain p99 / 缝分裂 | 0.000 / 0 对 |
 | 顶点离皮 | 中位 2.49 mm（壳的净空） |
@@ -173,13 +173,13 @@ UV1 说明：模板手套的 UV1 不是第二套 UV，整个网格挤在 0.022×
 | 穿透 | **0 / 390** 顶点 |
 | 相对质心（单位 = 头高） | (−0.235, 0.585, 0.237)，源件 (−0.251, 0.599, 0.299)；x 为负＝角色左脸 |
 | 与发型互穿 | 后发 `hair_o_b_04_00` **0 对**；前发 `hair_f_o_11_00` **148 对**（面具 20/580 面，集中在左侧太阳穴—脸颊，即刘海压过面具下缘那一块） |
-| 包 / 缩略图 / 列表行 | 484 960 B（22 对象）/ 93 705 B（128²）/ 1 431 B（15 列，`a_n_head`） |
+| 包 / 缩略图 / 列表行 | 484 960 B（22 对象）/ 93 705 B（128²）/ 1 428 B（15 列，`a_n_head`） |
 
 `preview/面具_五视.png` 是从**游戏目录里的成品包**读回网格、用包内 256² 贴图按 UV 采样渲染的五视图（正 0°/侧 90°/斜前 38°/后 180°/俯 62°）；
 `preview/面具_与发型叠加.png` 同机位叠上了花火的前后发（`hanabi_hair_f` / `hanabi_hair_b`，深色），用来看互穿的实际观感。
 
 全套复现命令与 8 条坑（挂点与坐标空间不一致、模板主贴图为空、外置流、通道序号照抄服装、`dimension` 读成 52、
-UV 忘翻 v、缩略图底包撞车、去错栏找）见 [docs/16-饰品mod.md](../../docs/16-饰品mod.md)。
+UV 忘翻 v、缩略图底包撞车、去错栏找）见 [docs/08](../../docs/08-饰品与挂件.md)。
 
 ## 另外三件饰品（发带 845031 / 后裙 845032 / 腰饰 845033）
 
@@ -203,13 +203,13 @@ UV 忘翻 v、缩略图底包撞车、去错栏找）见 [docs/16-饰品mod.md](
 | 骨骼 | 刚性（无） | **物理骨**：单列 5 节，跨链边 0/7320 | 刚性（无） |
 | 到身体/头皮间隙 | min **+54.2 mm**、p05 +57.9 | min **+1.3 mm**、p05 +8.2、中位 +60.9、p95 +320.7 | min **+18.5 mm**、p05 +22.9、中位 +55.9 |
 | 贴面 <2 mm 的顶点 | 0 / 1039 | **1 / 1867** | **0 / 1370** |
-| 包 / 缩略图 / 列表行 | 1 448 152 B / 176 745 B / 1 451 B | 3 855 037 B / 187 361 B / 1 422 B | 1 007 430 B / 176 769 B / 1 418 B |
+| 包 / 缩略图 / 列表行 | 1 448 152 B / 176 745 B / 1 445 B | 3 855 037 B / 187 361 B / 1 422 B | 1 007 430 B / 176 769 B / 1 417 B |
 
 `preview/发带_五视.png` 是**叠了花火前后发**渲染的——单看素头会像两根悬空的飘带，叠上头发才看得出它卡在两个马尾根部；
 `后裙_五视.png` / `腰饰_五视.png` 叠的是素体。
 
 发带为什么挂 `a_n_head` 而不是名字更贴切的 `a_n_hair_pin`：后者在 `oo_base` 里那条父链落在**1/9.6 缩放的小 prefab 变体**，
-归一到真实头高会跑到下巴前面，数值不可用（`a_n_headtop` 正好用这个比例能乘回颅顶，可交叉印证）。详见 [docs/16 §12.1](../../docs/16-饰品mod.md)。
+归一到真实头高会跑到下巴前面，数值不可用（`a_n_headtop` 正好用这个比例能乘回颅顶，可交叉印证）。详见 [docs/08](../../docs/08-饰品与挂件.md)。
 
 ## 贴图为什么之前是黑的（2026-11-25 修）
 
@@ -219,7 +219,7 @@ HC 的服装/饰品材质是**可染色**的：`_Main_texture` 存"白底 + 图�
 
 现在腰饰/后裙的材料统一成**直通**：颜色槽全白、mask 换 8×8 纯蓝（整件归 color_01）、
 `_Matcaponoff=0`、`_Shadow_power=0.5` —— 与面具同一套配置，shader 输出就是 `_Main_texture` 本身。
-复现见 [docs/16 §12.6](../../docs/16-饰品mod.md)。
+复现见 [docs/08](../../docs/08-饰品与挂件.md)。
 
 四件饰品的列表图标统一用 `assets/icon/sparkle_avatar_1306.png`（128²、带 alpha），
 不再按件渲染小图。
@@ -303,7 +303,7 @@ RESULT PASS
 包从 1.31 MB 涨到 3.68 MB：模板自带第二个 prefab、9 张贴图和 3 个粒子系统，数据都还在包里，
 但第二个 prefab 的渲染器已停用、粒子已全部 `m_IsActive=0`（`tools/acc_prune_dup.py`）。
 两者都会造成「看起来像网格坏了」的假象：共用 mesh 的第二套骨会多渲染一件错位裙片，
-粒子则从裙摆下方持续喷黑雾（见 docs/16 §12.10）。
+粒子则从裙摆下方持续喷黑雾（见 docs/08-饰品与挂件.md）。
 
 ## 已知限制
 

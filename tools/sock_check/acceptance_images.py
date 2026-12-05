@@ -93,8 +93,8 @@ def main():
     sheet = Image.new("RGB", (W * 2 + 10, H), (255, 255, 255))
     sheet.paste(a, (0, 0))
     sheet.paste(b, (W + 10, 0))
-    sheet.save("docs/img/r5_ring.png")
-    print("-> docs/img/r5_ring.png（左 R3 包，右 终稿）")
+    sheet.save("out/acceptance/r5_ring.png")
+    print("-> out/acceptance/r5_ring.png（左 R3 包，右 终稿）")
 
     src = json.load(open("work/socks/src_right.json", encoding="utf-8"))
     Vs = np.array(src["verts"], float)
@@ -116,11 +116,11 @@ def main():
     sheet2.paste(ch, (10, 0))
     sheet2.paste(tiles[0], (10, 340))
     sheet2.paste(tiles[1], (W_CUF + 20, 340))
-    sheet2.save("docs/img/r5_cuff.png")
-    print("-> docs/img/r5_cuff.png")
+    sheet2.save("out/acceptance/r5_cuff.png")
+    print("-> out/acceptance/r5_cuff.png")
 
-    Image.open("work/view/legs/pose_legs.png/pose_legs_legs.png").save("docs/img/r5_legs.png")
-    print("-> docs/img/r5_legs.png")
+    Image.open("work/view/legs/pose_legs.png/pose_legs_legs.png").save("out/acceptance/r5_legs.png")
+    print("-> out/acceptance/r5_legs.png")
 
 
 if __name__ == "__main__":

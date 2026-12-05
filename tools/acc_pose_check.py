@@ -79,7 +79,7 @@ def main():
 
     # 顶点 / 权重 / 索引 —— 必须按 m_Channels 声明推导，不能硬编码 stride。
     # （上一版写死 40/8/32，写入器把 UV 当 8 字节、声明却是 half2(4 字节)，
-    #   两边同时错、互相印证，离线全绿而游戏里权重整体错位。见 docs/16 §12.9）
+    #   两边同时错、互相印证，离线全绿而游戏里权重整体错位。见 docs/08-饰品与挂件.md）
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from geom_dump import layout, chan_val, norm_channels
 
@@ -135,7 +135,7 @@ def main():
 
     # 先看骨链有没有"包住"网格：顶点到它主骨的距离。
     # 只报静止偏差是不够的——bindpose 的职责就是让静止姿态原样返回，塌在中轴上的顶点
-    # 静止时同样是 0 偏差；错要等骨头动起来才暴露（docs/16 §12.7）。
+    # 静止时同样是 0 偏差；错要等骨头动起来才暴露（docs/08-饰品与挂件.md）。
     bpos = np.array([np.linalg.inv(b)[:3, 3] for b in binds])
     dom = I[np.arange(nn), W.argmax(1)]
     dd = np.linalg.norm(P - bpos[dom], axis=1)

@@ -8,7 +8,7 @@
 
   s          角色尺度（与服装线同源，1.309893）
   M          源(Blender, 脸朝 −Y, 角色左=+X) -> 游戏(Unity, 脸朝 +Z, 角色左=−X) 的轴映射
-             必须带 x 取反（见 docs/16 §5.5），否则单边件会翻到另一侧
+             必须带 x 取反（见 docs/08-饰品与挂件.md），否则单边件会翻到另一侧
   b_src      源骨架上的锚点（Blender 世界坐标，如 上半身 / 頭），由 --src-anchor 给
   b_game     游戏骨架上的对应骨（世界坐标，如 cf_j_waist01 / cf_j_head），由 --game-anchor 给
   anchor     挂点在游戏世界的坐标（a_n_* 的 T-pose 位置，由 --anchor 给）
@@ -68,7 +68,7 @@ def main():
     V = np.asarray(src["verts"], float)
     T = np.asarray(src["tris"], int)
     if not a.no_mirror_x:
-        T = T[:, ::-1].copy()          # 镜像要反向缠绕，否则法向朝内（见 docs/16 §5.5）
+        T = T[:, ::-1].copy()          # 镜像要反向缠绕，否则法向朝内（见 docs/08-饰品与挂件.md）
 
     P = a.scale * (V @ M.T) + tt - anc
     print("PLACE> axis %s  s=%.6f  t=%s  a_n %s" % (

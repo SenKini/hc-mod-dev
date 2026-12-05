@@ -30,7 +30,7 @@ sys.path.insert(0, __file__.rsplit("\\", 1)[0])
 import cloth_pose as cp
 import hcmesh as hm
 
-# thresholds from docs/11 (inference values, calibrated here against the pipeline)
+# thresholds from docs/04-拟合与修复.md (inference values, calibrated here against the pipeline)
 TH_PEN_RATIO = 0.02      # >2% of vertices inside the body
 TH_PEN_P95 = 0.001       # p95 penetration depth 1 mm
 TH_PEN_AREA = 4e-4       # single patch 4 cm^2
