@@ -124,7 +124,7 @@ NameError: name 'UV1' is not defined
 
 离线透视渲染（`--render`）里 poke 热斑集中在**指端**，其余部分与素体分离 —— 与「整体偏大 + 约 37° 姿态差」的判断一致（单纯放大只会浮空，不会在指端穿模；姿态差才会一边穿、一边飘）。
 
-![手套半成品 T-pose 验收渲染](img/glove_verify_montage.png)
+手套半成品 T-pose 验收渲染：	ools/cloth_check.py --render --bundle <手套包>
 
 ### 3.2 事故与恢复（必读）
 

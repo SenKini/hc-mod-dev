@@ -300,7 +300,35 @@ def cmd_thumb(a):
 
 
 # -------------------------------------------------------------- bundle
-def process_textures(env, cab, specs, pngs=None, zeros=None):
+def mip_sizes(w, h):
+    """Unity's mip chain for a w x h texture: halve each side down to 1 x 1."""
+    sizes = [(w, h)]
+    while w > 1 or h > 1:
+        w, h = max(1, w // 2), max(1, h // 2)
+        sizes.append((w, h))
+    return sizes
+
+
+def mip_chain(img, full=True):
+    """(inline payload bytes, mip count) for an RGBA image.
+
+    Levels run big to small, each the previous one halved (box filter), concatenated exactly
+    the way Unity lays out `image data` for m_MipCount > 1.  `full=False` keeps the old
+    single-level behaviour.
+    """
+    if not full:
+        return img.tobytes(), 1
+    sizes = mip_sizes(img.size[0], img.size[1])
+    out = bytearray()
+    cur = img
+    for i, (w, h) in enumerate(sizes):
+        if i:
+            cur = cur.resize((w, h), Image.BOX)
+        out += cur.tobytes()
+    return bytes(out), len(sizes)
+
+
+def process_textures(env, cab, specs, pngs=None, zeros=None, png_mips=True):
     """One pass over every Texture2D: solid-fill matching names, repack the rest into a slim .resS.
 
     IMPORTANT: UnityPy's read_typetree() always re-reads the original bytes, so a texture
@@ -338,17 +366,18 @@ def process_textures(env, cab, specs, pngs=None, zeros=None):
             from PIL import Image
             img = Image.open(png_map[name]).convert("RGBA")
             img = img.transpose(Image.FLIP_TOP_BOTTOM)   # Unity 纹理自下而上
-            data = img.tobytes()
+            data, n_mip = mip_chain(img, full=png_mips)
             t["m_Width"], t["m_Height"] = img.size
             t["m_TextureFormat"] = 4
             t["m_CompleteImageSize"] = len(data)
-            t["m_MipCount"] = 1
+            t["m_MipCount"] = n_mip
             t["m_IsReadable"] = False
             t["image data"] = data
             t["m_StreamData"] = {"offset": 0, "size": 0, "path": ""}
             obj.save_typetree(t)
             n_png += 1
-            print("BUNDLE> png %s %dx%d <- %s" % (name, img.size[0], img.size[1], png_map[name]))
+            print("BUNDLE> png %s %dx%d mip=%d <- %s"
+                  % (name, img.size[0], img.size[1], n_mip, png_map[name]))
             continue
         if name in solids:
             r, g, b, a = solids[name]
@@ -522,7 +551,8 @@ def cmd_bundle(a):
     if a.solid_tex or a.png_tex or a.rebuild_ress or a.zero_stream:
         if not new_cab:
             sys.exit("--solid-tex / --png-tex / --rebuild-ress / --zero-stream need --new-cab so the stream path stays unique")
-        process_textures(env, new_cab, a.solid_tex, a.png_tex, a.zero_stream)
+        process_textures(env, new_cab, a.solid_tex, a.png_tex, a.zero_stream,
+                         png_mips=a.png_mips)
 
     out = save(env, a.out)
 
@@ -572,6 +602,10 @@ def main():
                    help="NAME=RRGGBB[:AA], replace a texture with a solid colour; repeatable")
     p.add_argument("--png-tex", action="append", default=None,
                    help="NAME=path.png, replace a texture with an inline RGBA32 image; repeatable")
+    p.add_argument("--png-mips", dest="png_mips", action=argparse.BooleanOptionalAction,
+                   default=True,
+                   help="--png-tex 的贴图是否写完整 mip 链（默认写，按尺寸 2048x1024→12 层；"
+                        "--no-png-mips 退回单层旧行为）")
     p.add_argument("--zero-stream", action="append", default=None,
                    help="纹理名：保留流式（resS 不动布局）但把像素换成全 0，用来关掉按 UV 采样的图案贴图")
     p.add_argument("--repoint-to", default=None,
