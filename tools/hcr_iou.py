@@ -13,7 +13,7 @@
 
 离线侧：
   <kernel>/truth-<id>.json           按 (bundle, prefab) 对齐到该真值件的内核快照
-  出图走 `tools.hcr_view.render_item`：快照缺的三角形/顶点按 `source.bundle` 补齐；几何优先用
+  出图走 `tools.preview_truth.render_item`：快照缺的三角形/顶点按 `source.bundle` 补齐；几何优先用
   探针 on 的 `skinnedVerticesWorld`（角色空间、与截图同一帧）；相机用真值
   `worldToCameraMatrix / projectionMatrix / pixelRect`；画布用原画布尺寸（`crop.w0/h0`，无 crop 时即截图尺寸）。
   贴图对比再按 `source.bundle` 补 uv0 与贴图像素，出同一机位的 albedo 图。
@@ -600,10 +600,10 @@ def compare_textures(kernel_doc, runtime_doc):
 
 
 def _mesh_uv0(env, tree):
-    """从包内 Mesh 读 uv0（通道 4）；读不出给 (None, 原因)。与 hcr_view.export 同一套通道表。"""
+    """从包内 Mesh 读 uv0（通道 4）；读不出给 (None, 原因)。与真值渲染后端同一套通道表。"""
     import geom_dump
     from tools.hcr import mesh as hcr_mesh
-    from tools.hcr_view import _res_index
+    from tools.preview_truth import _res_index
 
     vd = tree.get("m_VertexData") or {}
     n = int(vd.get("m_VertexCount") or 0)
@@ -859,7 +859,7 @@ def grade_texture(rec):
 
 # --------------------------------------------------------------------------- 部位 / 路径
 def site_of(doc, item_id):
-    from tools.hcr_view import SITE
+    from tools.preview_truth import SITE
 
     item = doc.get("item") or {}
     cls = str(item.get("class") or "").strip().lower()
@@ -1086,7 +1086,7 @@ def check_item(truth, kernel, item_id, args):
         rec["reason"] = "截图读不了：%s" % e
         return rec
 
-    from tools import hcr_view as view
+    from tools import preview_truth as view
 
     cam, why = view.truth_camera(on_doc, canvas, args.views)
     if cam is None:

@@ -1,4 +1,5 @@
-状态：T01–T06 已交付并验收；T02 采集链路验收（单命令 53.6 s、6 件）；`compare.py` 退出码 1（10 个字段超差）；三判据（位置 / 形状 / 贴图）6 件定稿为 1 PASS / 3 FAIL / 2 UNVERIFIABLE（`hcr_iou.py` 退出码 1），口径见 C4 §4.1
+状态：预览调试器已合并（旧 `hcr_view` / `cloth_preview` 已并入唯一入口 `tools/hc_preview.py`，活文档与索引同步为 `render` / `check`）
+状态：T01–T06 已交付并验收；T02 采集链路验收（单命令 53.6 s、6 件）；`compare.py` 退出码 1（10 个字段超差）；三判据（位置 / 形状 / 贴图）6 件定稿为 1 PASS / 3 FAIL / 2 UNVERIFIABLE（`hcr_iou.py` 退出码 1），口径见 C4 §4
 
 # 离线验证方案（HC mod：预览器判过 ⇒ 游戏内必过）
 

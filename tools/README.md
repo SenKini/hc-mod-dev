@@ -94,7 +94,8 @@
 | `hc_equiv.py check\|batch\|neg` | **等价门禁**：`check --bundle <包>` 逐行给 `HARD`/`REVIEW`/`PASS` 并带 `data-equal:` / `unverifiable:` 证据；`batch --root <交付目录>` 扫整套；`neg` 跑 13 个负样本回归。退出码 0 PASS / 1 HARD / 2 REVIEW / 3 输入错误。`runtime.probe` 在 `work/probe/` 无真值时恒为 REVIEW |
 | `hcr/cli.py selftest\|snapshot\|lists` | **离线内核**：`selftest` 跑 9 项不依赖游戏的自检；`snapshot --all-samples --out work/kernel` 按 C1 §5 schema 出 6 件快照；`lists` 校验全部列表链 |
 | `hcr/compare.py` | 内核快照 vs `work/probe/` 运行时真值的逐字段 `max\|Δ\|` 表；缺真值即 `NO-TRUTH` |
-| `hcr_view.py export\|--scenes` | **可控渲染预览器**：`export` 把包读成带三角形/UV/贴图像素的快照，出图只读快照 JSON；`--scenes` 六类部位各出四视角，`--sweep` 加四模式 × xray 对照；`flat` 分样本件色（`--flat-color`）与身体参照色（`--flat-body-color`） |
+| `hc_preview.py render\|check` | **预览调试器（唯一渲染入口）**：`render` 一条命令出图，三种输入（`--bundle` 现场解码 / `--snapshot` 只读快照 / `--fit + --body` 旧摆姿几何）共用同一颗光栅，六类部位 × 四模式（`texture/flat/heat/nofill`）× `--cull off`/`--xray`/真值机位/近景；`check` 对单包/整目录一次出 `HARD/REVIEW/PASS` 逐行证据（与 `hc_equiv` 同源）+ 有真值时三判据 + `debug.json`。`flat` 分样本件色（`--flat-color`）与参照件色（`--flat-body-color`） |
+| `hcr_iou.py check` | 真值三判据（位置/形状/贴图）核对；真值出图经内部后端 `preview_truth.py`（无独立 CLI/页面），被 `hc_preview check --truth` 复用，阈值不变 |
 | `probe_run.py` | 真值采集：装插件 → 启动游戏 → 进捏人 → 逐件应用 → 落 `work/probe/on\|off` → 退出。当前未打通（节点/材质/截图） |
 
 ## 验收
@@ -105,7 +106,7 @@
 | `cloth_check.py` | 五类缺陷 × 多姿势（陷入/浮空/像素穿模/变形/分裂），JSON + 热力渲染；`--auto-float` |
 | `cloth_report.py` | 按材质验收表，`--align` 把基准换到对齐后的源网格 |
 | `cloth_pair.py` | 两件服装三角形相交 + 里层露头顶点，`PASS/FAIL` + JSON |
-| `cloth_pose.py` / `cloth_preview.py` | 骨架 LBS 摆姿 / 透视渲染（材质色、热力、贴图） |
+| `cloth_pose.py` | 骨架 LBS 摆姿（透视渲染入口已合并进 `hc_preview.py`，见上节「离线验证」） |
 
 ## ab/
 
