@@ -107,8 +107,13 @@ def replace_mesh(env, mesh_name, fit, tgt_bones, bindpose=None):
     # (all-zero UV1 would make the cloth shader sample the corner texel).
     UV1 = [tuple(v) for v in fit["uv1"]] if fit.get("uv1") else uv
 
-    nrm = [[0.0, 0.0, 0.0] for _ in range(n)]
-    for a, b, c in tris:
+    if fit.get("normals"):
+        # The exporter can supply welded-position normals; without them a UV seam whose
+        # vertices are duplicated would render as a hard shading crease.
+        nrm = [norm(tuple(x)) for x in fit["normals"]]
+    else:
+        nrm = [[0.0, 0.0, 0.0] for _ in range(n)]
+    for a, b, c in ([] if fit.get("normals") else tris):
         fn = cross(vsub(pos[b], pos[a]), vsub(pos[c], pos[a]))
         for i in (a, b, c):
             nrm[i][0] += fn[0]; nrm[i][1] += fn[1]; nrm[i][2] += fn[2]

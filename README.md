@@ -2,15 +2,15 @@
 
 把 Blender（MMD）花火服装与头发做成 HoneyCome 可用 MOD 的可复现工作区。交付件：
 `dist/Sparkle_Cloth/`（上衣 + 内裤 + 手套 + 四件饰品：面具 / 发带 / 后裙 / 腰饰）、
-`dist/Sparkle_Hair/`（前发 + 后发）、`dist/HC_Heelz/`（高跟鞋插件）。
+`dist/Sparkle_Hair/`（前发 + 后发）、`dist/Sparkle_Socks/`（袜子）、`dist/HC_Heelz/`（高跟鞋插件）。
 
 - 目标游戏：`D:\game_copy\HC`（v2.0.7 整合包，Unity 2021.3.14f1 / IL2CPP / BepInEx 6，无 Sideloader ⇒ 走 hardmod）。
-- 源素材：`blender\花火1.0_Tpose_上衣.blend`、`花火1.0_Tpose_内裤.blend`、`花火1.0_Tpose_头发.blend`。
+- 源素材：`blender\花火1.0_Tpose_上衣.blend`、`花火1.0_Tpose_内裤.blend`、`花火1.0_Tpose_头发.blend`、`花火1.0_Tpose_袜子.blend`。
 - 目标：形状尽量保持原样地复刻花火的服装。
 
 > **红线：`blender/` 里的任何文件都不许删除、不许移动、不许覆盖。** 它是所有产物的唯一源头。
 
-## 现状（2026-11-29 收尾）
+## 现状（2026-12-03 收尾）
 
 | 项 | 状态 |
 | --- | --- |
@@ -25,6 +25,7 @@
 | 前发 `dist/Sparkle_Hair/.../hair/hanabi_hair_f.unity3d` | 617 KB（631 641 B）；列表 ID 845040（cat 102 `bo_hair_f`）；1309 v / 1470 t，1024² 源图集直出；刚性 → `cf_J_hairF_top`；陷入颅骨 0、间隙 p1/p5/p50 = 1.7 / 8.9 / 35.2 mm、陷入身体 0 |
 | 后发 `dist/Sparkle_Hair/.../hair/hanabi_hair_b.unity3d` | 631 KB（645 707 B）；列表 ID 845041（cat 101 `bo_hair_b`）；1514 v / 2037 t；双马尾源 T-pose 是张开的，导出前用源骨链摆成下垂（x ±0.41 → ±0.19 m）；发际线后颈弧下垂 8 mm 后前贴到后颈皮肤 3 mm（只收下缘、不加几何）；陷入颅骨 0、间隙 p1 16.7 mm、陷入身体 0 |
 | 头发缩略图 / 列表行 | 缩略图 = mod 图标 `assets/icon/sparkle_avatar_1306.png`（花火头像）；两行列表包与两个缩略图包各自换了 CAB（同源模板会撞 CAB 被 Unity 拒载）；缩略图按 sprite 自己的贴图引用写像素并只留该对对象；裁包后 preload 表按依赖闭包重排；`rendHair`/`rendLines` 只能填渲染器（填材质点选即闪退），见 [19 §5](docs/19-头发mod.md) |
+| 袜子 `dist/Sparkle_Socks/.../hanabi_socks.unity3d` | 1.19 MB（1 245 157 B）；列表 ID 845620，`[hanabi] 花火ソックス`（类目 111 袜子 / kind 27）；**6424 v / 11329 t**，103 骨，1 材质 `m_cf_socks_tundere00`，2048×1024 单图集；源件是残件（开壳、五瓣分趾、无厚度、左右不同款），走「从体表生成壳 + 附件迁移」补全：脚部整片圆头封口（28 个截面全单环、脚尖留白 0.110 mm、离肤中位 1.60 mm、最小 0.60 mm、无陷入）、右腿长筒袜袜口 0.7900 + 左腿菱格短袜袜口 0.2371、袜口圈 y 展幅 1.16 / 0.77 mm（原版 2.12 / 3.96）；附件 64 件全部随袜子（右腿 11、左腿上段 16、左腿下段 37），刚性平移不缩放、穿透 0；贴图与网格已返工（图集按岛色填满、脚面调和延拓 UV、袜口水平化、边长加密到 8.54 / 7.25 mm），与原版同档；明细与对照：[24](docs/24-袜子mod.md)、[R2 对照](docs/orchestration/sock-foot-restore/R2-对照与自然度.md)；缩略图 sprite 名须与列表行第 68 列一致（`p_cf_socks_hanabi_thumb`），游戏内已选中并在双腿渲染确认 |
 | 拟合读数（上衣/内裤） | T-pose 陷入 0、像素穿模 0.00%（0/39894）、裂缝 0、后吊带间隙 2.84 mm（回贴前 13.4）、衣服间穿模 0 对 / 露头 0 顶点；BodyMask 四列置 0（不挖空身体）。全表见 [12 §8](docs/12-服装拟合验证.md) |
 | 拟合读数（手套） | 三姿势陷入 15~17 顶点 4.0 mm（全是腕带**内壁**，被外壁包住不可见）、像素穿模 0.00%、缝分裂 0、strain p99 0.000 |
 | 验收方式 | 游戏内运行不可靠 ⇒ 全部判定来自离线数值 + 透视渲染，见 [12](docs/12-服装拟合验证.md) |
@@ -32,6 +33,7 @@
 刚性基线的竖向锚点：上衣 `t_y = −0.1147`、内裤 `t_y = −0.0805`，依据与复现见 [13 §5.6](docs/13-基线对齐-方案调研.md)。
 
 四件都已装机（`D:\game_copy\HC`），重启游戏后在「上衣 / 下装 / 手袋」里找 `[hanabi] …`，面具在「装饰 → 头」里。
+袜子也已装机，在「服装 → 袜子」里选：类型栏的系列名就是 `[hanabi] 花火ソックス`，格子第一格为「无」，其后就是本件。
 前发 / 后发也已装机，在「发型 → 前发 / 后发」里找 `[hanabi] 花火前发` / `[hanabi] 花火后发`。
 经验分五层，换一件东西可以直接套：
 **贴皮件怎么做**（路线选择、接缝顶点、弦切、权重、模板通道、验收五级）见 [15](docs/15-经验-贴皮类服装通则.md)；
@@ -46,18 +48,20 @@
 ```
 blender/      源模型（7 个 .blend）—— 只读，永不删除
 dist/         交付物：Sparkle_Cloth（上衣 + 内裤 + 手套 + 四件饰品 + 缩略图 + 列表 + 预览）、
-              Sparkle_Hair（前发 + 后发 + 缩略图 + 列表 + 预览），装法见各自的 README
-docs/         文档：路线 / 工具链 / 流程 / 拟合 / 调研 / 手套（14）· 制衣通则（15）· 饰品日志（16）· 排障方法（17）· 挂件通则（18）· 头发（19）· 浮空件贴合通则（20）
+              Sparkle_Hair（前发 + 后发 + 缩略图 + 列表 + 预览）、Sparkle_Socks（袜子 + 缩略图 + 列表 + 预览），装法见各自的 README
+docs/         文档：路线 / 工具链 / 流程 / 拟合 / 调研 / 手套（14）· 制衣通则（15）· 饰品日志（16）· 排障方法（17）· 挂件通则（18）· 头发（19）· 浮空件贴合通则（20）· 袜子（24）
 tools/        现役工具 + ab/（打包与写网格核心）+ bin/（仅存 SB3UGS 压缩包，生产线不用），地图见 docs/02
 assets/       icon/（mod 图标）+ 交付用的图标源图
 work/         过程目录（不入库，见下）
 ```
 
-`work/` 只保留**构建与门禁直接读的输入**（2026-11-29 收敛，1.48 GB → 2.5 MB）：
+`work/` 只保留**构建与门禁直接读的输入**（2026-12-03 袜子线收尾后 10.1 MB）：
 
 ```
 work/hair/src/  hc_face.npz / hc_body.npz / hc_head_bone.json（游戏头、身体、头骨参照）· tex_f / tex_b（图集切片）
 work/hair/fit/  f.json / b.json（摆位结果，hair_build 的唯一几何输入）· b_nape.json（hair_install 每次重建）
+work/verify/    body.npz / body_skel.json（游戏身体网格与骨表，袜子与贴图渲染的比对面）
+work/socks/     mod_R.npz / mod_L.npz（壳）、reg_sock.json / legfit.json（配准与剖面）、src_left/right.json、tex/（图集）、pkg/（成品包）、render/（预览）
 ```
 
 中间包、调试图、对齐结果、逐版本快照、门禁产物一律不留——源几何与摆位都能由 `.blend`、
@@ -79,6 +83,7 @@ $py = 'C:\Users\SenKini\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\pytho
 
 任意 HC 服装包的检验入口是 `tools/cloth_verify.py check --bundle <包>`；判据、口径与门禁顺序在 [12](docs/12-服装拟合验证.md)，修复命令在 [11](docs/11-服装拟合修复.md) §4。
 头发包的检验入口是 `tools/hair_verify.py --abdata dist/Sparkle_Hair/abdata`（从要交付的包读回网格与贴图再算读数 + 出六视图预览，预览只画头 + 发），口径见 [19 §7](docs/19-头发mod.md)。
+袜子包的检验入口是 `tools/ab/hc_validate_bundle.py <包>` + `tools/tex_render.py`（逐像素贴图渲染：三角形内插 UV + 双线性采样，唯一能判贴图连续性的查看器），口径见 [24 §8](docs/24-袜子mod.md)。
 
 饰品加一道**包身份唯一性**门禁——`tools/acc_check_set.py`（CAB 名 / AB 名必须全套唯一）。
 Unity 判"同一个包"用的是包内 SerializedFile 的 CAB 名，同源复制的包会让第二个直接拒载，
@@ -129,10 +134,12 @@ Copy-Item 'dist\HC_Heelz\BepInEx' 'D:\game_copy\HC\' -Recurse -Force
 | [18-经验-配件挂件线的通用做法](docs/18-经验-配件挂件线的通用做法.md) | **通用经验（挂件）**：挂件 vs 贴皮的判定、配件解剖五问、三段式配准、贴图烘焙与直通化、刚性/蒙皮决策表、身份五层、模板继承清点、六道验收门、交付清单模板。换一个引擎/一件配件照样能用 |
 | [20-经验-浮空曲面件的贴合与验收](docs/20-经验-浮空曲面件的贴合与验收.md) | **通用经验（浮空件贴合）**：射线覆盖判据（H/K/B/透 四分类）、先判定"透过去看到的是什么"（法线点积辨内壁）、五种修法的代价排序、加层只有"不可见位置"合法、边缘局部贴皮的硬约束、构建改动证明与离线/实机差异的分工。适用于任何有意悬空的曲面件 |
 | [19-头发mod](docs/19-头发mod.md) | **逐件日志（头发）**：为什么走 cloth 直通材质、坐标与尺度、双马尾姿势怎么修、摆位读数、打包模板的硬条件与 UnityPy 三次静默丢改动、裁包后重建 preload 表（死 pathID = 点选闪退）、列表行与 CAB 唯一性、交付门禁 |
+| [24-袜子mod](docs/24-袜子mod.md) | **逐件日志（袜子）**：残件补全的路线判定、源件解剖、原版袜子基线读数、配准、壳生成（脚趾/脚底/袜口/法线）、柱面 UV 与设计迁移（48 带渐变、双图集）、打包与列表行两处必改、13 条坑表 |
 | [02-工具链与环境](docs/02-工具链与环境.md) | 本机环境与 `tools/` 工具地图 |
 | [21-女角色创建界面操作脚本方案](docs/21-女角色创建界面操作脚本方案.md) | 捏人界面的脚本化：坐标模型、点击偏移三层成因与自校准、逐动作校验、手册动作到命令的对照表 |
 | [22-高跟鞋插件-外部调研](docs/22-高跟鞋插件-外部调研.md) | KK/KKS 高跟原理、HC 插件栈、Swdz HighHeels 方案与未决问题 |
 | [23-高跟鞋插件-实现与验证](docs/23-高跟鞋插件-实现与验证.md) | 重编译 Swdz 源码、HC 上的三个时序修复、构建命令、实机验收读数与限制 |
 | [dist/Sparkle_Cloth/README](dist/Sparkle_Cloth/README.md) | 装法、源几何、对齐量、修复与验收读数 |
 | [dist/Sparkle_Hair/README](dist/Sparkle_Hair/README.md) | 装法、文件清单、发色固定方式 |
+| [dist/Sparkle_Socks/README](dist/Sparkle_Socks/README.md) | 装法、文件清单、部件与不进包的部分 |
 | [dist/HC_Heelz/README](dist/HC_Heelz/README.md) | 高跟鞋插件装法、GUI 用法、预设格式与注意事项 |
