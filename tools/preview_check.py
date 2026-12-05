@@ -221,7 +221,7 @@ def _do_render(snap, site, base, out_dir, views, mode, size):
     for view in views:
         png = os.path.join(out_dir, "evidence_%s_%s.png" % (site["id"], view))
         try:
-            info = pr.render_view(snap, site, view, mode, "back", False, png, size, base=base,
+            info = pr.render_view(snap, site, view, mode, png, size, base=base,
                                   refs_dir=ps.REFERENCE_DIR)
         except (Unruleable, SystemExit, Exception):            # noqa: BLE001 - 证据图尽力而为
             continue

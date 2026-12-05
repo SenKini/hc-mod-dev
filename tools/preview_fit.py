@@ -210,7 +210,7 @@ def pen_readings(fit, body):
     return _PEN[key]
 
 
-def render_fit(fit, body, view, mode, cull="back", xray=False, out_png=None, size=None,
+def render_fit(fit, body, view, mode, out_png=None, size=None,
                center=None, dist=None, fov=None, tex=None, flat_color=None, tint=None):
     """旧输入 + 一个机位 + 一种模式 -> PNG 与读数（贴图缺 uv0 时抛 `Unruleable`）。"""
     W, H = pr.parse_size(size) or (FIT_DEFAULT["size"], FIT_DEFAULT["size"])
@@ -223,7 +223,7 @@ def render_fit(fit, body, view, mode, cull="back", xray=False, out_png=None, siz
     sd = pen = None
     if mode == "heat":
         sd, pen = pen_readings(fit, body)
-    info = pr.compose(sample, refs, cam, mode, cull, xray, out_png, Store(), flat_color,
+    info = pr.compose(sample, refs, cam, mode, out_png, Store(), flat_color,
                       None, {0: sd} if sd is not None else None)
     info["view"] = view
     info["pen"] = pen
