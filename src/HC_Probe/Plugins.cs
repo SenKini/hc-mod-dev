@@ -301,6 +301,14 @@ namespace HCProbe
                 Log("command failed: " + e);
                 CaptureSession.WriteError(e, SysPath.GetFileName(path));
             }
+            finally
+            {
+                // 一次性消费：命令文件读完就删。留着的话玩家下次自己启动游戏会被再次触发（改外观 + 定时退出）
+                if (string.Equals(path, CmdPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    try { if (File.Exists(path)) File.Delete(path); } catch { }
+                }
+            }
         }
 
         public static void OnCaptureFinished()

@@ -206,6 +206,16 @@ def install(dll: Path) -> None:
         PLUGIN_LOG.unlink()
 
 
+def uninstall() -> bool:
+    """整目录删掉：残留的插件 + 待执行命令会让玩家自己启动游戏时被误触发。"""
+    try:
+        if PLUGIN_DIR.exists():
+            shutil.rmtree(PLUGIN_DIR)
+        return not PLUGIN_DIR.exists()
+    except Exception:
+        return False
+
+
 # ---------------------------------------------------------------- 游戏侧交互
 
 def launch(extra: list[str], timeout: float = 120.0) -> None:
@@ -639,6 +649,8 @@ def main() -> int:
             report["probeLog"] = PLUGIN_LOG.read_text(encoding="utf-8", errors="replace").splitlines()[-80:]
         except Exception:
             report["probeLog"] = []
+        # 收尾卸载：留着插件和待执行命令，下次玩家自己启动游戏会被误触发（改外观 + 定时退出）
+        report["pluginRemoved"] = uninstall()
         (run_dir / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=1),
                                              encoding="utf-8")
 
