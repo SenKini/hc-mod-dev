@@ -27,7 +27,8 @@
 | 头发缩略图 / 列表行 | 缩略图 = mod 图标 `assets/icon/sparkle_avatar_1306.png`（花火头像）；两行列表包与两个缩略图包各自换了 CAB（同源模板会撞 CAB 被 Unity 拒载）；缩略图按 sprite 自己的贴图引用写像素并只留该对对象；裁包后 preload 表按依赖闭包重排；`rendHair`/`rendLines` 只能填渲染器（填材质点选即闪退），见 [19 §5](docs/19-头发mod.md) |
 | 拟合读数（上衣/内裤） | T-pose 陷入 0、像素穿模 0.00%（0/39894）、裂缝 0、后吊带间隙 2.84 mm（回贴前 13.4）、衣服间穿模 0 对 / 露头 0 顶点；BodyMask 四列置 0（不挖空身体）。全表见 [12 §8](docs/12-服装拟合验证.md) |
 | 拟合读数（手套） | 三姿势陷入 15~17 顶点 4.0 mm（全是腕带**内壁**，被外壁包住不可见）、像素穿模 0.00%、缝分裂 0、strain p99 0.000 |
-| 验收方式 | 游戏内运行不可靠 ⇒ 全部判定来自离线数值 + 透视渲染，见 [12](docs/12-服装拟合验证.md) |
+| 验收方式 | 游戏内运行不可靠 ⇒ 全部判定来自离线数值 + 透视渲染，见 [12](docs/12-服装拟合验证.md)；装进游戏之前的等价门禁与真值对表见 [25](docs/25-离线验证-方案.md) |
+| 门禁复核 | `tools/hc_equiv.py check --bundle <包>`：`HARD` 的每一条带 `data-equal:` 证据，`REVIEW` 才是要人看的 |
 
 刚性基线的竖向锚点：上衣 `t_y = −0.1147`、内裤 `t_y = −0.0805`，依据与复现见 [13 §5.6](docs/13-基线对齐-方案调研.md)。
 
@@ -47,8 +48,8 @@
 blender/      源模型（7 个 .blend）—— 只读，永不删除
 dist/         交付物：Sparkle_Cloth（上衣 + 内裤 + 手套 + 四件饰品 + 缩略图 + 列表 + 预览）、
               Sparkle_Hair（前发 + 后发 + 缩略图 + 列表 + 预览），装法见各自的 README
-docs/         文档：路线 / 工具链 / 流程 / 拟合 / 调研 / 手套（14）· 制衣通则（15）· 饰品日志（16）· 排障方法（17）· 挂件通则（18）· 头发（19）· 浮空件贴合通则（20）
-tools/        现役工具 + ab/（打包与写网格核心）+ bin/（仅存 SB3UGS 压缩包，生产线不用），地图见 docs/02
+docs/         文档：路线 / 工具链 / 流程 / 拟合 / 调研 / 手套（14）· 制衣通则（15）· 饰品日志（16）· 排障方法（17）· 挂件通则（18）· 头发（19）· 浮空件贴合通则（20）· 离线验证方案（25）
+tools/        现役工具 + hcr/（离线内核）+ ab/（打包与写网格核心）+ bin/（仅存 SB3UGS 压缩包，生产线不用），地图见 docs/02
 assets/       icon/（mod 图标）+ 交付用的图标源图
 work/         过程目录（不入库，见下）
 ```
@@ -78,6 +79,7 @@ $py = 'C:\Users\SenKini\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\pytho
 ```
 
 任意 HC 服装包的检验入口是 `tools/cloth_verify.py check --bundle <包>`；判据、口径与门禁顺序在 [12](docs/12-服装拟合验证.md)，修复命令在 [11](docs/11-服装拟合修复.md) §4。
+**装进游戏之前的等价门禁**是 `tools/hc_equiv.py check --bundle <包>`（`HARD`/`REVIEW`/`PASS` + 退出码 0/1/2），离线内核是 `tools/hcr/cli.py`，快照出图是 `tools/hcr_view.py`，方案、命令与「能证/不能证」见 [25](docs/25-离线验证-方案.md)。
 头发包的检验入口是 `tools/hair_verify.py --abdata dist/Sparkle_Hair/abdata`（从要交付的包读回网格与贴图再算读数 + 出六视图预览，预览只画头 + 发），口径见 [19 §7](docs/19-头发mod.md)。
 
 饰品加一道**包身份唯一性**门禁——`tools/acc_check_set.py`（CAB 名 / AB 名必须全套唯一）。
@@ -133,6 +135,7 @@ Copy-Item 'dist\HC_Heelz\BepInEx' 'D:\game_copy\HC\' -Recurse -Force
 | [21-女角色创建界面操作脚本方案](docs/21-女角色创建界面操作脚本方案.md) | 捏人界面的脚本化：坐标模型、点击偏移三层成因与自校准、逐动作校验、手册动作到命令的对照表 |
 | [22-高跟鞋插件-外部调研](docs/22-高跟鞋插件-外部调研.md) | KK/KKS 高跟原理、HC 插件栈、Swdz HighHeels 方案与未决问题 |
 | [23-高跟鞋插件-实现与验证](docs/23-高跟鞋插件-实现与验证.md) | 重编译 Swdz 源码、HC 上的三个时序修复、构建命令、实机验收读数与限制 |
+| [25-离线验证-方案](docs/25-离线验证-方案.md) | **离线验证唯一入口**：为什么离线判过游戏却错、五段式方案、实跑命令、失败模式 F1–F22、能证/不能证边界、已知局限与现状（T02 已验收：单命令 53.6 s 采 6 件；`compare.py` 退出码 1、10 个字段超差；轮廓 IoU 已出数，分档见 C4 §4.1） |
 | [dist/Sparkle_Cloth/README](dist/Sparkle_Cloth/README.md) | 装法、源几何、对齐量、修复与验收读数 |
 | [dist/Sparkle_Hair/README](dist/Sparkle_Hair/README.md) | 装法、文件清单、发色固定方式 |
 | [dist/HC_Heelz/README](dist/HC_Heelz/README.md) | 高跟鞋插件装法、GUI 用法、预设格式与注意事项 |
