@@ -106,7 +106,7 @@
     --new-cab --rebuild-ress --out work/socks/pkg/hanabi_socks_tex.unity3d
 ```
 
-- 成品 **1 245 157 B**、520 objects、`hc_validate_bundle` 全绿；同一命令连跑两次字节数完全相同（CAB 名随机，只有大小可比）。
+- 成品 **1 262 871 B**、520 objects、`hc_validate_bundle` 全绿；同一命令连跑两次字节数完全相同（CAB 名随机，只有大小可比）。
 - `--keep-prefab` 不裁：裁完只剩模板自带的 2 张流式贴图，prefab 的材质槽会缺引用。
 - `--ab-name` 必须写交付路径，AssetBundle 名与 container 路径各出现一次。
 - 法线槽写常量色 `8080FF`（平法线），实体法线走顶点流，不依赖第二张图。
@@ -128,7 +128,7 @@
 | 附件刚性 | 尺度 1.000、件内两两距离变化 0.000%（64 件） | — | 通过 |
 | 附件贴合 | 最小间距 2.06（右）/ 0.18（左上升）/ 0.07 mm（左下段），穿入身体 0 | — | 通过；逐件表见 ledger §T03/T04 |
 | 穿透 | 附件穿入身体 0；袜子壳穿入身体 0（0.2 mm 阈值） | 0 | 通过 |
-| 包结构 | `hc_validate_bundle` 全绿，520 objects，1 245 157 B | — | 通过 |
+| 包结构 | `hc_validate_bundle` 全绿，520 objects，1 262 871 B | — | 通过 |
 | 贴图连续性 | 脚部出岛 0.00%、零面积 UV 1.48% / 2.68%；黑袜面无粉白斑块 | — | 通过，残留见 §6.1 |
 | 网格密度 | 中位三角 R 25.5 / L 19.9 mm²，边长 8.54 / 7.25 mm | 39.8 / 19.9 mm²，11.19 / 8.76 mm | 通过（同档） |
 
@@ -136,7 +136,9 @@
 
 整腿穿戴：`tools/cloth_preview.py`（衣装预览器）以五件拼成的 6424 v 输入，front / side / back / three / low 四向 + 踝部四向近景 + 热力全绿——袜面贴腿、无悬空筒、无翻卷、无露皮，热力图无红区（穿入）；预览器自报的 `pen verts 68` 是 `signed_parity` 在开壳处翻号的假值（这 68 点到身体的**无符号**距离 2.14–20 mm）。证据图 `docs/img/r2_preview_legs.png`、`r2_preview_ankle.png`、`r2_preview_ankle_heat.png`。
 
-游戏内：「服装 → 袜子 → 类型 `[hanabi] 花火ソックス`」可见本件、类型栏显示本件图标、选中不报错也不刷日志；捏人相机固定在胸髋之间、滚轮不缩放，小腿以下不入画，游戏内只做到"列表可见 + 选中渲染正常 + 腿侧近景贴合"（ledger §R2）。
+游戏内：「服装 → 袜子 → 类型 `[hanabi] 花火ソックス`」可见本件、类型栏显示本件图标、选中不报错也不刷日志；捏人相机固定在胸髋之间、滚轮不缩放（3D 区实测只变化 0.06–0.29 %，左键拖拽只抬视角），小腿以下不入画。用户实机截图判**不合格**（小腿/膝盖露皮、膝环离腿、脚部轮廓糊），既有「列表可见 + 选中渲染正常 + 腿侧近景」不足以判通过；R3 用探针真值复核，`on/off` 逐像素差 0 px、`solo_on` 全空，三判据 UNVERIFIABLE，见 [`R3-离线门禁读数.md`](orchestration/sock-foot-restore/R3-离线门禁读数.md)。
+
+离线门禁（并入 master 的 25 号方案）：`tools/hc_equiv.py check` 对本包给 `HARD=0 PASS=38 REVIEW=3`；内核快照 `tools/hcr/cli.py snapshot` 出 254 节点、1 蒙皮渲染器、`unknown=0`；`tools/probe_run.py --items 845620:cloth:111` 50.6 s 采到真值（6424 v、103 骨、5 张贴图、`enabled=isVisible=True`）。三条 REVIEW：`identity.abName`（沿用模板名，游戏内实测已被加载）、`tex.mips`（主贴图 2048×1024 仅 1 层 mip，原版 12 层，**待补**）、`runtime.probe`（样件表只登记 6 个原版件）。
 
 ## 9. 复跑
 
@@ -206,7 +208,7 @@ $py = 'C:\Users\SenKini\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\pytho
 
 | 文件 | 大小 | 装机位置 |
 | --- | --- | --- |
-| `dist/Sparkle_Socks/abdata/chara/MOD/hanabi/cloth/hanabi_socks.unity3d` | 1 245 157 B | `D:\game_copy\HC\abdata\chara\MOD\hanabi\cloth\` |
+| `dist/Sparkle_Socks/abdata/chara/MOD/hanabi/cloth/hanabi_socks.unity3d` | 1 262 871 B | `D:\game_copy\HC\abdata\chara\MOD\hanabi\cloth\` |
 | `dist/Sparkle_Socks/abdata/chara/thumb/hanabi_socks.unity3d` | 26 753 B | `D:\game_copy\HC\abdata\chara\thumb\` |
 | `dist/Sparkle_Socks/abdata/list/characustom/000_845620_hanabi_socks.unity3d` | 1 544 B | `D:\game_copy\HC\abdata\list\characustom\` |
 

@@ -1,4 +1,4 @@
-状态：T01–T07 已完成并验收，R2 返工与验收由 lead 自做（例外已登记）｜下一步 T08 游戏内穿戴验收（捏人相机小脚不入画，未完成，见 ledger §R2）
+状态：T01–T07 已完成且 R2 返工由 lead 自做（例外已登记）；R3 跑通并入 master 的新门禁（HARD=0 / PASS=38 / REVIEW=3）+ 内核快照 + 运行时真值，但穿戴视觉三判据为 UNVERIFIABLE（相机不含小腿），**不合格未解除**，见 R3-离线门禁读数.md｜下一步 T08 换能拍到腿的机位再验
 
 # 袜子补全重做（左右不同款、整片脚部、还原源件全部部件）
 
@@ -7,11 +7,11 @@
 1. `work/socks/mod_R.npz` / `mod_L.npz` 的脚部是**整片袜形**：趾缝不进入，脚尖是连续圆头；逐像素渲染 `footF/footS/sole` 三个视角下看不到"五趾分离"，也看不到皮肤从袜子里面透出来。**已达成**：28 个截面全单环，脚尖留白 0.1104 / 0.1103 mm。
 2. 源 `.blend` 两腿的**全部**部件（`袜子` / `腿环` / `腿饰`）都出现在交付网格里，且各自贴合（每件到身体/袜面的最小间距 ≥ 0.2 mm、无穿透、整件不浮空）。**已达成**：附件 64 件全部进包（11 + 16 + 37），无穿透；3 件带残留（两个 26 v 膝环、一个 24 v 袜口环、一个 6 v 飘带），逐件表见 ledger。
 3. 左右不同款（右长筒 / 左菱格短袜）保持原设计，不强行对称。**已达成**：袜口 0.7893 / 0.2372。
-4. 交付包重新生成并装进 `D:\game_copy\HC`，`hc_validate_bundle` 三个包全绿；`dist/Sparkle_Socks/preview/` 更新。**已达成（R2）**：主包 1 245 157 B、缩略图 26 753 B、列表行 1 544 B；三处同哈希；四张预览图重出；游戏内选中确认双腿渲染（见 ledger 游戏内验收记录）。
+4. 交付包重新生成并装进 `D:\game_copy\HC`，`hc_validate_bundle` 三个包全绿；`dist/Sparkle_Socks/preview/` 更新。**已达成（R2）**：主包 1 262 871 B、缩略图 26 753 B、列表行 1 544 B；三处同哈希；四张预览图重出；R3 已重打包并复核包结构（见 ledger §R3）。
 5. 文档：`docs/24-袜子mod.md`、`README.md`、`dist/Sparkle_Socks/README.md` 与最终状态一致，旧结论（"五趾分离是设计差异"、"腿环腿饰属配件槽不随袜子"）全部删除。**已达成**：三处对 `配件槽`/`五趾分离`/`单面`/`本轮未做` 各 0 命中。
 6. R2 合格线（本轮新增，全部可机验）：**黑袜面不出现袜子色谱以外的颜色**（原写"图集串岛率 ≤ 0.5%"——该判据与"保住源件菱格"不可兼得：左腿小腿带的 UV 取自源件展开，重展会抹平菱格，故改为按渲染取样判色，见 ledger §R2 判据变更）、脚面 UV 面积零三角形 ≤ 3%、中位三角 ≤ 40 mm² 且中位边长 ≤ 10.5 mm、两腿袜口环 y 极差 ≤ 1.5 mm 且环闭合；T01–T05 已验读数（单环、留白、离肤、附件、包结构）不倒退。**已达成**：出岛 R 2.43 / L 13.38% 但全件取值在袜子色谱内；零面积 UV 0.18 / 1.13%（脚 1.48 / 2.68）；中位三角 25.5 / 19.9 mm²、边长 8.54 / 7.25 mm；袜口环极差 1.16 / 0.77 mm；离体、附件、包结构无回归。
 7. 与原版对照：`work/socks/van_cm00.npz` / `van_cm02.npz` 逐项读数（密度、袜口高度、离肤、轮廓）与本件并列出差距 ≤ 原版带宽；增加部分（补全脚部、重建袜面、落位附件）在同倍率渲染下无断裂/无悬浮/无非自然褶皱。**已达成**：8 项逐项对照见 `R2-对照与自然度.md`，密度 25.5 / 19.9 mm²、边长 8.54 / 7.25 mm 落在原版 39.8 / 19.9 与 11.19 / 8.76 之间；袜口环比原版更平；离体 1.60 mm 在原版 1.20–1.70 mm 内；残留只有左袜踝前一处 UV 汇点。
-8. 游戏内穿戴无异常：本件穿在角色身上，正/侧/后/近距四视角无穿模、无皮肤穿孔、无附件飞天、无图案错位；验收后退出游戏。**已达成**：游戏内确认列表可见、图标正确、选中不报错、腿侧近景贴合；整腿四视角由 `tools/cloth_preview.py` 预览器补齐（front/side/back/three/low + 踝部四向 + 热力，无露皮、无悬空、无红区），见 `R2-对照与自然度.md` §4；游戏已退出。
+8. 游戏内穿戴无异常：本件穿在角色身上，正/侧/后/近距四视角无穿模、无皮肤穿孔、无附件飞天、无图案错位；验收后退出游戏。**未达成**：R2 只做到「列表可见 + 选中不报错 + 腿侧近景」，用户实机截图判不合格（小腿/膝盖处露皮、膝环离腿、脚部轮廓糊成一坨）；R3 用新方案复核，真值相机构图只到髋部（on/off 逐像素差 0 px、solo_on 全空），三判据 UNVERIFIABLE，故本条维持未达成。
 
 ## 尺子（原版实测，不可凭感觉）
 
@@ -58,7 +58,7 @@ T02 → T03 → T04 串行：后两片都在 T02 交出的 `tools/sock_trim.py` 
 - `work/socks/pkg/sock_mesh.json`、`pkg/mesh.unity3d`、`pkg/hanabi_socks_tex.unity3d`、`pkg/hanabi_socks_thumb.unity3d` ← T05（已验收，尺寸被 T06 取代）
 - `dist/Sparkle_Socks/**`（主包 + 缩略图 + 列表行 + 四张预览）← T05（已验收）
 - `docs/24-袜子mod.md`、`README.md`、`dist/Sparkle_Socks/README.md` ← T05（已验收）
-- `tools/sock_uv.py`、`tools/sock_texpad.py`、`work/socks/tex/tex_pad.png`、`work/socks/mod_R.npz`（4123 v / 7864 t）/ `mod_L.npz`（1414 v / 2559 t）、`work/socks/pkg/sock_mesh.json`（6424 v / 11329 t）、主包（1 245 157 B）、缩略图（26 753 B）、`dist/Sparkle_Socks/**`、`docs/img/r2_*.png`、`docs/orchestration/sock-foot-restore/R2-读数.md` ← T06（已验收）
+- `tools/sock_uv.py`、`tools/sock_texpad.py`、`work/socks/tex/tex_pad.png`、`work/socks/mod_R.npz`（4123 v / 7864 t）/ `mod_L.npz`（1414 v / 2559 t）、`work/socks/pkg/sock_mesh.json`（6424 v / 11329 t）、主包（1 262 871 B）、缩略图（26 753 B）、`dist/Sparkle_Socks/**`、`docs/img/r2_*.png`、`docs/orchestration/sock-foot-restore/R2-读数.md` ← T06（已验收）
 - `docs/orchestration/sock-foot-restore/R2-对照与自然度.md`、`docs/img/r2_vs_van_*.png`、`docs/img/r2_preview_*.png`、`work/socks/prev_all.npz` ← T07/T08（已验收）
 - `docs/orchestration/sock-foot-restore/ledger.md` §R2 穿戴验收 ← T08（已验收）
 

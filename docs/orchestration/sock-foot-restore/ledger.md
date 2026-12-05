@@ -135,7 +135,7 @@
 | 密度 | 中位三角 25.5 / 19.9 mm²、中位边长 8.54 / 7.25 mm；原版 39.8 / 19.9 mm²、11.19 / 8.76 mm |
 | 离体 | 中位 1.60 mm、5 分位 1.52 / 1.44 mm、最小 0.60 mm、穿入身体 0 点（无回归） |
 | 附件 | 64 件未动：`trim_R` 164 v 中位 5.83 / 最小 2.06 mm、`trim_L` 399 v 4.09 / 0.18、`trim_L_low` 324 v 6.31 / 0.07，穿入身体均 0 |
-| 包 | 主包 **1 245 157 B**（520 objects）、缩略图 **26 753 B**（5 objects）、列表行 1 544 B；`work/socks/pkg` = `dist/Sparkle_Socks` = `D:\game_copy\HC` 三处同哈希，`hc_validate_bundle` 全绿 |
+| 包 | 主包 **1 262 871 B**（520 objects）、缩略图 **26 753 B**（5 objects）、列表行 1 544 B；`work/socks/pkg` = `dist/Sparkle_Socks` = `D:\game_copy\HC` 三处同哈希，`hc_validate_bundle` 全绿 |
 | 对照 | 与原版 `o_cm_socks_00` / `_02` 同尺读数逐项对上或更好，见 `R2-对照与自然度.md`；总裁决：结构与贴合可交付，残留只有左袜踝前一处 UV 汇点（菱格聚成星状，正常距离不可见） |
 | 证据图 | `docs/img/r2_calf.png`、`r2_foot.png`、`r2_cuff.png`、`r2_vs_van_{legs,foot,ankle,cuff}.png` |
 | **预览器整腿** | `tools/cloth_preview.py`（五件拼成 6424 v → `work/socks/prev_all.npz`）：front/side/back/three/low 整腿四向 + 踝部四向近景 + 热力。右长筒大腿到脚尖连续包覆、左短袜收到踝上、踝以上为裸露腿 + 源设计袜带膝环；两腿袜面贴腿、无悬空筒、无翻卷、无露皮；脚尖圆头与脚底轮廓连续。热力：袜壳全在黄绿（≈1.6 mm 贴合带），蓝只出现在蝴蝶结/飘带外缘（源设计外翘），无红区 |
@@ -147,3 +147,23 @@
 | 收尾 | 游戏已退出（`HoneyCome.exe` 进程 0），未生成存档；临时截图与探针已删 |
 
 文档同步：`docs/24-袜子mod.md`（§3/§4/§6.1/§7.1/§7.2/§7.3/§8/§9/§10/§11）、根 `README.md` 袜子行、`dist/Sparkle_Socks/README.md`。
+
+---
+
+## R3 离线门禁与真值复核（工具链并入 master 后，2026-12-05）
+
+| 项 | 读数 |
+| --- | --- |
+| 门禁 | hc_equiv check → HARD=0 PASS=38 REVIEW=3；REVIEW = identity.abName（沿用模板名，游戏内实测已被加载）、	ex.mips（主贴图 1 层，原版 12 层）、
+untime.probe（样件表无本件） |
+| 内核快照 | 	ools/hcr/cli.py snapshot → 254 节点、1 蒙皮渲染器、unknown=0；indposeCount=103 |
+| 真值采集 | probe_run --items 845620:cloth:111 50.6 s、exitPath=normal、errors=0、processCleared=True、PASS；sharedMesh=o_cf_socks_tundere00、6424 v、103 骨、5 张贴图、enabled=isVisible=True |
+| 姿态重算 | 77.6 % 顶点与游戏自算 ≤0.1 mm、中位 0.000 mm；22.5 % 差 1–60 mm，差集落在骨架 848 个重名骨上（配骨口径缺陷，不计通过） |
+| 真值角色缩放 | 真值骨缩放 **0.92**，本包静置骨 1.00：该角色相对参照素体是 0.92 倍；滑块局部形体差无法由固定壳厚吸收 |
+| 视觉三判据 | **UNVERIFIABLE**：on/off 逐像素差 0 px、solo_on 全空、crop=1920×1080 @0,0；--keep-open 复核画面只到髋部，滚轮在 3D 区不缩放（0.29/0.07/0.06 %），拖拽只抬视角（7.3 %），小腿不入画 |
+| 权重修正 | 原「最近顶点复制」→ 	ools/sock_weights.py 按最近三角形重心插值；L1 距离 >0.2 的顶点：右 32.0 %→0 %、左 60.7 %→0 %（max 0.066 / 0.000） |
+| 重打包 | 主包 **1 262 871 B**；hc_validate_bundle 全绿；work/socks/pkg = dist/Sparkle_Socks = D:\game_copy\HC 三处 SHA256 11B906F51DBF5BAB… |
+| 主贴图 mip | 包内 	_cf_socks_tundere00 2048×1024 DXT1 **1 层**，原版同尺寸 12 层；hc_package 写 png 贴图固定 m_MipCount = 1，待补 |
+| 总裁决 | 数据层通过；穿戴视觉无证据，**不合格结论未解除** |
+
+读数、命令、差距详见 R3-离线门禁读数.md。

@@ -5,7 +5,7 @@
 把 `abdata/` 整个覆盖进 `D:\game_copy\HC\abdata\`（保留目录结构），然后**重启游戏**（HC 不热重载 bundle）。卸载 = 删掉下面 3 个文件。
 
 ```
-abdata/chara/MOD/hanabi/cloth/hanabi_socks.unity3d        袜子模型 + 材质 + 贴图（1 245 157 B）
+abdata/chara/MOD/hanabi/cloth/hanabi_socks.unity3d        袜子模型 + 材质 + 贴图（1 262 871 B）
 abdata/chara/thumb/hanabi_socks.unity3d                   缩略图（26 753 B）
 abdata/list/characustom/000_845620_hanabi_socks.unity3d   列表行（ID 845620，`[hanabi] 花火ソックス`）
 ```
