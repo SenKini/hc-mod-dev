@@ -11,7 +11,7 @@
     python tools/hc_preview.py check --root dist/Sparkle_Cloth --root dist/Sparkle_Hair --out <dir>
 
 `render`：每种输入都走同一颗光栅（`tools/preview_render.py`）：六类部位、四种模式（texture / flat /
-heat / nofill）、`--cull off`、`--xray`、真值机位 `--camera`、近景视角（waist / neck / hem）。
+heat / nofill）、默认三视图（front / left / back）、真值机位 `--camera`、近景视角（waist / neck / hem）。
 每张 PNG 配同名 sidecar（`.json`），目录里再落一份 `preview.json` 汇总 `runs[]` 与
 `unruleable[]`。出不了图（缺 uv0、缺贴图、看不见参照面）只记原因，不落占位色图。
 
@@ -132,8 +132,6 @@ def run_render(a):
         raise InputError("runtime json 不存在：%s" % a.runtime)
     if a.site and site_from_text(a.site) is None:
         raise InputError("未知部位 %r（可选 %s）" % (a.site, ",".join(sorted(SITE))))
-    if a.cull not in ("back", "off"):
-        raise InputError("--cull 只认 back 或 off（收到 %r）" % a.cull)
     if not a.out:
         raise InputError("--out 必填（图与 sidecar、preview.json 的目录）")
     out_dir = os.path.abspath(a.out)
@@ -201,11 +199,11 @@ def run_render(a):
             cam = None if inputs[0] == "fit" or not a.camera else truth_cam_for(a, view, W, H)
             try:
                 if inputs[0] == "fit":
-                    info = pf.render_fit(fit, body, view, mode, a.cull, a.xray, png, a.size,
+                    info = pf.render_fit(fit, body, view, mode, png, a.size,
                                          None, a.dist, a.fov, a.tex, a.flat_color_rgb,
                                          a.flat_body_rgb)
                 else:
-                    info = pr.render_view(snap, site, view, mode, a.cull, a.xray, png, a.size,
+                    info = pr.render_view(snap, site, view, mode, png, a.size,
                                           a.flat_color_rgb, a.flat_body_rgb, base, a.refs, cam,
                                           a.camera)
             except Unruleable as e:
@@ -234,7 +232,7 @@ def run_render(a):
     doc = {"tool": "hc_preview render",
            "generatedAt": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
            "input": {k: os.path.abspath(getattr(a, k)) for k in inputs},
-           "site": site["id"], "views": views, "modes": modes, "cull": a.cull, "xray": a.xray,
+           "site": site["id"], "views": views, "modes": modes,
            "size": [W, H], "snapshot": snap_path, "camera": a.camera, "refs": a.refs,
            "bundleReads": list(BUNDLE_READS) if inputs[0] == "bundle" else [],
            "snapshotOnly": inputs[0] == "snapshot", "frames": frames, "runtime": geo,
@@ -256,12 +254,10 @@ def build_parser():
     r.add_argument("--body", help="素体 npz（配合 --fit）")
     r.add_argument("--site", help="强制部位（%s，默认自动识别）" % ",".join(sorted(SITE)))
     r.add_argument("--prefab", help="包内 prefab 根名（多个根时指定）")
-    r.add_argument("--views", default="front,three,left,back",
-                   help="视角，逗号分隔（%s）" % ",".join(pr.VIEWS))
+    r.add_argument("--views", default="front,left,back",
+                   help="视角，逗号分隔（默认三视图 front,left,back；可选 %s）" % ",".join(pr.VIEWS))
     r.add_argument("--mode", default="texture", help="出图模式（%s）" % ",".join(MODES))
     r.add_argument("--sweep", action="store_true", help="四种模式各出一遍（× --views）")
-    r.add_argument("--cull", default="back", help="背面剔除：back（默认）或 off")
-    r.add_argument("--xray", action="store_true", help="被遮住的参照件半透明透出")
     r.add_argument("--camera", help="真值机位 json（work/probe 的 camera 段）")
     r.add_argument("--runtime", help="运行时快照 json（覆盖静态顶点/矩阵）")
     r.add_argument("--size", help="画布：1024 或 1920x1080")

@@ -25,10 +25,7 @@ SKIN = (214, 182, 160)
 BG = (255, 255, 255)
 SAMPLE = (200, 40, 40)
 BODY = (40, 90, 200)
-XRAY_ALPHA = 0.35
 HEAT_SCALE = 0.08                 # 热力图满量程：±8 cm
-# 参照件沿视线后移（米）：游戏里贴身处的头面被 BodyMask 挖空，离线用同一口径逼近。
-REFERENCE_DEPTH_BIAS = 0.02
 # 参照快照（body.json / head.json / bones_*.json）的默认目录。
 REFERENCE_DIR = os.path.join(ROOT, "work", "view", "snap")
 MODES = ("texture", "flat", "heat", "nofill")
