@@ -11,7 +11,7 @@
     python tools/hc_preview.py check --root dist/Sparkle_Cloth --root dist/Sparkle_Hair --out <dir>
 
 `render`：每种输入都走同一颗光栅（`tools/preview_render.py`）：六类部位、四种模式（texture / flat /
-heat / nofill）、默认三视图（front / left / back）、真值机位 `--camera`、近景视角（waist / neck / hem）。
+heat / nofill）、默认三视图（front / left / back）、真值机位 `--camera`、近景视角（waist / neck / hem / feet）。
 每张 PNG 配同名 sidecar（`.json`），目录里再落一份 `preview.json` 汇总 `runs[]` 与
 `unruleable[]`。出不了图（缺 uv0、缺贴图、看不见参照面）只记原因，不落占位色图。
 

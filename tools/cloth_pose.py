@@ -9,8 +9,11 @@ usage as a library:
     sk = Skeleton("work/geom/body_skel.json")
     sk.set_pose({"cf_s_shoulder01_L": (axis, deg), ...})
     Vp = sk.skin(weights, positions)
+    sk.set_heel(height=0.05, angle=25, toe=15)     # HC 高跟鞋插件的摆脚语义
+    Vp = sk.skin(weights, positions)
 
 CLI: python tools/cloth_pose.py <skel.json> [--pose name] --list
+     python tools/cloth_pose.py <skel.json> --heel 0.05,25,15
 """
 import json
 import math
@@ -29,6 +32,18 @@ def quat_to_mat(q):
         [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
         [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
         [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
+    ])
+
+
+def quat_mul(a, b):
+    """Hamilton product, Unity (x, y, z, w) layout: a * b 先转 a 再转 b 的局部序。"""
+    x1, y1, z1, w1 = a
+    x2, y2, z2, w2 = b
+    return np.array([
+        w1 * x2 + x1 * w2 + y1 * z2 - z1 * y2,
+        w1 * y2 - x1 * z2 + y1 * w2 + z1 * x2,
+        w1 * z2 + x1 * y2 - y1 * x2 + z1 * w2,
+        w1 * w2 - x1 * x2 - y1 * y2 - z1 * z2,
     ])
 
 
@@ -61,6 +76,10 @@ class Skeleton:
         self.rest_world = {}
         self.rest_rot = {}
         self.pose_rot = {}
+        self.local_rot = {}      # pid -> 局部旋转覆盖（quat），高跟鞋语义用
+        self.local_pos = {}      # pid -> 局部位置覆盖（vec3），高跟鞋语义用
+        self.anchor_score = {}
+        self.heel = None
         self._compute_rest()
 
     def merge(self, path, only_names=None):
@@ -96,6 +115,9 @@ class Skeleton:
             added += 1
         self.rest_world = {}
         self.rest_rot = {}
+        self.local_rot = {}
+        self.local_pos = {}
+        self.heel = None
         self._compute_rest()
         return added
 
@@ -167,6 +189,41 @@ class Skeleton:
                 for ax, dg in val:
                     self.rotate(bone, ax, dg)
 
+    def clear_heel(self):
+        self.local_rot = {}
+        self.local_pos = {}
+        self.heel = None
+
+    def set_heel(self, height=0.0, angle=0.0, toe=0.0):
+        """HC 高跟鞋插件（src/HC_Heelz/HeelsController.cs）的摆脚语义，逐字照抄：
+
+            cf_n_height.localPosition.y       = height            # 绝对值覆盖，x/z 保留
+            cf_j_foot_L/R.localRotation       = base * Euler(angle, 0, 0)
+            cf_j_toes_L/R.localRotation       = base * Euler(toe, 0, 0)
+
+        `base` 是静置态（rest）的局部旋转。注意这是**局部后乘**，与 `set_pose`
+        的"绕骨点在世界空间追加旋转"不是同一件事：脚骨带缩放、父骨有旋转时两者
+        结果不同，所以这里写局部量、由 `posed_world` 正向算出世界矩阵。
+        """
+        self.clear_heel()
+        self.heel = {"height": float(height), "angle": float(angle), "toe": float(toe)}
+
+        def euler_x(deg):
+            t = math.radians(float(deg))
+            return np.array([math.sin(t / 2.0), 0.0, 0.0, math.cos(t / 2.0)])
+
+        hb = self.pid_for("cf_n_height")
+        t = self.by_pid[hb]
+        base = np.array(t["pos"], dtype=np.float64)
+        self.local_pos[hb] = np.array([base[0], float(height), base[2]])
+        for bone, deg in (("cf_j_foot_L", angle), ("cf_j_foot_R", angle),
+                          ("cf_j_toes_L", toe), ("cf_j_toes_R", toe)):
+            pid = self.pid_for(bone)
+            if abs(float(deg)) > 0.01:
+                self.local_rot[pid] = quat_mul(np.array(self.by_pid[pid]["rot"], np.float64),
+                                               euler_x(deg))
+        return self.heel
+
     def posed_world(self):
         """World matrices with the pose applied.  A bone's extra rotation is applied
         about its own head in world space, and inherited by its children."""
@@ -180,8 +237,8 @@ class Skeleton:
                 cache[pid] = np.eye(4)
                 return cache[pid]
             loc = np.eye(4)
-            loc[:3, :3] = quat_to_mat(t["rot"]) @ np.diag(t["scl"])
-            loc[:3, 3] = t["pos"]
+            loc[:3, :3] = quat_to_mat(self.local_rot.get(pid, t["rot"])) @ np.diag(t["scl"])
+            loc[:3, 3] = self.local_pos.get(pid, t["pos"])
             father = t["father"]
             base = (w(father, depth + 1) @ loc) if (father is not None and father in self.by_pid) else loc
             R = self.pose_rot.get(pid)
@@ -302,6 +359,9 @@ POSE_PRESETS = {
 
 if __name__ == "__main__":
     sk = Skeleton(sys.argv[1])
+    skel_doc = json.load(open(sys.argv[1], encoding="utf-8"))
+    if skel_doc.get("bone_pid"):
+        sk.set_anchors(skel_doc["bone_pid"])
     if "--list" in sys.argv:
         print("bones (%d transforms, %d named):" % (len(sk.by_pid), len(sk.name_pid)))
         for nm in sorted(sk.name_pid)[:200]:
@@ -311,12 +371,24 @@ if __name__ == "__main__":
         sk.set_pose(POSE_PRESETS[name])
         W = sk.posed_world()
         for probe in ("cf_s_thigh02_L", "cf_s_leg02_L", "cf_s_spine03", "cf_s_hand_L"):
-            pid = sk.name_pid.get(probe)
+            pid = sk.pid_for(probe) if probe in sk.name_pid else None
             if pid is None:
                 continue
             print("POSE %-9s %-14s head rest %s -> posed %s" % (
                 name, probe,
                 np.round(sk.rest_world[pid][:3, 3], 4), np.round(W[pid][:3, 3], 4)))
+    if "--heel" in sys.argv:
+        spec = sys.argv[sys.argv.index("--heel") + 1]
+        h, a, t = [float(v) for v in spec.split(",")]
+        sk.set_heel(h, a, t)
+        W = sk.posed_world()
+        print("HEEL> height %.4f m angle %.2f deg toe %.2f deg" % (h, a, t))
+        for probe in ("cf_n_height", "cf_j_foot_L", "cf_j_toes_L", "cf_j_head"):
+            if probe not in sk.name_pid:
+                continue
+            pid = sk.pid_for(probe)
+            print("HEEL %-13s head rest %s -> posed %s" % (
+                probe, np.round(sk.rest_world[pid][:3, 3], 4), np.round(W[pid][:3, 3], 4)))
     if "--skin-test" in sys.argv:
         npz = sys.argv[sys.argv.index("--skin-test") + 1]
         d = np.load(npz, allow_pickle=True)

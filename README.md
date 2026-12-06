@@ -1,6 +1,6 @@
-# HoneyCome MOD 工作区
+﻿# HoneyCome MOD 工作区
 
-一句话：把 `blender/` 的花火源模型做成 HC 可用的服装 / 头发 / 袜子 / 饰品 MOD，并维护高跟鞋插件。
+一句话：把 `blender/` 的花火源模型做成 HC 可用的服装 / 头发 / 袜子 / 饰品 / 鞋 MOD，并维护高跟鞋插件。
 
 ## 目标与环境
 
@@ -22,10 +22,11 @@
 
 ```
 README.md      本文件：目标 / 目录 / 交付物 / 红线 / 复验 / 文档索引
-assets/        icon/（mod 图标 sparkle_avatar_1306.png，四件包的缩略图都来自它）
+assets/        icon/（mod 图标 sparkle_avatar_1306.png，各包缩略图都来自它）
 blender/       源模型（9 个 .blend）—— 只读，所有产物的唯一源头
-dist/          交付物（59 个文件）：Sparkle_Cloth / Sparkle_Hair / Sparkle_Socks / HC_Heelz + HC_Heelz.zip
-docs/          13 篇文档，01–13，见文末索引
+dist/          交付物（72 个文件）：Sparkle_Cloth / Sparkle_Hair / Sparkle_Socks
+               / Sparkle_Shoes / HC_Heelz + HC_Heelz.zip
+docs/          15 篇文档，01–15 + research/（外部调研，带引用），见文末索引
 src/           HC_Heelz/ 高跟鞋插件源码（.csproj + 4 个 .cs）
 tools/         现役工具：顶层 *.py + ab/（打包与写网格核心）+ hcr/（离线内核）+ sock_check/（贴皮件验收）
                + dotnet-sdk/ dotnet-home/ temp/（插件构建链，不入库）
@@ -64,19 +65,28 @@ tools/         现役工具：顶层 *.py + ab/（打包与写网格核心）+ h
 | --- | --- | --- | --- | --- |
 | 袜子 | `abdata/chara/MOD/hanabi/cloth/hanabi_socks.unity3d`（1 424 022 B） | 845620 | 6424 v / 11329 t、103 骨、1 材质 `m_cf_socks_tundere00`、2048×1024 单图集（12 层 mip）；源件是残件（开壳、五瓣分趾、无厚度、左右不同款）→ 从体表生成壳 + 附件迁移补全；脚部 28 个截面全单环、脚尖留白 0.110 mm；角色姿态壳到素体最小 1.60 / 1.56 mm、中位 2.73 / 2.53 mm、穿入 0；附件 64 件全部有接触；门禁 `hc_equiv` HARD=0（PASS 39 / REVIEW 2） | 服装 → 袜子（类型栏 `[hanabi] 花火ソックス`） |
 
+### Sparkle_Shoes（鞋）
+
+| 件 | 包内路径 | 列表 ID | 关键读数 | 装机位置 |
+| --- | --- | --- | --- | --- |
+| 鞋 | `abdata/chara/MOD/hanabi/cloth/hanabi_shoes01.unity3d`（2 278 651 B） | 845601（cat 112 `co_shoes`） | 618 v / 900 t、单网格 1 槽、模板 `p_cf_shoes_pumps00` 的 8 骨（有权重 4 根 222 / 222 / 110 / 110，权重和 1.000）、1 材质 `m_cf_shoes_pumps00`、主图 2048×1024 RGBA32 12 层 mip；`heel_pose` 高跟态鞋底 −0.0 mm、脚出鞋 0/1128（原版基线 48 点 / 6.5 mm）、鞋进腿脚 0/618（最深 −0.9 mm，原版基线 138 点 / 12.2 mm）、边比 1.000；`cloth_verify` PASS、`hc_equiv` HARD=0（REVIEW 5 / PASS 42） | 服装 → 鞋子 |
+| 高跟预设 | `BepInEx/plugins/SwdzHighheels/config/o_shoes_huahuo01_618.json`（157 B） | 渲染器 `o_shoes_huahuo01` / 618 顶点 | `height = 0.034`、`angle = 21.2`、`toe = 0`（21.2° = 源件鞋腔自身倾角） | 覆盖到游戏根目录 |
+
+缩略图 `abdata/chara/thumb/hanabi_shoes.unity3d`（92 086 B），列表行 `abdata/list/characustom/000_845601_hanabi_shoes.unity3d`，装法与卸载另见 `dist/Sparkle_Shoes/README.md`。**依赖 `dist/HC_Heelz/`**：鞋腔是 21.2° 斜腔，平底脚踝姿态下必须由插件把脚摆成高跟态；不装插件时鞋底 **−42.2 mm**，整只埋进地面。做法与两态判据见 [14-鞋](docs/14-鞋.md)。
+
 ### HC_Heelz（高跟鞋插件）
 
 | 件 | 包内路径 | 标识 | 关键读数 | 装机位置 |
 | --- | --- | --- | --- | --- |
 | 插件 | `dist/HC_Heelz/BepInEx/plugins/SwdzHighheels/HC_Heelz.dll`（52 224 B） | net6.0 / BepInEx 6 IL2CPP | `height` → `cf_n_height`、`angle` → `cf_j_foot_L/R`、`toe` → `cf_j_toes_L/R`；H 键 GUI、`Edit Mode` 调参、`Save Config` 存当前鞋 | 覆盖到游戏根目录 |
-| 内置预设 | `.../SwdzHighheels/config/o_shoes_pumps00_2014.json`（155 B） | 渲染器 `o_shoes_pumps00` / 2014 顶点 / 列表 ID 9 | `height = 0.05`、`angle = 25`、`toe = 15`（手调起点，不是通用公式） | 同上 |
+| 内置预设 | `.../SwdzHighheels/config/o_shoes_pumps00_2014.json`（155 B） | 渲染器 `o_shoes_pumps00` / 2014 顶点 / 列表 ID 9 | `height = 0.05`、`angle = 25`、`toe = 15`（手调起点，不是通用公式）；鞋类预设的匹配键是「渲染器名 + 顶点数」，文件名 `<渲染器名>_<顶点数>.json`。花火鞋自带的那条 `o_shoes_huahuo01_618.json`（`0.034 / 21.2 / 0`）随 `dist/Sparkle_Shoes/` 交付 | 同上 |
 
 交付压缩包 `dist/HC_Heelz.zip`（24 966 B）用于分发。
 
 ## 红线
 
 - **`blender/` 下任何文件不许删除、不许移动、不许覆盖**：它是所有产物的唯一源头。
-- **`assets/`、`dist/` 不得被清理误删**：`dist/` 是交付物（59 个文件，含 `HC_Heelz.zip`），`assets/icon/sparkle_avatar_1306.png` 是四件包缩略图的源图。
+- **`assets/`、`dist/` 不得被清理误删**：`dist/` 是交付物（72 个文件，含 `HC_Heelz.zip`），`assets/icon/sparkle_avatar_1306.png` 是各包缩略图的源图。
 - 过程产物（中间包、调试图、对齐结果、门禁产物）一律不入库；源几何与摆位都能由 `blender/` + `tools/` 重新生成。
 
 ## 复验与装机
@@ -111,6 +121,14 @@ $env:PYTHONIOENCODING = 'utf-8'
 & $py tools/ab/hc_validate_bundle.py dist\Sparkle_Socks\abdata\chara\MOD\hanabi\cloth\hanabi_socks.unity3d
 & $py tools/hc_equiv.py check --bundle dist\Sparkle_Socks\abdata\chara\MOD\hanabi\cloth\hanabi_socks.unity3d
 
+# 鞋：两态（高跟态 / 不装插件的静置态）
+& $py tools/heel_pose.py --bundle dist\Sparkle_Shoes\abdata\chara\MOD\hanabi\cloth\hanabi_shoes01.unity3d `
+    --height 0.034 --angle 21.2 --toe 0 --out out\heel\pack\pose_dist
+& $py tools/heel_pose.py --bundle dist\Sparkle_Shoes\abdata\chara\MOD\hanabi\cloth\hanabi_shoes01.unity3d `
+    --height 0 --angle 0 --toe 0 --out out\heel\pack\pose_flat
+& $py tools/cloth_verify.py check --bundle dist\Sparkle_Shoes\abdata\chara\MOD\hanabi\cloth\hanabi_shoes01.unity3d --poses tpose
+& $py tools/hc_equiv.py check --bundle dist\Sparkle_Shoes\abdata\chara\MOD\hanabi\cloth\hanabi_shoes01.unity3d
+
 # 饰品身份门禁：CAB / AB 名全套唯一 + 顶点流布局
 & $py tools/acc_check_set.py --dir dist\Sparkle_Cloth\abdata --glob 'chara/MOD/hanabi/acc/*.unity3d'
 ```
@@ -118,7 +136,7 @@ $env:PYTHONIOENCODING = 'utf-8'
 - 判据、阈值、误报与门禁顺序：[05-验证与门禁](docs/05-验证与门禁.md)；拟合与修复算子：[04-拟合与修复](docs/04-拟合与修复.md)。
 - 门禁三档：`HARD`（一定错）/ `REVIEW`（要人看）/ `PASS`，`hc_equiv.py` 退出码 0 / 1 / 2。
 - 袜子的贴图连续性只能用 `tools/tex_render.py`（逐三角形内插 UV + 双线性采样的逐像素渲染）判，完整命令见 [10](docs/10-袜子.md) §9。
-- 各类包的检验入口与完整命令链：[03](docs/03-服装制作流程.md)、[07](docs/07-手套.md)、[08](docs/08-饰品与挂件.md)、[09](docs/09-头发.md)、[10](docs/10-袜子.md)。
+- 各类包的检验入口与完整命令链：[03](docs/03-服装制作流程.md)、[07](docs/07-手套.md)、[08](docs/08-饰品与挂件.md)、[09](docs/09-头发.md)、[10](docs/10-袜子.md)、[14](docs/14-鞋.md)。
 
 ## 高跟鞋插件
 
@@ -135,7 +153,7 @@ $env:DOTNET_CLI_HOME="$PWD\tools\dotnet-home"; $env:NUGET_PACKAGES="$PWD\tools\n
 ```
 
 - 用法：游戏内按 `H` 开窗口 → 打开 `Edit Mode` → 调 `Height` / `Ankle` / `Toe` → `Save Config` → 关 `Edit Mode`；预设写到 `BepInEx/plugins/SwdzHighheels/config/<渲染器名>_<顶点数>.json`（字段 `id` / `shoeName` / `matchName` / `vertCount` / `height` / `angle` / `toe`），换角色 / 重进游戏仍生效。
-- 内置预设 `o_shoes_pumps00_2014.json` 对应原版「簡約浅口鞋」（列表 ID 9、2014 顶点），`0.05 m / 25° / 15°`。
+- 内置预设 `o_shoes_pumps00_2014.json` 对应原版「簡約浅口鞋」（列表 ID 9、2014 顶点），`0.05 m / 25° / 15°`；随鞋交付的 `o_shoes_huahuo01_618.json`（`0.034 / 21.2 / 0`）在 `dist/Sparkle_Shoes/` 下。
 - 应用时机必须在动画 / IK 之后（`Human.LateUpdate` postfix + `Camera.onPreCull` 兜底）；三个时序问题、实机检查项与限制见 [11-高跟鞋插件](docs/11-高跟鞋插件.md)。
 
 ## 文档
@@ -155,5 +173,7 @@ $env:DOTNET_CLI_HOME="$PWD\tools\dotnet-home"; $env:NUGET_PACKAGES="$PWD\tools\n
 | 11 | [高跟鞋插件](docs/11-高跟鞋插件.md) | 运行时骨骼补偿插件：参数、应用时机、换鞋识别、三处时序修复、构建与实机检查项 |
 | 12 | [排障方法](docs/12-排障方法.md) | 改二进制资源包的通用排障：现象 / 机制 / 判据三层、十条通则、现象速查、交付前十项门禁、反模式 |
 | 13 | [浮空件贴合](docs/13-浮空件贴合.md) | 有意悬空曲面件的边缘判据、五种修法的代价排序、构建改动证明与离线 / 实机分工 |
+| 14 | [鞋](docs/14-鞋.md) | 鞋类 hardmod：`co_shoes` 25 列与 8 骨模板、反旋落静置版、高跟两态判据、坑表与限制 |
+| 15 | [通用经验](docs/15-通用经验.md) | 跨界规律：路线判定、原版基线、两态验收、形变纪律、四件套身份链、参数化与反模式 |
 
-各包的装法与文件清单另见 `dist/Sparkle_Cloth/README.md`、`dist/Sparkle_Hair/README.md`、`dist/Sparkle_Socks/README.md`、`dist/HC_Heelz/README.md`。
+各包的装法与文件清单另见 `dist/Sparkle_Cloth/README.md`、`dist/Sparkle_Hair/README.md`、`dist/Sparkle_Socks/README.md`、`dist/Sparkle_Shoes/README.md`、`dist/HC_Heelz/README.md`。
