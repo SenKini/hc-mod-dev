@@ -261,7 +261,13 @@ class Snapshot(object):
         self.skipped = set()
         self._tex = {}
         self.materials = {}
+        self.material_color = {}
+        self.material_float = {}
         for m in self.data.get("materials") or []:
+            name = m.get("name")
+            props = m.get("properties") or {}
+            self.material_color[name] = props.get("colors") or {}
+            self.material_float[name] = props.get("floats") or {}
             tex = {}
             for prop, desc in ((m.get("properties") or {}).get("texenv") or {}).items():
                 tex[prop] = desc if isinstance(desc, dict) else (

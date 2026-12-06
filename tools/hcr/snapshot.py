@@ -197,11 +197,12 @@ def _collect_materials(mats, materials_out, textures_out):
             "name": mi.get("material"),
             "shaderName": mi.get("shader"),
             "shaderKeywords": [],
-            "renderQueue": None,
+            "renderQueue": mi.get("renderQueue"),
             "enabledKeywords": [],
             "properties": {
                 "texenv": {k: (v or {}).get("texture") for k, v in (mi.get("textures") or {}).items()},
                 "floats": mi.get("floats") or {},
+                "colors": mi.get("colors") or {},
             },
             "propertySourceIsOffline": True,
         })

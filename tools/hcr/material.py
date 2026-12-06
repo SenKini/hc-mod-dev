@@ -79,6 +79,11 @@ def material_info(mat, objs, containers):
     flt = {}
     for key, val in _pairs(props.get("m_Floats")):
         flt[key] = float(val or 0.0)
+    cols = {}
+    for key, val in _pairs(props.get("m_Colors")):
+        val = val or {}
+        cols[key] = [float(val.get("r", 1.0)), float(val.get("g", 1.0)),
+                     float(val.get("b", 1.0)), float(val.get("a", 1.0))]
     shader_obj = objs.get(_pp(mat.get("m_Shader")))
     shader_name = None
     if shader_obj is not None and shader_obj.type.name == "Shader":
@@ -89,6 +94,8 @@ def material_info(mat, objs, containers):
         "shader": shader_name,
         "textures": tex,
         "floats": flt,
+        "colors": cols,
+        "renderQueue": int(mat.get("m_CustomRenderQueue") or -1),
     }
 
 

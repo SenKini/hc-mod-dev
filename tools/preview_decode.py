@@ -61,6 +61,13 @@ def index_tris(tree, nverts=None):
     spans = [[i, int(s.get("firstByte", 0)) // width // 3, int(s.get("indexCount", 0)) // 3]
              for i, s in enumerate(tree.get("m_SubMeshes") or [])]
     if spans and sum(s[2] for s in spans) != len(tris):
+        # 有的 mod 写入器把 SubMesh.indexCount 写成字节数：按字节换算后能对上就认这一口径
+        counts = [int(s.get("indexCount", 0)) for s in tree.get("m_SubMeshes") or []]
+        if sum(counts) == len(raw) and sum(c // width for c in counts) == len(idx):
+            spans = [[i, int(s.get("firstByte", 0)) // width // 3,
+                      int(s.get("indexCount", 0)) // width // 3]
+                     for i, s in enumerate(tree.get("m_SubMeshes") or [])]
+    if spans and sum(s[2] for s in spans) != len(tris):
         return None, [], "子网格 indexCount 合计 %d != 三角形数 %d" % (
             sum(s[2] for s in spans), len(tris))
     return tris, (spans or [[0, 0, len(tris)]]), None
@@ -251,26 +258,33 @@ def list_row_for(bundle, game, site=None):
 
 
 def prefab_of(host, site=None, want=None):
-    """包里的 prefab 根（`p_` 开头且无父节点）：`--prefab` 优先，其次按部位名匹配。"""
-    names = []
+    """包里的 prefab 根（无父节点的 GameObject）：`--prefab` 优先，其次按部位名匹配。
+
+    原版包用 `p_` 前缀，社区 mod 不保证（如 Graf 头的根就叫 `Bremarton_Head_00`）：
+    先按 `p_` 前缀找，找不到时整包只有一个根就直接用它。
+    """
+    roots = []
     for o in host.env.objects:
         if o.type.name != "GameObject":
             continue
         nm = o.read_typetree().get("m_Name") or ""
-        if not str(nm).startswith("p_"):
-            continue
         node = host.graph.node_of_go(o.path_id)
         if node is not None and node.father:
             continue
-        names.append(nm)
+        roots.append(nm)
+    names = [n for n in roots if str(n).startswith("p_")]
     if want:
-        if want not in names:
-            raise InputError("包里没有名为 %r 的 prefab 根（候选：%s）"
-                             % (want, ",".join(sorted(names)) or "无"))
-        return want, names
+        if want in roots:
+            return want, names or roots
+        if len(roots) == 1:                 # 部位默认 prefab 是原版的；mod 包只有自己一个根
+            return roots[0], roots
+        raise InputError("包里没有名为 %r 的 prefab 根（候选：%s）"
+                         % (want, ",".join(sorted(names or roots)) or "无"))
     if len(names) == 1:
         return names[0], names
     if not names:
+        if len(roots) == 1:
+            return roots[0], roots
         raise InputError("包里没有 p_ 开头的 prefab 根，用 --prefab 指定")
     hit = [n for n in names if site and (site["id"] in n.lower())]
     if len(hit) == 1:

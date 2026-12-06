@@ -73,6 +73,8 @@ FALLBACK = {
                  "legsl": {"turn": 90.0, "height": 0.42, "band": 0.42, "unit": 1.35},
                  "feet": {"turn": 0.0, "height": 0.18, "band": 0.20, "unit": 0.80}},
     "lateralCenter": ["left", "right"],
+    # 头/脸/发饰按头的尺度取景，否则 1024 画布里只有 ~160 px，看不清五官
+    "unitById": {"head": 0.55},
     "fitTop": ["head", "acc", "hair"],
     "fitCenter": {"cloth": 1.15, "shoes": 0.35},
 }
@@ -260,7 +262,8 @@ def aim(site, parts, view=None):
     if site["id"] in FALLBACK["fitTop"] and parts:
         allv = np.concatenate([p.verts for p in parts])
         h = float(allv[:, 1].max() + allv[:, 1].min()) / 2.0
-    return [0.0, max(0.05, h), 0.0], None
+    unit = FALLBACK.get("unitById", {}).get(site["id"])
+    return [0.0, max(0.05, h), 0.0], unit
 
 
 def lateral(site, view, parts=None):
@@ -274,8 +277,12 @@ def lateral(site, view, parts=None):
 
 
 # --------------------------------------------------------------------------- 光栅
-def _fill(X, Y, Z, idb, zb, pi):
-    """扫描线填充，逐像素取最近一层；深度按 `1/Z` 屏幕线性再取倒数（透视正确插值）。"""
+def _fill(X, Y, Z, idb, zb, pi, tid=None, tribuf=None):
+    """扫描线填充，逐像素取最近一层；深度按 `1/Z` 屏幕线性再取倒数（透视正确插值）。
+
+    `tid`/`tribuf` 记录胜出的三角形下标：同一件的不同材质槽在屏幕上重叠时（头/脸的多材质件），
+    只按件号认领像素会把落选的槽也画上去，颜色按槽序互相覆盖成噪点。
+    """
     H, W = zb.shape
     if len(X) == 0:
         return
@@ -307,6 +314,8 @@ def _fill(X, Y, Z, idb, zb, pi):
             continue
         sub[better] = z[better]
         idb[y0:y1 + 1, x0:x1 + 1][better] = pi
+        if tribuf is not None and tid is not None:
+            tribuf[y0:y1 + 1, x0:x1 + 1][better] = tid[i]
 
 
 def raster(parts, cam, cull_back=True, id0=0):
@@ -314,6 +323,7 @@ def raster(parts, cam, cull_back=True, id0=0):
     W, H = cam.W, cam.H
     idb = np.full((H, W), -1, np.int32)
     zb = np.full((H, W), np.inf, np.float64)
+    tribuf = np.full((H, W), -1, np.int32)
     for pi, part in enumerate(parts):
         sx, sy, sz = cam.project(part.verts)
         tri = part.tris
@@ -324,12 +334,12 @@ def raster(parts, cam, cull_back=True, id0=0):
             sel = (A > 0) if getattr(cam, "mirror", False) else (A < 0)
         else:
             sel = np.ones(len(A), bool)
-        _fill(X[sel], Y[sel], Z[sel], idb, zb, pi + id0)
-    return {"idbuf": idb, "zbuf": zb, "size": (W, H)}
+        _fill(X[sel], Y[sel], Z[sel], idb, zb, pi + id0, np.nonzero(sel)[0], tribuf)
+    return {"idbuf": idb, "tribuf": tribuf, "zbuf": zb, "size": (W, H)}
 
 
-def covered(X, Y, idb, pi, W, H):
-    """三角形覆盖、且 `idbuf` 归该件的像素：返回 (flatIdx, triLocalIdx, 重心)。"""
+def covered(X, Y, idb, pi, W, H, tribuf=None, tri0=0):
+    """三角形覆盖、且 `idbuf` / `tribuf` 归该件的该三角形：返回 (flatIdx, triLocalIdx, 重心)。"""
     fi, ti, wts = [], [], []
     for i in range(len(X)):
         ax, bx, cx = X[i]
@@ -353,6 +363,8 @@ def covered(X, Y, idb, pi, W, H):
         py, px = np.nonzero(inside)
         fx, fy = x0 + px, y0 + py
         sel = idb[fy, fx] == pi
+        if tribuf is not None:
+            sel &= tribuf[fy, fx] == (tri0 + i)
         if not sel.any():
             continue
         fi.append(fy[sel] * W + fx[sel])
@@ -389,15 +401,19 @@ def skin_fill_ratio(part, white=240, blank=0.25):
     return frac if frac < blank else None
 
 
-def uv_degenerate(part, smin=0.3):
-    """UV 是否退化（每个三角形都塌在一点上）。"""
+def uv_degenerate(part, zero=1e-16, frac=0.95):
+    """UV 是否退化（三角形在 UV 里塌成点）。
+
+    只认「整体塌陷」：`zero` 面积以下算零面积三角形，零面积占比超过 `frac` 才算退化。
+    头/脸的高模三角面大小差几个数量级（发际线到眼周），按均值比例判会把正常网格误判。
+    """
     if part.uv is None or len(part.uv) == 0 or part.tris is None or len(part.tris) == 0:
         return True
     uv = part.uv[part.tris]
     area = np.abs((uv[:, 1, 0] - uv[:, 0, 0]) * (uv[:, 2, 1] - uv[:, 0, 1])
                   - (uv[:, 1, 1] - uv[:, 0, 1]) * (uv[:, 2, 0] - uv[:, 0, 0])) / 2.0
     total = float(area.sum())
-    return total < 1e-6 or float((area < smin * total / len(area)).mean()) > 0.5
+    return total < 1e-9 or float((area < zero).mean()) > frac
 
 
 def main_tint(parts, snap, cam, rb):
@@ -472,7 +488,7 @@ def color_texture(parts, snap, cam, rb, sample_n):
             a, b = part.tri_range(slot)
             if b <= a:
                 continue
-            fi, ti, wt = covered(X[a:b], Y[a:b], rb["idbuf"], pi, W, H)
+            fi, ti, wt = covered(X[a:b], Y[a:b], rb["idbuf"], pi, W, H, rb["tribuf"], a)
             if fi is None:
                 continue
             uv = part.uv[part.tris[ti + a]]
@@ -582,7 +598,7 @@ def heat_surface(parts, camera, rb, sd_vertex, body_color=None):
     for pi, part in enumerate(parts):
         sx, sy, _z = camera.project(part.verts)
         X, Y = sx[part.tris], sy[part.tris]
-        fi, ti, wt = covered(X, Y, rb["idbuf"], pi, W, H)
+        fi, ti, wt = covered(X, Y, rb["idbuf"], pi, W, H, rb["tribuf"], 0)
         if fi is None:
             continue
         if part.role != "sample":
@@ -674,6 +690,7 @@ def compose(sample, refs, camera, mode, out_png=None, store=None,
             rr = raster(refs, camera, cull_back=True, id0=n_sample)
             cover = rb["idbuf"] >= 0
             rb = {"idbuf": np.where(cover, rb["idbuf"], rr["idbuf"]),
+                  "tribuf": np.where(cover, rb["tribuf"], rr["tribuf"]),
                   "zbuf": np.where(cover, rb["zbuf"], rr["zbuf"]),
                   "size": (W, H)}
     ids = rb["idbuf"]
@@ -686,16 +703,8 @@ def compose(sample, refs, camera, mode, out_png=None, store=None,
                          for i, p in enumerate(allp) if p.role != "sample"],
             "frames": [p.frame for p in sample if p.frame]}
     if mode in ("texture", "game"):
-        try:
-            img, rep = color_texture(allp, store, camera, rb, n_sample)
-            info["colorSource"] = "texture"
-        except Unruleable:
-            if mode != "game":
-                raise
-            img = color_flat(allp, rb, [list(flat_color or SAMPLE), list(flat_body_color or BODY)])
-            rep = [{"part": p.name, "pixels": int(counts[i]), "textures": []}
-                   for i, p in enumerate(allp)]
-            info["colorSource"] = "flat"
+        img, rep = color_texture(allp, store, camera, rb, n_sample)
+        info["colorSource"] = "texture"
         info["textures"] = [r for r in rep if r["part"] in {p.name for p in sample}]
         if info["colorSource"] == "texture":
             plain = [(uv_degenerate(p) if r.get("uvSource") == "texture" else True)
@@ -739,8 +748,18 @@ def render_view(snap, site, view, mode, out_png=None, size=None,
     if view not in VIEWS:
         raise SystemExit("未知视角 %s（可选 %s）" % (view, ",".join(VIEWS)))
     W, H = parse_size(size) or (FALLBACK["size"], FALLBACK["size"])
-    sample = snap.parts(prefab=site.get("prefab"), meshes=site.get("meshes"), role="sample",
+    prefab = site.get("prefab")
+    src_prefab = (snap.data.get("source") or {}).get("prefab")
+    if src_prefab:
+        # 部位默认 prefab 只对原版成立；mod 包的根名不同，按快照自己的根过滤
+        if not prefab or not any((n.get("path") or "").startswith(prefab + "/")
+                                 or (n.get("path") or "") == prefab
+                                 for n in snap.data.get("nodes") or []):
+            prefab = src_prefab
+    sample = snap.parts(prefab=prefab, meshes=site.get("meshes"), role="sample",
                         tint=SAMPLE, base=base)
+    if not sample:
+        sample = snap.parts(prefab=prefab, meshes=None, role="sample", tint=SAMPLE, base=base)
     if not sample:
         raise Unruleable("%s 在快照里没有可渲染件（缺 triangles 或顶点）" % site["id"])
     refs = [] if mode == "nofill" else body_refs(snap, site, base, refs_dir)
