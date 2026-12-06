@@ -130,6 +130,19 @@ def mat_names(env, smr_tree):
     return out
 
 
+def mat_info(env, name):
+    """材质名 -> {"name", "cull"}。`_Cull` 实机决定单面/双面，预览的 `game` 口径照它走。"""
+    for o in env.objects:
+        if o.type.name != "Material":
+            continue
+        t = o.read_typetree()
+        if t.get("m_Name") != name:
+            continue
+        fl = {k: v for k, v in (t.get("m_SavedProperties", {}).get("m_Floats") or [])}
+        return {"name": name, "cull": float(fl.get("_Cull", 2.0))}
+    return {"name": name, "cull": None}
+
+
 def transform_names(env):
     names = {}
     for o in env.objects:
@@ -184,6 +197,7 @@ def dump_bundle(bundle, cache, min_verts=200, prefab=None, tag=None):
             slots.append({"go": go_name, "mesh": name, "verts": n, "skip": "too small"})
             continue
         pos = gd.chan_val(ch, 0, offs, strides, data, n)
+        uv = gd.chan_val(ch, 4, offs, strides, data, n)
         w = gd.chan_val(ch, 12, offs, strides, data, n)
         bi = gd.chan_val(ch, 13, offs, strides, data, n)
         ib = t["m_IndexBuffer"]
@@ -201,7 +215,8 @@ def dump_bundle(bundle, cache, min_verts=200, prefab=None, tag=None):
         base = base.strip("_").replace(os.sep, "_")
         npz = os.path.join(cache, base + ".npz")
         np.savez_compressed(npz, name=name, positions=pos.astype(float), triangles=tri,
-                            tri_mat=tri_mat, mats=np.array(mats, dtype=object).astype(str))
+                            tri_mat=tri_mat, mats=np.array(mats, dtype=object).astype(str),
+                            uv0=(uv.astype(float) if uv is not None else None))
         weights4 = []
         if not skinned or w is None or bi is None:
             weights4 = []
@@ -218,8 +233,11 @@ def dump_bundle(bundle, cache, min_verts=200, prefab=None, tag=None):
                     ws = [[x[0] / s, x[1]] for x in ws]
                 weights4.append(ws)
         fit = os.path.join(cache, base + ".fit.json")
+        mi = mat_info(env, mats[0] if mats else "")
         json.dump({"positions": pos.tolist(), "triangles": tri.tolist(),
                    "tri_mat": tri_mat.tolist(), "mats": list(mats),
+                   "material": mi,
+                   "uv0": (uv.tolist() if uv is not None else None),
                    "weights4": weights4, "bundle": os.path.abspath(bundle), "mesh": name},
                   open(fit, "w", encoding="utf-8"), ensure_ascii=False)
         slots.append({"go": go_name, "mesh": name, "verts": int(n), "tris": int(len(tri)),

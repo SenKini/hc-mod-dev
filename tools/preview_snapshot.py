@@ -28,7 +28,7 @@ BODY = (40, 90, 200)
 HEAT_SCALE = 0.08                 # 热力图满量程：±8 cm
 # 参照快照（body.json / head.json / bones_*.json）的默认目录。
 REFERENCE_DIR = os.path.join(ROOT, "work", "view", "snap")
-MODES = ("texture", "flat", "heat", "nofill")
+MODES = ("game", "texture", "flat", "heat", "nofill")
 
 NO_BUNDLE = [False]               # --snapshot 输入：禁止打开任何 .unity3d
 BUNDLE_READS = []                 # 本进程真正打开过的包（留证用）
@@ -94,11 +94,11 @@ def site_from_text(text):
 
 
 def site_of_bundle(bundle, prefab=None, meshes=None):
-    """`--bundle` 的部位识别：目录段 -> prefab 名 -> 网格名；认不出返回 None。"""
-    segs = os.path.dirname(os.path.abspath(bundle)).replace("\\", "/").split("/")
-    for s in reversed(segs):
-        if s.lower() in SITE:
-            return SITE[s.lower()]
+    """`--bundle` 的部位识别：文件名 / prefab -> 目录段 -> 网格名；认不出返回 None。
+
+    文件名优先：HC 把鞋也放在 `.../cloth/` 下，先看目录会把 `hanabi_shoes01.unity3d`
+    判成 cloth，机位就按胸高摆，默认预览里鞋只剩一小块。
+    """
     for txt in (os.path.basename(bundle), prefab):
         low = str(txt or "").lower()
         if not low:
@@ -116,15 +116,16 @@ def site_of_bundle(bundle, prefab=None, meshes=None):
             return SITE["head"]
         if any(w in low for w in CLOTH_WORDS) or low.startswith("co_"):
             return SITE["cloth"]
+    segs = os.path.dirname(os.path.abspath(bundle)).replace("\\", "/").split("/")
+    for s in reversed(segs):
+        if s.lower() in SITE:
+            return SITE[s.lower()]
     for m in meshes or []:
-        got = site_of_bundle("x", None, None) if False else None
         low = str(m or "").lower()
         if "hair" in low:
             return SITE["hair"]
         if "acs" in low:
             return SITE["acc"]
-        if got:
-            return got
     return None
 
 

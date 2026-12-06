@@ -27,16 +27,19 @@ import preview_render as pr                                    # noqa: E402
 
 # (yaw, pitch[, center 高度, 距离])：沿用旧 previewer 的机位；waist/neck 是近景。
 FIT_VIEWS = {
+    # 左右以**角色**为准：+x 是角色右手（仓库口径，见 docs/07 §1），机位在 −x 才叫 `left`
     "front": (0, 6, None, None), "back": (180, 6, None, None),
-    "side": (90, 6, None, None), "side2": (270, 6, None, None),
-    "left": (90, 6, None, None), "right": (270, 6, None, None),
+    "side": (270, 6, None, None), "side2": (90, 6, None, None),
+    "left": (270, 6, None, None), "right": (90, 6, None, None),
     "three": (35, 12, None, None), "threeb": (145, 12, None, None),
     "top": (0, 70, None, None), "bottom": (0, -70, None, None), "low": (0, -35, None, None),
+    # 正对鞋底（-89° 避开俯仰 90° 时上方向退化）：中心压到鞋底带 5 cm，距离 0.62 m
+    "sole": (0, -89, 0.05, 0.62),
     "waist": (0, -12, 0.95, 1.1), "waistb": (180, -12, 0.95, 1.1),
-    "waistl": (90, -12, 0.95, 1.1), "neck": (0, -6, 1.34, 0.8), "neckb": (180, -6, 1.34, 0.8),
+    "waistl": (270, -12, 0.95, 1.1), "neck": (0, -6, 1.34, 0.8), "neckb": (180, -6, 1.34, 0.8),
     "hem": (0, -20, 0.78, 1.1),
     # 足部近景（脚 + 鞋的相对位置）：中心取脚踝带 8 cm，距离 0.8 m，3/4 侧视看得到鞋底倾角
-    "feet": (65, 6, 0.08, 0.8), "feetl": (90, 6, 0.08, 0.8), "feetb": (245, 6, 0.08, 0.8),
+    "feet": (65, 6, 0.08, 0.8), "feetl": (270, 6, 0.08, 0.8), "feetb": (245, 6, 0.08, 0.8),
 }
 FIT_DEFAULT = {"center": (0.0, 1.02, 0.0), "dist": 2.6, "fov": 30.0, "size": 1024}
 PALETTE = ((217, 64, 77), (64, 115, 217), (77, 191, 102), (230, 191, 51), (166, 89, 204),
@@ -62,11 +65,14 @@ class OrbitCamera(object):
     """`hcmesh.orbit_view` 的适配器：接口与 `preview_render.Camera` 一致。"""
 
     source = "orbit"
+    # 屏幕 x 已翻正（见 `project`），缠绕方向随之取反：`preview_render.raster` 按这个标志选剔除符号
+    mirror = True
 
     def __init__(self, view, center=None, dist=None, fov=None, W=None, H=None):
         if view not in FIT_VIEWS:
             raise SystemExit("未知视角 %s（可选 %s）" % (view, ",".join(sorted(FIT_VIEWS))))
         yaw, pitch, h, d = FIT_VIEWS[view]
+        self.view = view
         self.yaw, self.pitch = float(yaw), float(pitch)
         c = np.asarray(center if center is not None else FIT_DEFAULT["center"], np.float64)
         self.center = c.copy()
@@ -78,9 +84,13 @@ class OrbitCamera(object):
         self.R, self.eye = hm.orbit_view(self.yaw, self.pitch, self.center, self.dist)
 
     def project(self, verts, ss=1.0):
+        """投影并**翻屏幕 x**：`hcmesh.look_at` 是右手系（右 = forward × up），Unity 是左手系
+        （右 = up × forward），不翻的话出图相对实机左右镜像——鞋侧裂口会落到相反的一侧。
+        `preview_render.Camera` 走的是同一口径（`sx = W/2 − f·x/z`）。
+        """
         xs, ys, zs, _vis = hm.project(np.asarray(verts, np.float64).reshape(-1, 3), self.R,
                                       self.eye, self.fov, self.W, self.H)
-        return xs * ss, ys * ss, zs
+        return (self.W - xs) * ss, ys * ss, zs
 
     def describe(self):
         return {"source": self.source, "view": self.view_name(), "type": "orbit (yaw,pitch,dist,fov)",
@@ -104,6 +114,7 @@ def load_fit(path, a):
         raise InputError("fit 文件不存在：%s" % path)
     uv = None
     weights = None
+    cull = None
     if path.lower().endswith(".npz"):
         d = np.load(path, allow_pickle=True)
         V = np.asarray(d["positions"], dtype=np.float64)
@@ -126,6 +137,8 @@ def load_fit(path, a):
         if d.get("uv0"):
             uv = np.asarray(d["uv0"], dtype=np.float64).reshape(-1, 2)
         weights = d.get("weights4")
+        if (d.get("material") or {}).get("cull") is not None:
+            cull = float(d["material"]["cull"])
     else:
         g = hm.load_src(path)
         V = g["V"]
@@ -139,7 +152,7 @@ def load_fit(path, a):
         weights = None
     uv = None if uv is None or len(uv) != len(V) else uv
     return {"V": V, "T": T, "tri_mat": tri_mat, "mats": mats, "uv": uv, "weights4": weights,
-            "path": os.path.abspath(path)}
+            "cull": cull, "path": os.path.abspath(path)}
 
 
 def load_body(path, pose=None, fit=None, skel=None):
@@ -214,7 +227,10 @@ def pen_readings(fit, body):
 
 def render_fit(fit, body, view, mode, out_png=None, size=None,
                center=None, dist=None, fov=None, tex=None, flat_color=None, tint=None):
-    """旧输入 + 一个机位 + 一种模式 -> PNG 与读数（贴图缺 uv0 时抛 `Unruleable`）。"""
+    """旧输入 + 一个机位 + 一种模式 -> PNG 与读数（贴图模式缺 uv0 时抛 `Unruleable`）。
+
+    `game` 不在此列：没有 uv0 / 没有主色贴图时按平涂出图（合成口径照样是实机的单 z-buffer）。
+    """
     W, H = pr.parse_size(size) or (FIT_DEFAULT["size"], FIT_DEFAULT["size"])
     if mode == "texture" and fit["uv"] is None:
         raise pr.Unruleable("fit 输入没有 uv0（%s 里没有该字段），贴图模式不造假 UV、不出占位色图"
@@ -226,7 +242,7 @@ def render_fit(fit, body, view, mode, out_png=None, size=None,
     if mode == "heat":
         sd, pen = pen_readings(fit, body)
     info = pr.compose(sample, refs, cam, mode, out_png, Store(), flat_color,
-                      None, {0: sd} if sd is not None else None)
+                      None, {0: sd} if sd is not None else None, cull=fit.get("cull"))
     info["view"] = view
     info["pen"] = pen
     info["cameraFile"] = None

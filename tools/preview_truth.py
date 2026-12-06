@@ -57,7 +57,7 @@ FALLBACK = {
     "size": 1024,
     "height": {"body": 1.15, "cloth": 1.15, "shoes": 0.35, "head": 1.45, "acc": 1.45,
                "hair": 1.45},
-    "views": {"front": 0.0, "three": 35.0, "left": -90.0, "back": 180.0, "right": -270.0,
+    "views": {"front": 0.0, "three": 35.0, "left": 90.0, "back": 180.0, "right": 270.0,
               "top": None},
     # 侧视（left/right）把该侧半身放到画面中间；其余视角水平居中
     "lateralCenter": ["left", "right"],
@@ -79,6 +79,8 @@ def rotation_for(view):
                      [-math.sin(a), 0.0, math.cos(a)]])
 
 class Camera(object):
+    # 屏幕 x 已翻正（见 project），缠绕方向随之取反
+    mirror = True
     def __init__(self, view, height=0.85, lateral=0.0):
         self.view = view
         self.R = rotation_for(view)
@@ -93,7 +95,8 @@ class Camera(object):
         p = (verts - self.target) @ self.R.T
         depth = self.unit - p[:, 2]
         denom = np.maximum(depth, 1e-4)
-        sx = self.f * p[:, 0] / denom * ss + self.W * ss / 2.0
+        # 屏幕 x 翻正到游戏口径（右手系 look_at → Unity 左手系），与 preview_render.Camera 一致
+        sx = self.W * ss / 2.0 - self.f * p[:, 0] / denom * ss
         sy = -self.f * p[:, 1] / denom * ss + self.H * ss / 2.0
         return sx, sy, depth
 
@@ -707,7 +710,8 @@ def raster_rect(parts, cam, cull_back=True):
         tri = part.tris
         X, Y, Z = sx[tri], sy[tri], sz[tri]
         A = (X[:, 1] - X[:, 0]) * (Y[:, 2] - Y[:, 0]) - (Y[:, 1] - Y[:, 0]) * (X[:, 2] - X[:, 0])
-        sel = (A < 0) if cull_back else np.ones(len(A), bool)
+        sel = ((A > 0) if getattr(cam, "mirror", False) else (A < 0)) if cull_back \
+            else np.ones(len(A), bool)
         _fill(X[sel], Y[sel], Z[sel], idb, zb, pi)
     return {"idbuf": idb, "zbuf": zb, "size": (W, H)}
 

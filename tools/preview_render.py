@@ -2,7 +2,16 @@
 """出图层：快照 + 机位 + 模式 -> PNG 与读数（`hc_preview render` 的后半段）。
 
 只读快照 JSON 与快照同目录的贴图像素；几何来自 `preview_snapshot`，本模块不再碰包。
-画布支持正方形（fallback 机位）与矩形（真值机位）；样本件固定双面，`--mode heat` 给到素体表面的带符号距离（负 = 陷进体内）。
+画布支持正方形（fallback 机位）与矩形（真值机位）。
+
+两种合成口径：
+
+* `texture` / `flat` / `heat`（旧口径）：样本件双面、**BodyMask** 合成——衣物盖住的像素不画素体，
+  只保证"外轮廓对"，看不到鞋口内衬/鞋内底面，也看不到素体挡在衣物前面。
+* `game`（游戏口径）：样本件与参照件进**同一个 z-buffer**、样本件按材质 `_Cull`（默认背面剔除）
+  单面渲染，素体与衣物按真实深度互相遮挡。游戏里能看到的"脚陷进鞋口"只有在 `game` 口径下才可见。
+
+`--mode heat` 给到素体表面的带符号距离（负 = 陷进体内）。
 """
 import json
 import math
@@ -50,18 +59,18 @@ FALLBACK = {
     "unit": 1.6,
     "height": {"body": 1.15, "cloth": 1.15, "shoes": 0.35, "head": 1.45, "acc": 1.45,
                "hair": 1.45},
-    "views": {"front": 0.0, "three": 35.0, "left": -90.0, "back": 180.0, "right": -270.0,
+    "views": {"front": 0.0, "three": 35.0, "left": 90.0, "back": 180.0, "right": 270.0,
               "top": None},
     # 近景：相机目标取样本件在该高度带内的中点，机位距离按 `unit` 收紧
     "closeups": {"waist": {"turn": 0.0, "height": 0.95, "band": 0.14, "unit": 0.62},
                  "waistb": {"turn": 180.0, "height": 0.95, "band": 0.14, "unit": 0.62},
-                 "waistl": {"turn": -90.0, "height": 0.95, "band": 0.14, "unit": 0.62},
+                 "waistl": {"turn": 90.0, "height": 0.95, "band": 0.14, "unit": 0.62},
                  "neck": {"turn": 0.0, "height": 1.34, "band": 0.10, "unit": 0.50},
                  "neckb": {"turn": 180.0, "height": 1.34, "band": 0.10, "unit": 0.50},
                  "hem": {"turn": 0.0, "height": 0.78, "band": 0.12, "unit": 0.62},
                  "legs": {"turn": 0.0, "height": 0.42, "band": 0.42, "unit": 1.35},
                  "legsb": {"turn": 180.0, "height": 0.42, "band": 0.42, "unit": 1.35},
-                 "legsl": {"turn": -90.0, "height": 0.42, "band": 0.42, "unit": 1.35},
+                 "legsl": {"turn": 90.0, "height": 0.42, "band": 0.42, "unit": 1.35},
                  "feet": {"turn": 0.0, "height": 0.18, "band": 0.20, "unit": 0.80}},
     "lateralCenter": ["left", "right"],
     "fitTop": ["head", "acc", "hair"],
@@ -633,14 +642,18 @@ def save(arr, path):
 
 
 def compose(sample, refs, camera, mode, out_png=None, store=None,
-            flat_color=None, flat_body_color=None, sd_vertex=None):
+            flat_color=None, flat_body_color=None, sd_vertex=None, cull=None):
     """内核：样本件 + 参照件 + 一个机位 + 一种模式 -> PNG 与读数。出不了图抛 `Unruleable`。
 
     `heat` 必须给 `sd_vertex`（`{件序号: 每顶点到参照面的带符号距离(米)}`，由 `surface_sd`
     用真实 3D 表面查询算出）；参照件在 texture / flat / heat 里都同图画出（素体在 texture
-    里平涂皮肤色，flat/heat 按各自色），样本件固定双面。
+    里平涂皮肤色，flat/heat 按各自色）。
+
+    `game` 与 `texture` 出同样的贴图，但合成口径换成游戏：样本件**按材质 `_Cull`** 单面/双面
+    （`cull` 给材质 `_Cull`，`None` 视作 2 = 背面剔除）、与参照件共用一个 z-buffer、
+    没有 BodyMask。
     """
-    if mode not in ("texture", "flat", "heat", "nofill"):
+    if mode not in ("texture", "flat", "heat", "nofill", "game"):
         raise SystemExit("未知模式 %s" % mode)
     W, H = camera.W, camera.H
     for p in sample + refs:
@@ -649,14 +662,20 @@ def compose(sample, refs, camera, mode, out_png=None, store=None,
             p.texPath, p.texImg = path, store.texture(path)
     allp = sample + refs
     n_sample = len(sample)
-    rb = raster(sample, camera, cull_back=False)
-    if refs:
-        # BodyMask：衣物盖住的像素不画素体，避免皮肤从薄带/接缝里穿出来
-        rr = raster(refs, camera, cull_back=True, id0=n_sample)
-        cover = rb["idbuf"] >= 0
-        rb = {"idbuf": np.where(cover, rb["idbuf"], rr["idbuf"]),
-              "zbuf": np.where(cover, rb["zbuf"], rr["zbuf"]),
-              "size": (W, H)}
+    if mode == "game":
+        # 游戏口径：单次光栅，衣物按材质 _Cull（0 = 双面，其余 = 背面剔除），
+        # 素体与衣物按真实深度互相遮挡。
+        cull_back = True if cull is None else float(cull) > 0.5
+        rb = raster(allp, camera, cull_back=cull_back)
+    else:
+        rb = raster(sample, camera, cull_back=False)
+        if refs:
+            # BodyMask：衣物盖住的像素不画素体，避免皮肤从薄带/接缝里穿出来
+            rr = raster(refs, camera, cull_back=True, id0=n_sample)
+            cover = rb["idbuf"] >= 0
+            rb = {"idbuf": np.where(cover, rb["idbuf"], rr["idbuf"]),
+                  "zbuf": np.where(cover, rb["zbuf"], rr["zbuf"]),
+                  "size": (W, H)}
     ids = rb["idbuf"]
     smask = np.isin(ids, np.arange(n_sample))
     counts = np.bincount(ids[ids >= 0], minlength=len(allp))
@@ -666,16 +685,26 @@ def compose(sample, refs, camera, mode, out_png=None, store=None,
             "bodyRefs": [{"part": p.name, "pixels": int(counts[i]), "visible": bool(counts[i])}
                          for i, p in enumerate(allp) if p.role != "sample"],
             "frames": [p.frame for p in sample if p.frame]}
-    if mode == "texture":
-        img, rep = color_texture(allp, store, camera, rb, n_sample)
+    if mode in ("texture", "game"):
+        try:
+            img, rep = color_texture(allp, store, camera, rb, n_sample)
+            info["colorSource"] = "texture"
+        except Unruleable:
+            if mode != "game":
+                raise
+            img = color_flat(allp, rb, [list(flat_color or SAMPLE), list(flat_body_color or BODY)])
+            rep = [{"part": p.name, "pixels": int(counts[i]), "textures": []}
+                   for i, p in enumerate(allp)]
+            info["colorSource"] = "flat"
         info["textures"] = [r for r in rep if r["part"] in {p.name for p in sample}]
-        plain = [(uv_degenerate(p) if r.get("uvSource") == "texture" else True)
-                 or skin_fill_ratio(p) is not None for p, r in zip(allp, rep)]
-        if any(plain[:n_sample]):
-            img2, rep2 = main_tint(allp, store, camera, rb)
-            keep = np.isin(ids, [i for i in range(len(allp)) if plain[i]])
-            img[keep] = img2[keep]
-            info["referenceFill"] = [r for r in rep2 if r["part"] in {p.name for p in sample}]
+        if info["colorSource"] == "texture":
+            plain = [(uv_degenerate(p) if r.get("uvSource") == "texture" else True)
+                     or skin_fill_ratio(p) is not None for p, r in zip(allp, rep)]
+            if any(plain[:n_sample]):
+                img2, rep2 = main_tint(allp, store, camera, rb)
+                keep = np.isin(ids, [i for i in range(len(allp)) if plain[i]])
+                img[keep] = img2[keep]
+                info["referenceFill"] = [r for r in rep2 if r["part"] in {p.name for p in sample}]
     elif mode == "flat":
         colors = [list(flat_color or SAMPLE), list(flat_body_color or BODY)]
         img = color_flat(allp, rb, colors)

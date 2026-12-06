@@ -1,4 +1,4 @@
-﻿# HoneyCome MOD 工作区
+# HoneyCome MOD 工作区
 
 一句话：把 `blender/` 的花火源模型做成 HC 可用的服装 / 头发 / 袜子 / 饰品 / 鞋 MOD，并维护高跟鞋插件。
 
@@ -69,7 +69,7 @@ tools/         现役工具：顶层 *.py + ab/（打包与写网格核心）+ h
 
 | 件 | 包内路径 | 列表 ID | 关键读数 | 装机位置 |
 | --- | --- | --- | --- | --- |
-| 鞋 | `abdata/chara/MOD/hanabi/cloth/hanabi_shoes01.unity3d`（2 278 651 B） | 845601（cat 112 `co_shoes`） | 618 v / 900 t、单网格 1 槽、模板 `p_cf_shoes_pumps00` 的 8 骨（有权重 4 根 222 / 222 / 110 / 110，权重和 1.000）、1 材质 `m_cf_shoes_pumps00`、主图 2048×1024 RGBA32 12 层 mip；`heel_pose` 高跟态鞋底 −0.0 mm、脚出鞋 0/1128（原版基线 48 点 / 6.5 mm）、鞋进腿脚 0/618（最深 −0.9 mm，原版基线 138 点 / 12.2 mm）、边比 1.000；`cloth_verify` PASS、`hc_equiv` HARD=0（REVIEW 5 / PASS 42） | 服装 → 鞋子 |
+| 鞋 | `abdata/chara/MOD/hanabi/cloth/hanabi_shoes01.unity3d`（2 278 651 B） | 845601（cat 112 `co_shoes`） | 618 v / 900 t、单网格 1 槽、模板 `p_cf_shoes_pumps00` 的 8 骨（有权重 4 根 222 / 222 / 110 / 110，权重和 1.000）、1 材质 `m_cf_shoes_pumps00`（`_Cull = 2`，与模板一致）、主图 2048×1024 RGBA32 12 层 mip；`heel_pose` 高跟态鞋底 −0.0 mm、脚出鞋 0/1128（原版基线 48 点 / 6.5 mm）、鞋进腿脚 0/618（最深 −0.9 mm，原版基线 138 点 / 12.2 mm）、边比 1.000；`cloth_verify` PASS、`hc_equiv` HARD=0（REVIEW 5 / PASS 42） | 服装 → 鞋子 |
 | 高跟预设 | `BepInEx/plugins/SwdzHighheels/config/o_shoes_huahuo01_618.json`（157 B） | 渲染器 `o_shoes_huahuo01` / 618 顶点 | `height = 0.034`、`angle = 21.2`、`toe = 0`（21.2° = 源件鞋腔自身倾角） | 覆盖到游戏根目录 |
 
 缩略图 `abdata/chara/thumb/hanabi_shoes.unity3d`（92 086 B），列表行 `abdata/list/characustom/000_845601_hanabi_shoes.unity3d`，装法与卸载另见 `dist/Sparkle_Shoes/README.md`。**依赖 `dist/HC_Heelz/`**：鞋腔是 21.2° 斜腔，平底脚踝姿态下必须由插件把脚摆成高跟态；不装插件时鞋底 **−42.2 mm**，整只埋进地面。做法与两态判据见 [14-鞋](docs/14-鞋.md)。
@@ -123,9 +123,9 @@ $env:PYTHONIOENCODING = 'utf-8'
 
 # 鞋：两态（高跟态 / 不装插件的静置态）
 & $py tools/heel_pose.py --bundle dist\Sparkle_Shoes\abdata\chara\MOD\hanabi\cloth\hanabi_shoes01.unity3d `
-    --height 0.034 --angle 21.2 --toe 0 --out out\heel\pack\pose_dist
+    --height 0.034 --angle 21.2 --toe 0 --out out\heel\pack\pose_dist --mode game
 & $py tools/heel_pose.py --bundle dist\Sparkle_Shoes\abdata\chara\MOD\hanabi\cloth\hanabi_shoes01.unity3d `
-    --height 0 --angle 0 --toe 0 --out out\heel\pack\pose_flat
+    --height 0 --angle 0 --toe 0 --out out\heel\pack\pose_flat --mode game
 & $py tools/cloth_verify.py check --bundle dist\Sparkle_Shoes\abdata\chara\MOD\hanabi\cloth\hanabi_shoes01.unity3d --poses tpose
 & $py tools/hc_equiv.py check --bundle dist\Sparkle_Shoes\abdata\chara\MOD\hanabi\cloth\hanabi_shoes01.unity3d
 

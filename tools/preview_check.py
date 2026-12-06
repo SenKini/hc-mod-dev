@@ -298,7 +298,7 @@ def _validate(a):
         raise InputError("--truth 与 --kernel 必须同时给出（缺一即无真值配对）")
     if not a.out:
         raise InputError("--out 必填（debug.json 与证据图的目录）")
-    for m in ([a.mode] if a.mode else ["texture"]):
+    for m in ([a.mode] if a.mode else ["game"]):
         if m not in ps.MODES:
             raise InputError("未知模式 %r（可选 %s）" % (m, ",".join(ps.MODES)))
     return kinds[0]

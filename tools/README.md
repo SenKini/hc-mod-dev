@@ -94,7 +94,7 @@
 | `hc_equiv.py check\|batch\|neg` | **等价门禁**：`check --bundle <包>` 逐行给 `HARD`/`REVIEW`/`PASS` 并带 `data-equal:` / `unverifiable:` 证据；`batch --root <交付目录>` 扫整套；`neg` 跑 13 个负样本回归。退出码 0 PASS / 1 HARD / 2 REVIEW / 3 输入错误。`runtime.probe` 在没有运行时真值时恒为 REVIEW |
 | `hcr/cli.py selftest\|snapshot\|lists` | **离线内核**：`selftest` 跑 9 项不依赖游戏的自检；`snapshot --all-samples --out <目录>` 按统一 schema 出 6 件快照；`lists` 校验全部列表链 |
 | `hcr/compare.py` | 内核快照 vs 运行时真值的逐字段 `max\|Δ\|` 表；缺真值即 `NO-TRUTH` |
-| `hc_preview.py render\|check` | **预览调试器（唯一渲染入口）**：`render` 一条命令出图，三种输入（`--bundle` 现场解码 / `--snapshot` 只读快照 / `--fit + --body` 旧摆姿几何）共用同一颗光栅，六类部位 × 四模式（`texture/flat/heat/nofill`）× 默认三视图/真值机位/近景（`waist`/`neck`/`hem`/`feet`）；`check` 对单包/整目录一次出 `HARD/REVIEW/PASS` 逐行证据（与 `hc_equiv` 同源）+ 有真值时三判据 + `debug.json`。`flat` 分样本件色（`--flat-color`）与参照件色（`--flat-body-color`） |
+| `hc_preview.py render\|check` | **预览调试器（唯一渲染入口）**：`render` 一条命令出图，三种输入（`--bundle` 现场解码 / `--snapshot` 只读快照 / `--fit + --body` 旧摆姿几何）共用同一颗光栅，六类部位 × 五模式（`game/texture/flat/heat/nofill`；**默认 `game`** = 游戏口径：单 z-buffer、按材质 `_Cull` 单双面、不遮素体）× 默认三视图/真值机位/近景（`waist`/`neck`/`hem`/`feet`）；`check` 对单包/整目录一次出 `HARD/REVIEW/PASS` 逐行证据（与 `hc_equiv` 同源）+ 有真值时三判据 + `debug.json`。`flat` 分样本件色（`--flat-color`）与参照件色（`--flat-body-color`） |
 | `hcr_iou.py check` | 真值三判据（位置/形状/贴图）核对；真值出图经内部后端 `preview_truth.py`（无独立 CLI/页面），被 `hc_preview check --truth` 复用，阈值不变 |
 
 ## 验收
@@ -106,7 +106,7 @@
 | `cloth_report.py` | 按材质验收表，`--align` 把基准换到对齐后的源网格 |
 | `cloth_pair.py` | 两件服装三角形相交 + 里层露头顶点，`PASS/FAIL` + JSON |
 | `cloth_pose.py` | 骨架 LBS 摆姿（透视渲染入口已合并进 `hc_preview.py`，见上节「离线验证」）；`set_heel(h,a,t)` / `--heel 0.05,25,15` 是 HC 高跟鞋插件的摆脚语义（局部后乘、`cf_n_height` 绝对覆盖） |
-| `heel_pose.py` | 高跟两态一条命令：按插件语义摆脚 → 读数（`sole_min_y` / `shoe_inside_body` / `foot_out` / `edge_ratio` / `lift`）+ 摆姿 npz + PNG（默认 `front,left,three,feet`）；`--body-only` 验证抬 `height` 后脚仍落地 |
+| `heel_pose.py` | 高跟两态一条命令：按插件语义摆脚 → 读数（`sole_min_y` / `shoe_inside_body` / `foot_out` / `edge_ratio` / `lift` / `collar`）+ 摆姿 npz + PNG（默认 `front,left,three,feet`，默认口径 `game` = 游戏口径：单 z-buffer、按材质 `_Cull`、不遮素体；视角与屏幕 x 均以角色为准——`left` 机位在 −x、`right` 在 +x，出图与实机同手性）；`--body-only` 验证抬 `height` 后脚仍落地 |
 | `shoes_delivery_check.py` | 鞋类**成品交叉校验**：包内顶点数 = 渲染器名 = 预设文件名 = 列表行，缩略图 Sprite 已注册、预览计数齐；只读 `dist/Sparkle_Shoes`，`FAIL=0` 才收。列表/预设的期望值写在该文件头部常量里 |
 
 ## ab/

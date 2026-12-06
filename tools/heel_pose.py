@@ -110,6 +110,7 @@ def shoe_from_fit(path):
         tri_mat = np.asarray(d["tri_mat"], np.int64) if "tri_mat" in d else np.zeros(len(T), np.int64)
         mats = [str(m) for m in d["mats"]] if "mats" in d else ["mat0"]
         return {"V": V, "T": T, "tri_mat": tri_mat, "mats": mats, "uv": uv,
+                "material": None,
                 "W": W, "I": I, "weights4": None, "name": str(d["name"]) if "name" in d else "",
                 "path": os.path.abspath(path)}
     d = json.load(open(path, encoding="utf-8"))
@@ -123,6 +124,7 @@ def shoe_from_fit(path):
     uv = np.asarray(d["uv0"], dtype=np.float64) if d.get("uv0") else None
     return {"V": V, "T": T, "tri_mat": np.asarray(d.get("tri_mat") or np.zeros(len(T)), np.int64),
             "mats": [str(m) for m in (d.get("mats") or ["mat0"])], "uv": uv,
+            "material": d.get("material"),
             "W": None, "I": None, "weights4": w4, "name": str(d.get("mesh") or ""),
             "path": os.path.abspath(path)}
 
@@ -245,8 +247,21 @@ def edges_of(T):
                              axis=1), axis=0)
 
 
-def measure(Vs, T, Vb, Tb, foot_mask, keep, rest_len, edges, rest_center):
-    """一个姿态的全部读数。`keep` = 外表面且非鞋沿的三角形掩码（静置态算一次）。"""
+def ankle_world_y(sk):
+    """当前姿态下 `cf_j_foot_L` 的世界 y（踝关节高度）；骨架里没有就返回 None。"""
+    pid = sk.name_pid.get("cf_j_foot_L")
+    if pid is None:
+        return None
+    return float(sk.posed_world()[pid][1, 3])
+
+
+def measure(Vs, T, Vb, Tb, foot_mask, keep, rest_len, edges, rest_center, ankle_y=None):
+    """一个姿态的全部读数。`keep` = 外表面且非鞋沿的三角形掩码（静置态算一次）。
+
+    `ankle_y` = 该姿态下 `cf_j_foot_L` 的世界 y；给了就一并读出鞋帮口沿高出踝关节多少
+    （`collar.over_ankle_mm`）——实机里"脚陷进鞋里"就是这一个数：口沿高于踝关节越多，
+    鞋腔越像把脚吞进去。
+    """
     sqb = hm.SurfaceQuery(Vb, Tb)
     sd, _cp, _n, _ti = sqb.signed_parity(Vs)
     sd = np.asarray(sd, np.float64)
@@ -271,6 +286,12 @@ def measure(Vs, T, Vb, Tb, foot_mask, keep, rest_len, edges, rest_center):
     ratio = pl[ok] / rest_len[ok]
     center = (Vs.min(axis=0) + Vs.max(axis=0)) / 2.0
     d = center - rest_center
+    collar = None
+    if ankle_y is not None:
+        sole = float(Vs[:, 1].min())
+        collar = {"rim_mm": float((Vs[:, 1].max() - sole) * 1000.0),
+                  "ankle_mm": float((ankle_y - sole) * 1000.0)}
+        collar["over_ankle_mm"] = collar["rim_mm"] - collar["ankle_mm"]
     return {
         "sole_min_y": float(Vs[:, 1].min()),
         "shoe_inside_body": {"verts": int(inside.sum()), "total": int(len(Vs)),
@@ -286,6 +307,7 @@ def measure(Vs, T, Vb, Tb, foot_mask, keep, rest_len, edges, rest_center):
         "shoe_bbox": {"min": [float(v) for v in Vs.min(axis=0)],
                       "max": [float(v) for v in Vs.max(axis=0)]},
         "body_min_y": float(Vb[:, 1].min()),
+        "collar": collar,
     }
 
 
@@ -327,7 +349,8 @@ def render_views(shoe, shoe_V, body, body_V, a, out_dir, tag):
     import preview_fit as pf
     bodyd = {"V": body_V, "T": body["T"], "posed": None}
     fitd = {"V": shoe_V, "T": shoe["T"], "tri_mat": shoe["tri_mat"], "mats": shoe["mats"],
-            "uv": shoe["uv"], "weights4": None, "path": shoe["path"]}
+            "uv": shoe["uv"], "weights4": None, "path": shoe["path"],
+            "cull": (shoe.get("material") or {}).get("cull")}
     pngs = []
     for view in [v for v in a.views.split(",") if v]:
         png = os.path.join(out_dir, "%s_%s_%s.png" % (tag, a.mode, view))
@@ -405,13 +428,14 @@ def run(a):
     rest_len = np.linalg.norm(V_rest[edges[:, 0]] - V_rest[edges[:, 1]], axis=1)
     rest_center = (V_rest.min(axis=0) + V_rest.max(axis=0)) / 2.0
     rest_read = measure(V_rest, shoe["T"], Vb_rest, body["T"], foot_mask, keep, rest_len,
-                        edges, rest_center)
+                        edges, rest_center, ankle_world_y(sk))
 
     # 摆姿
     sk.set_heel(a.height, a.angle, a.toe)
     Vp = skin_shoe(sk, shoe)
     Vb = sk.skin_indexed(body["V"], body["W"], body["I"], doc["bones"])
-    read = measure(Vp, shoe["T"], Vb, body["T"], foot_mask, keep, rest_len, edges, rest_center)
+    read = measure(Vp, shoe["T"], Vb, body["T"], foot_mask, keep, rest_len, edges, rest_center,
+                   ankle_world_y(sk))
     vd = verdict(read)
 
     npz = os.path.join(out_dir, "%s_pose.npz" % tag)
@@ -499,6 +523,10 @@ def print_readings(read, vd):
           % (er["over_1_25"], er["under_0_8"], er["edges"], er["min"], er["max"]))
     print("LIFT> 包围盒中心 (%.4f, %.4f, %.4f) = %.1f mm"
           % (lf["dx"], lf["dy"], lf["dz"], lf["m"] * 1000.0))
+    co = read.get("collar")
+    if co:
+        print("COLLAR> 鞋帮口沿高出鞋底 %.1f mm，踝关节高出鞋底 %.1f mm，口沿高出踝关节 %+.1f mm"
+              % (co["rim_mm"], co["ankle_mm"], co["over_ankle_mm"]))
     for msg in vd["anomalies"]:
         print("ANOMALY> " + msg)
     print("VERDICT> %s" % ("OK" if vd["ok"] else "ANOMALY"))
@@ -528,7 +556,9 @@ def build_parser():
     ap.add_argument("--size", type=int, default=900, help="画布边长（默认 900）")
     ap.add_argument("--center", help="机位中心 x,y,z（默认 0,0.35,0：腿以下，脚在画面里）")
     ap.add_argument("--dist", type=float, default=1.6, help="机位距离（m，默认 1.6）")
-    ap.add_argument("--mode", default="flat", help="出图模式（flat / nofill / heat / texture）")
+    ap.add_argument("--mode", default="game",
+                    help="出图模式（game / texture / flat / heat / nofill）；默认 game = 游戏口径"
+                         "（单 z-buffer、按材质 _Cull、无 BodyMask），即实机看到的样子")
     ap.add_argument("--json", help="读数 json 落盘路径（默认 <out>/readings.json）")
     ap.add_argument("--cache", help="--bundle 的解码缓存目录（默认 <out>/decode）")
     ap.add_argument("--no-render", dest="no_render", action="store_true", help="只出读数不出图")

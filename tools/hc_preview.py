@@ -256,7 +256,8 @@ def build_parser():
     r.add_argument("--prefab", help="包内 prefab 根名（多个根时指定）")
     r.add_argument("--views", default="front,left,back",
                    help="视角，逗号分隔（默认三视图 front,left,back；可选 %s）" % ",".join(pr.VIEWS))
-    r.add_argument("--mode", default="texture", help="出图模式（%s）" % ",".join(MODES))
+    r.add_argument("--mode", default="game", help="出图模式（%s；默认 game = 游戏口径）"
+                                 % ",".join(MODES))
     r.add_argument("--sweep", action="store_true", help="四种模式各出一遍（× --views）")
     r.add_argument("--camera", help="真值机位 json（work/probe 的 camera 段）")
     r.add_argument("--runtime", help="运行时快照 json（覆盖静态顶点/矩阵）")
@@ -291,7 +292,8 @@ def build_parser():
     c.add_argument("--prefab", help="包内 prefab 根名")
     c.add_argument("--site", help="强制部位（%s）" % ",".join(sorted(SITE)))
     c.add_argument("--views", default="front,three,left,back", help="证据图视角（逗号分隔）")
-    c.add_argument("--mode", default="texture", help="证据图模式（%s）" % ",".join(MODES))
+    c.add_argument("--mode", default="game", help="证据图模式（%s；默认 game = 游戏口径）"
+                                 % ",".join(MODES))
     c.add_argument("--size", help="证据图画布：1024 或 1920x1080")
     c.add_argument("--out", help="输出目录（work/preview/**）：写 debug.json + 渲染证据")
     c.set_defaults(func=run_check)
