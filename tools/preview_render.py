@@ -391,6 +391,55 @@ def _sample(img, uv):
             + a[y1, x0] * (1 - fx) * fy + a[y1, x1] * fx * fy)
 
 
+def _to_linear(rgb):
+    """sRGB 0-255 -> 线性 0-1。颜色槽是线性值，游戏在线性空间相乘。"""
+    x = np.clip(np.asarray(rgb, dtype=np.float64) / 255.0, 0.0, 1.0)
+    return np.where(x <= 0.04045, x / 12.92, ((x + 0.055) / 1.055) ** 2.4)
+
+
+def _to_srgb(lin):
+    x = np.clip(lin, 0.0, 1.0)
+    return np.where(x <= 0.0031308, x * 12.92,
+                    1.055 * np.power(x, 1.0 / 2.4) - 0.055) * 255.0
+
+
+def color_slot_tint(colors, mask_g=None):
+    """游戏主色 shader 的乘性因子：`lerp(_Main_color_01, _Main_color_02, mask.g)`。
+
+    贴图只是底图，最终色 = 贴图 × 颜色槽（见 docs/08-饰品与挂件.md §8）。mod 建包时不把颜色
+    槽置白，游戏就会二次上色 —— 预览器必须照乘，否则"预览好看、进游戏发暗/染色"。没有
+    `_Main_color_01` 的材质（原版 `lif_main_skin_head` / `lif_main_eye` / `lif_main_eyebrow`
+    等）不走这条链，返回 `None`。
+    """
+    if not colors:
+        return None
+    c1 = colors.get("_Main_color_01")
+    if not c1:
+        return None
+    c1 = np.clip(np.asarray(c1[:3], dtype=np.float64), 0.0, 1.0)
+    c2 = colors.get("_Main_color_02")
+    c2 = np.clip(np.asarray(c2[:3], dtype=np.float64), 0.0, 1.0) if c2 else c1
+    if mask_g is None:
+        return c1
+    return c1 + (c2 - c1) * np.asarray(mask_g, dtype=np.float64)[:, None]
+
+
+def apply_color_slots(rgb, colors, mask_g=None):
+    """把贴图色压成游戏里的颜色（sRGB 0-255 进、出；材质没有颜色槽时原样返回）。"""
+    tint = color_slot_tint(colors, mask_g)
+    if tint is None:
+        return rgb
+    return _to_srgb(_to_linear(rgb) * tint)
+
+
+def mask_green(snap, path, uv):
+    """`_Main_color_mask` 的绿通道 0-1：绿=颜色 02 的权重，黑/红喂 0 走颜色 01。"""
+    img = snap.texture(path) if path else None
+    if img is None:
+        return None
+    return np.clip(_sample(img, uv)[:, 1] / 255.0, 0.0, 1.0)
+
+
 def skin_fill_ratio(part, white=240, blank=0.25):
     """主色图是不是白板（非白像素占比 < blank）：是则按 UV 采不出内容，返回占比；否则 None。"""
     tex = getattr(part, "texImg", None)
@@ -443,8 +492,11 @@ def main_tint(parts, snap, cam, rb):
     return img, report
 
 
-def color_texture(parts, snap, cam, rb, sample_n):
-    """逐像素按 UV 采样上色。样本件缺 UV 或缺贴图 -> `Unruleable`（不用占位色顶替）。"""
+def color_texture(parts, snap, cam, rb, sample_n, tint=False):
+    """逐像素按 UV 采样上色。样本件缺 UV 或缺贴图 -> `Unruleable`（不用占位色顶替）。
+
+    `tint=True` 再乘游戏颜色槽（`game` 模式）；`texture` 模式保持贴图原样。
+    """
     W, H = rb["size"]
     img = np.full((H, W, 3), BG, np.uint8)
     report = []
@@ -495,6 +547,10 @@ def color_texture(parts, snap, cam, rb, sample_n):
             uu = np.clip(wt[:, 0:1] * uv[:, 0] + wt[:, 1:2] * uv[:, 1] + wt[:, 2:3] * uv[:, 2],
                          0, 1)
             rgb = _sample(tex, uu)[:, :3]
+            if tint:
+                mname = part.slots[slot][0]
+                rgb = apply_color_slots(rgb, snap.material_color.get(mname), mask_green(
+                    snap, props.get("_Main_color_mask"), uu))
             at = np.clip(np.searchsorted(flat_xy, fi), 0, len(flat_xy) - 1)
             keep = flat_xy[at] == fi
             at = at[keep]
@@ -702,18 +758,18 @@ def compose(sample, refs, camera, mode, out_png=None, store=None,
             "bodyRefs": [{"part": p.name, "pixels": int(counts[i]), "visible": bool(counts[i])}
                          for i, p in enumerate(allp) if p.role != "sample"],
             "frames": [p.frame for p in sample if p.frame]}
+    info["hidden"] = [h for h in getattr(store, "hidden", []) if h.get("role") == "sample"]
     if mode in ("texture", "game"):
-        img, rep = color_texture(allp, store, camera, rb, n_sample)
-        info["colorSource"] = "texture"
+        img, rep = color_texture(allp, store, camera, rb, n_sample, tint=(mode == "game"))
+        info["colorSource"] = "texture+colorSlot" if mode == "game" else "texture"
         info["textures"] = [r for r in rep if r["part"] in {p.name for p in sample}]
-        if info["colorSource"] == "texture":
-            plain = [(uv_degenerate(p) if r.get("uvSource") == "texture" else True)
-                     or skin_fill_ratio(p) is not None for p, r in zip(allp, rep)]
-            if any(plain[:n_sample]):
-                img2, rep2 = main_tint(allp, store, camera, rb)
-                keep = np.isin(ids, [i for i in range(len(allp)) if plain[i]])
-                img[keep] = img2[keep]
-                info["referenceFill"] = [r for r in rep2 if r["part"] in {p.name for p in sample}]
+        plain = [(uv_degenerate(p) if r.get("uvSource") == "texture" else True)
+                 or skin_fill_ratio(p) is not None for p, r in zip(allp, rep)]
+        if any(plain[:n_sample]):
+            img2, rep2 = main_tint(allp, store, camera, rb)
+            keep = np.isin(ids, [i for i in range(len(allp)) if plain[i]])
+            img[keep] = img2[keep]
+            info["referenceFill"] = [r for r in rep2 if r["part"] in {p.name for p in sample}]
     elif mode == "flat":
         colors = [list(flat_color or SAMPLE), list(flat_body_color or BODY)]
         img = color_flat(allp, rb, colors)
@@ -821,6 +877,7 @@ def run_record(info, site, status="OK", reason=None):
             "cameraSource": (info or {}).get("cameraSource")
             or ((info or {}).get("camera") or {}).get("source"),
             "signedDistanceM": (info or {}).get("signedDistanceM"),
+            "hidden": (info or {}).get("hidden"),
             "snapshot": (info or {}).get("snapshot")}
 
 
