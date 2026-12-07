@@ -124,6 +124,22 @@ def skin_vertices(md, matrices, weights, boneidx):
     return acc
 
 
+def _visibility(objs, g, scope):
+    """包里的可见性：GO 的 `m_IsActive`、按层级合成、`m_Layer`（GO 读不到一律 `None`）。"""
+    self_active, layers = {}, {}
+    for node in scope:
+        go = objs.get(node.go) if node.go else None
+        tree = go.read_typetree() if go is not None else {}
+        self_active[node.pid] = None if go is None else bool(tree.get("m_IsActive", True))
+        layers[node.pid] = None if go is None else int(tree.get("m_Layer", 0) or 0)
+    hierarchy = {}
+    for node in sorted(scope, key=lambda n: (node_path(g, n.pid) or "").count("/")):
+        parent = hierarchy.get(node.father, True) if node.father else True
+        own = self_active.get(node.pid)
+        hierarchy[node.pid] = (parent is not False) and (own is not False)
+    return self_active, hierarchy, layers
+
+
 def build(bundle_path, prefab, game_root=None, static=True):
     UNKNOWN.clear()
     b = Bundle(bundle_path)
@@ -141,16 +157,17 @@ def build(bundle_path, prefab, game_root=None, static=True):
         stack.extend(cur.children)
 
     nodes_out, materials_out, textures_out = [], [], []
+    self_active, hierarchy_active, layers = _visibility(objs, g, scope)
     for node in sorted(scope, key=lambda n: node_path(g, n.pid)):
         comps = component_types(objs, node.go, g)
         rend = _renderer_of(objs, g, node)
         entry = {
             "path": node_path(g, node.pid),
-            "activeSelf": True,
-            "activeInHierarchy": True,
+            "activeSelf": self_active[node.pid],
+            "activeInHierarchy": hierarchy_active[node.pid],
             "parentPath": node_path(g, node.father) if node.father else None,
             "localToWorld": _mat16(node.world),
-            "layer": 0,
+            "layer": layers[node.pid],
             "components": comps,
             "renderer": None,
             "meshRenderer": None,

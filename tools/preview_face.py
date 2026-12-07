@@ -227,7 +227,9 @@ def build(parts, snap, res):
                 slots, source = [], fixed_source
             else:
                 slots, source = fixed, fixed_source
-        layers.append({"part": part, "role": role, "slots": slots, "source": source})
+        layers.append({"part": part, "role": role, "slots": slots, "source": source,
+                       "shader": snap.material_shader.get(slots[0]["material"]) if slots else None,
+                       "tints": []})
     return sorted(layers, key=lambda l: (ORDER.get(l["role"], 99), l["part"].name))
 
 
@@ -303,10 +305,20 @@ def _layer_rgba(layer, snap, cam):
             pale = rgb.min(1) > 235
             if pale.mean() > 0.9:            # 白板贴图：按代表色平涂（原版头）
                 rgb = np.where(pale[:, None], _representative(tex), rgb)
+        if layer["source"] == "bundle":
+            # 游戏把 `_Main_texture` 再乘一遍 lerp(_Main_color_01, _Main_color_02, mask.g)
+            cols = slot.get("colors")
+            mg = pr.mask_green(snap, (slot.get("tex") or {}).get("_Main_color_mask"), uu)
+            rgb = pr.apply_color_slots(rgb, cols, mg)
+            mult = pr.color_slot_tint(cols, mg)
+            if mult is not None:
+                layer["tints"].append(np.mean(mult, 0))
         flat, flata, flatseen = img.reshape(-1, 3), alp.reshape(-1), seen.reshape(-1)
         flat[fi] = rgb
         flata[fi] = alpha
         flatseen[fi] = True
+    if layer["tints"]:
+        layer["mainTint"] = np.round(np.mean(np.stack(layer["tints"]), 0), 4).tolist()
     return {"rgb": img, "alpha": alp, "seen": seen, "z": rb["zbuf"]}
 
 
@@ -392,6 +404,7 @@ def report(layers, vis, out, cam, view, size, out_json, meta=None):
         mask = vis.get(name)
         rgb = _mean_rgb(out, mask)
         item = {"name": name, "role": layer["role"], "source": layer["source"],
+                "mainTint": layer.get("mainTint"), "shader": layer.get("shader"),
                 "verts": int(len(layer["part"].verts)),
                 "tris": int(len(layer["part"].tris)),
                 "visiblePixels": int(mask.sum()) if mask is not None else 0,
@@ -408,11 +421,16 @@ def report(layers, vis, out, cam, view, size, out_json, meta=None):
             L, R = c["cf_O_hitomi_L"], c["cf_O_hitomi_R"]
             ipd_mm = round(float(np.linalg.norm(L - R)) * 1000, 1)
             sym_mm = round(abs(float(L[0] + R[0])) * 1000, 2)
+    hidden = list((meta or {}).get("hidden") or [])
+    hidden_names = {os.path.basename(h.get("path") or "") for h in hidden}
+    hidden_roles = {ROLE.get(n) for n in hidden_names} - {None}
     checks = []
     by_role = {}
     for item in items:
         by_role.setdefault(item["role"], []).append(item)
     for role, need in EXPECTED.items():
+        if role in hidden_roles:                  # 包内就关着：由 face.hidden 报，不重复报遮挡
+            continue
         got = [i for i in by_role.get(role, []) if i["visiblePixels"] > 0]
         if len(got) < need and view == "front":   # 侧视被鼻梁/脸挡住是正常遮挡
             checks.append({"code": "face.layer.%s" % role, "level": "REVIEW",
@@ -420,7 +438,7 @@ def report(layers, vis, out, cam, view, size, out_json, meta=None):
                                       % (need - len(got), role)})
     feature_px = sum(i["visiblePixels"] for i in items
                      if i["role"] in ("brow", "lash", "eye"))
-    if feature_px == 0:
+    if feature_px == 0 and not (hidden_roles & {"brow", "lash", "eye"}):
         checks.append({"code": "face.flat", "level": "HARD",
                        "message": "眉/睫/眼全部不可见：面部只有皮肤（五官缺失）"})
     for item in items:
@@ -434,6 +452,34 @@ def report(layers, vis, out, cam, view, size, out_json, meta=None):
             checks.append({"code": "face.sameColor.%s" % item["name"], "level": "HARD",
                            "message": "%s 与肤色几乎同色（ΔRGB %.1f），五官不可辨"
                                       % (item["name"], item["deltaE"])})
+    tinted = [i for i in items if i.get("mainTint")
+              and max(abs(float(v) - 1.0) for v in i["mainTint"]) > 0.02]
+    if tinted:
+        tint = tinted[0]["mainTint"]
+        checks.append({"code": "face.colorSlot", "level": "HARD",
+                       "message": "%s 的颜色槽没置白（主色 ×(%.2f, %.2f, %.2f)）：游戏会在贴图上"
+                                  "二次上色，出图已按游戏口径乘上；建包时 _Main_color_01..04 应置白"
+                                  % ("、".join(sorted(i["name"] for i in tinted)),
+                                     tint[0], tint[1], tint[2])})
+    if hidden:
+        checks.append({"code": "face.hidden", "level": "HARD",
+                       "message": "包内这些件是关着的（%s）：游戏里一个像素都不画，出图已按游戏口径剔除；"
+                                  "原版头这些件全是开的"
+                                  % "、".join("%s:%s" % (os.path.basename(h["path"]), h["why"])
+                                              for h in hidden)})
+    want_shader = {"skin": ("lif_main_skin_head",),
+                   "tooth": ("lif_main_acs", "lif_main_skin_head"),
+                   "eye": ("lif_main_eye",), "eyelid": ("lif_main_eyelid",),
+                   "lash": ("lif_main_eyelash_up",), "brow": ("lif_main_eyebrow",)}
+    wrong = ["%s=%s（应 %s）" % (i["name"], i["shader"], "/".join(want_shader[i["role"]]))
+             for i in items if i.get("shader") and i["role"] in want_shader
+             and i["shader"] not in want_shader[i["role"]]]
+    if wrong:
+        checks.append({"code": "face.shader", "level": "HARD",
+                       "message": "头部件的 shader 不是游戏的面部 shader：%s —— 游戏的面部管线"
+                                  "（_Create_jm_main_skin_head / _FaceTex / _Eye_mask）只驱动原版那几支，"
+                                  "脸贴图合成与皮肤着色都不会按脸部口径走（配件 shader 还会吃颜色槽）"
+                                  % "、".join(wrong)})
     if ipd_mm is not None and feature_px > 0 and not (40.0 <= ipd_mm <= 120.0):
         checks.append({"code": "face.ipd", "level": "REVIEW",
                        "message": "瞳距 %.1f mm 超出 40–120 mm" % ipd_mm})

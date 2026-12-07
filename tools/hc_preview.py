@@ -297,7 +297,7 @@ def build_parser():
     c.add_argument("--size", help="证据图画布：1024 或 1920x1080")
     c.add_argument("--out", help="输出目录（work/preview/**）：写 debug.json + 渲染证据")
     c.set_defaults(func=run_check)
-    f = sub.add_parser("face", help="头/脸包 -> 分层合成图 + face.json（面部验收）")
+    f = sub.add_parser("face", help="头/脸包 -> 分层合成图 + face.json（面部验收：按包内显隐与游戏颜色槽出图，头部 shader 门禁）")
     f.add_argument("--bundle", help="一个 .unity3d（现场解码成快照再出图）")
     f.add_argument("--snapshot", help="出图快照 json（不打开任何 .unity3d）")
     f.add_argument("--prefab", help="包内 prefab 根名（多个根时指定）")
@@ -361,7 +361,8 @@ def run_face(a):
             snap, site, view, (W, H), png, res, base, layers_dir)
         doc = pf.report(layers, vis, out, cam, view, (W, H),
                         os.path.join(out_dir, "face_%s.json" % view),
-                        meta={"preset": preset, "source": os.path.basename(snap_path)})
+                        meta={"preset": preset, "source": os.path.basename(snap_path),
+                              "hidden": [h for h in snap.hidden if h.get("role") == "sample"]})
         doc["png"] = os.path.abspath(png)
         runs.append(doc)
         if doc["level"] == "HARD" or (doc["level"] == "REVIEW" and level == "PASS"):

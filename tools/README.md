@@ -94,7 +94,7 @@
 | `hc_equiv.py check\|batch\|neg` | **等价门禁**：`check --bundle <包>` 逐行给 `HARD`/`REVIEW`/`PASS` 并带 `data-equal:` / `unverifiable:` 证据；`batch --root <交付目录>` 扫整套；`neg` 跑 13 个负样本回归。退出码 0 PASS / 1 HARD / 2 REVIEW / 3 输入错误。`runtime.probe` 在没有运行时真值时恒为 REVIEW |
 | `hcr/cli.py selftest\|snapshot\|lists` | **离线内核**：`selftest` 跑 9 项不依赖游戏的自检；`snapshot --all-samples --out <目录>` 按统一 schema 出 6 件快照；`lists` 校验全部列表链 |
 | `hcr/compare.py` | 内核快照 vs 运行时真值的逐字段 `max\|Δ\|` 表；缺真值即 `NO-TRUTH` |
-| `hc_preview.py render\|check` | **预览调试器（唯一渲染入口）**：`render` 一条命令出图，三种输入（`--bundle` 现场解码 / `--snapshot` 只读快照 / `--fit + --body` 旧摆姿几何）共用同一颗光栅，六类部位 × 五模式（`game/texture/flat/heat/nofill`；**默认 `game`** = 游戏口径：单 z-buffer、按材质 `_Cull` 单双面、不遮素体）× 默认三视图/真值机位/近景（`waist`/`neck`/`hem`/`feet`）；`check` 对单包/整目录一次出 `HARD/REVIEW/PASS` 逐行证据（与 `hc_equiv` 同源）+ 有真值时三判据 + `debug.json`。`flat` 分样本件色（`--flat-color`）与参照件色（`--flat-body-color`） |
+| `hc_preview.py render\|check` | **预览调试器（唯一渲染入口）**：`render` 一条命令出图，三种输入（`--bundle` 现场解码 / `--snapshot` 只读快照 / `--fit + --body` 旧摆姿几何）共用同一颗光栅，六类部位 × 五模式（`game/texture/flat/heat/nofill`；**默认 `game`** = 游戏口径：单 z-buffer、按材质 `_Cull` 单双面、不遮素体、按颜色槽相乘（`_Main_texture × lerp(_Main_color_01, _Main_color_02, _Main_color_mask.g)`，线性空间，色槽没置白就照实发暗/染色）；所有模式都按包内 `activeSelf` / `activeInHierarchy` / `Renderer.enabled` 剔除游戏不画的件）× 默认三视图/真值机位/近景（`waist`/`neck`/`hem`/`feet`）；`check` 对单包/整目录一次出 `HARD/REVIEW/PASS` 逐行证据（与 `hc_equiv` 同源）+ 有真值时三判据 + `debug.json`。`flat` 分样本件色（`--flat-color`）与参照件色（`--flat-body-color`） |
 | `hcr_iou.py check` | 真值三判据（位置/形状/贴图）核对；真值出图经内部后端 `preview_truth.py`（无独立 CLI/页面），被 `hc_preview check --truth` 复用，阈值不变 |
 
 ## 验收

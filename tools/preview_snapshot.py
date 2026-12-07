@@ -251,6 +251,17 @@ def node_geom(r, frame=None):
     return verts, tris, uv, spans
 
 
+def _hidden_reason(n, r):
+    """游戏为什么不画这个件：GO 关着，或 Renderer 关着（快照缺字段时当可见）。"""
+    if n.get("activeSelf") is False:
+        return "activeSelf=False"
+    if n.get("activeInHierarchy") is False:
+        return "activeInHierarchy=False"
+    if r.get("enabled") is False:
+        return "renderer.enabled=False"
+    return None
+
+
 class Snapshot(object):
     """一份出图快照（JSON + 同目录的贴图像素）。"""
 
@@ -263,9 +274,12 @@ class Snapshot(object):
         self.materials = {}
         self.material_color = {}
         self.material_float = {}
+        self.material_shader = {}
+        self.hidden = []
         for m in self.data.get("materials") or []:
             name = m.get("name")
             props = m.get("properties") or {}
+            self.material_shader[name] = m.get("shaderName")
             self.material_color[name] = props.get("colors") or {}
             self.material_float[name] = props.get("floats") or {}
             tex = {}
@@ -303,6 +317,16 @@ class Snapshot(object):
     def parts(self, prefab=None, meshes=None, role="sample", tint=None, base=None):
         out = []
         for n, r in self.nodes(prefab, meshes):
+            why = _hidden_reason(n, r)
+            if why:
+                key = (n.get("path") or "", role)
+                if key not in {(h["path"], h["role"]) for h in self.hidden}:
+                    self.hidden.append({"path": n.get("path") or "",
+                                        "mesh": r.get("sharedMesh"), "role": role, "why": why})
+                    print("  HIDE     %-28s 包内 %s，游戏不画"
+                          % (os.path.basename(str(r.get("sharedMesh") or n.get("path") or "")),
+                             why))
+                continue
             frame, note = None, None
             if base:
                 own = {}
