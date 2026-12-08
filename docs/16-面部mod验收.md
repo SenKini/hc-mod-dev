@@ -25,7 +25,7 @@
 - **出图**：`TakeScreenshot`→`Texture2D.EncodeToPNG()` 写盘；**测毕 Kill 游戏并核验进程=0**。
 - **NSFW 隔离在盘**：`BepInEx\plugins_NSFW_disabled\`＋`config_NSFW_disabled\`（Ahegao/HSceneBreastJiggle/PovX 三 DLL＋三 cfg，未还原，agent 模式保持）。
 - **安全口径**：执行子代理只读插件日志＋头裁图；禁全屏/全身/桌面截图；lead 不直接操作游戏。
-- **换头（已打通）**：裸 `AssetBundle.LoadFromFile`＋`.Cast<TextAsset>()` 取 `bo_head[845_050]`（`as` 转换得 null，须 Cast）；注册进**活表** `ChaListControl._table[bo_head]`（`GetCategoryInfo` 返回副本、写入丢）；mod 头以 **ID=845050** 键存在、不增 ordinal 计数（count 5→5 属正常）；`fileFace.headId=845050`＋`face.ChangeHead(845050,true)`＋`Human.ReloadHead()` 直用 ID 生效（`infoHead.name=[hanabi] 花火`）。相机推近 `CameraFov=12`，三视图 `Rotate(0,90/180)`。
+- **换头（已打通）**：裸 `AssetBundle.LoadFromFile`＋`.Cast<TextAsset>()` 取 `bo_head[845_050]`（`as` 转换得 null，须 Cast）；注册进**活表** `ChaListControl._table[bo_head]`（`GetCategoryInfo` 返回副本、写入丢）；mod 头以 **ID=845050** 键存在、不增 ordinal 计数（count 5→5 属正常）；`fileFace.headId=845050`＋`face.ChangeHead(845050,true)`＋`Human.ReloadHead()` 直用 ID 生效（`infoHead.name=[hanabi] 花火`）。**视图**：关制作者轨道相机 `hc.CamCtrl.enabled=false`；按头骨 `objHeadBone.transform` 朝向定位 front/back/side（`d=0.62`、`fov=24`、`LookAt(头心)`）使头满幅，**替代二次裁剪**；**纯色背景**＝`cam.clearFlags=SolidColor`＋`backgroundColor`＋`cullingMask=头层并集`（实测单层 1024），大厅/身体不渲染。
 
 ## 3. 验收口径：视觉一致
 
@@ -49,5 +49,5 @@
 ## 6. 交付与下一步
 
 **桥已交付**（运行态验证）：零点击进 maker、隐身只留头、推近、三视图、头裁写盘、测毕关游戏；**默认头＋hanabi 头真值均已获**。
-**下一步**：① 按 §3 视觉签核（hanabi 桥裁 vs 花火截图＝复现力；vs 默认头＝缺陷判别）；② 头包围盒紧贴裁切优化构图。
+**下一步**：① 按 §3 视觉签核（hanabi 桥裁 vs 花火截图＝复现力；vs 默认头＝缺陷判别）；② 视图已满幅纯底，可微调 side 朝向/近景。
 **现场**：NSFW 保持隔离（可逆）；桥保留；abdata 零改动；不再启游戏。
