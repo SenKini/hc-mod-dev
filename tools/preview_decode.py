@@ -292,11 +292,9 @@ def prefab_of(host, site=None, want=None):
     return None, names
 
 
-def dump_textures(s, host, out_json, tex_dir=None):
-    """包内 `Texture2D` 原样落 PNG（`<快照名>.tex/`，可用 `tex_dir` 指定已有目录），
-    填 `textures[].uri/decoded` 与材质槽 uri。"""
-    out_dir = (os.path.abspath(tex_dir) if tex_dir
-               else os.path.splitext(os.path.abspath(out_json))[0] + ".tex")
+def dump_textures(s, host, out_json):
+    """包内 `Texture2D` 原样落 PNG（`<快照名>.tex/`），填 `textures[].uri/decoded` 与材质槽 uri。"""
+    out_dir = os.path.splitext(os.path.abspath(out_json))[0] + ".tex"
     objs, env = host.objs, host.env
     tex_id = {}
     for o in env.objects:
@@ -471,12 +469,8 @@ def inject_material(s, row, game, out_json):
     return injected
 
 
-def export_bundle(bundle, out_json, site=None, prefab=None, game=None, state=None, tex_dir=None):
-    """包 -> 出图快照（JSON + 同目录 `<名>.tex/` 贴图像素）；返回快照文件路径。
-
-    `state` 透传给 `tools.hcr.snapshot.build`（默认态施加钩子，见 `tools/face_state.py`）；
-    `tex_dir` 让施加后的那份快照复用已有贴图目录，不重复转储同一批像素。
-    """
+def export_bundle(bundle, out_json, site=None, prefab=None, game=None):
+    """包 -> 出图快照（JSON + 同目录 `<名>.tex/` 贴图像素）；返回快照文件路径。"""
     bundle = os.path.abspath(bundle)
     if not os.path.isfile(bundle):
         raise InputError("包不存在：%s" % bundle)
@@ -492,7 +486,7 @@ def export_bundle(bundle, out_json, site=None, prefab=None, game=None, state=Non
             raise InputError("包里多个 prefab 根（%s），用 --prefab 指定（列表行 MainData=%r）"
                              % (",".join(sorted(roots)), cand))
         name = cand
-    s = snap_mod.build(bundle, name, game, state=state)
+    s = snap_mod.build(bundle, name, game)
     s["source"]["prefabCandidates"] = roots
     if site:
         s["source"]["site"] = site["id"]
@@ -505,7 +499,7 @@ def export_bundle(bundle, out_json, site=None, prefab=None, game=None, state=Non
                                    or lists_mod.CATEGORY_NAME.get(row.category)
                                    or (site["category"] if site else None))
     os.makedirs(os.path.dirname(os.path.abspath(out_json)), exist_ok=True)
-    dump_textures(s, host, out_json, tex_dir)
+    dump_textures(s, host, out_json)
     fill_geometry(s, host)
     inject_material(s, row, game, out_json)
     return write_json(s, out_json)

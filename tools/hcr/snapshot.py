@@ -140,7 +140,7 @@ def _visibility(objs, g, scope):
     return self_active, hierarchy, layers
 
 
-def build(bundle_path, prefab, game_root=None, static=True, state=None):
+def build(bundle_path, prefab, game_root=None, static=True):
     UNKNOWN.clear()
     b = Bundle(bundle_path)
     objs, g = b.objs, b.graph
@@ -148,8 +148,6 @@ def build(bundle_path, prefab, game_root=None, static=True, state=None):
     roots = b.prefab_roots(prefab)
     if not roots:
         raise SystemExit("bundle 里没有名为 %s 的 GameObject" % prefab)
-    if state is not None:
-        state(b, g, meshes, roots[0])
     root = roots[0]
     scope = []
     stack = [root]
@@ -305,7 +303,6 @@ def _renderer_block(b, g, t, rend, mats, meshes):
     tree = objs[mid].read_typetree()
     bp = mesh.bindposes(tree)
     rinfo["bindposeCount"] = int(len(bp))
-    rinfo["shapes"] = md.shapes if md is not None else []
     bone_nodes = []
     for ref in t.get("m_Bones") or []:
         pid = ppid(ref)
@@ -313,7 +310,6 @@ def _renderer_block(b, g, t, rend, mats, meshes):
         gon = ppid(bo.read_typetree().get("m_GameObject")) if bo is not None else 0
         bone_nodes.append(g.node_of_go(gon))
     rinfo["bonePaths"] = [node_path(g, n.pid) if n else None for n in bone_nodes]
-    rinfo["boneNames"] = [p.rsplit("/", 1)[-1] for p in rinfo["bonePaths"] if p]
     rinfo["boneLocalToWorld"] = [_mat16(n.world) if n else None for n in bone_nodes]
     rb = objs.get(ppid(t.get("m_RootBone")))
     if rb is not None:

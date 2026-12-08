@@ -165,10 +165,9 @@ def site_of_snapshot(path):
 # --------------------------------------------------------------------------- 快照读取
 class Part(object):
     __slots__ = ("name", "nodePath", "verts", "tris", "slots", "tint", "uv", "spans", "role",
-                 "frame", "texPath", "texImg", "shapes", "boneNames")
+                 "frame", "texPath", "texImg")
 
-    def __init__(self, name, node_path, verts, tris, slots, tint, uv, spans, role, frame=None,
-                 shapes=None, boneNames=None):
+    def __init__(self, name, node_path, verts, tris, slots, tint, uv, spans, role, frame=None):
         self.name = name
         self.nodePath = node_path
         self.verts = verts
@@ -181,8 +180,6 @@ class Part(object):
         self.frame = frame
         self.texPath = None
         self.texImg = None
-        self.shapes = shapes or []
-        self.boneNames = boneNames or []
 
     def tri_range(self, slot):
         if self.spans and slot < len(self.spans):
@@ -367,8 +364,7 @@ class Snapshot(object):
                         props[prop] = p
                 slots.append((mname, props))
             out.append(Part(r.get("sharedMesh") or n.get("path"), n.get("path") or "", verts,
-                            tris, slots, tint or SAMPLE, uv, spans, role, note,
-                            shapes=r.get("shapes"), boneNames=r.get("boneNames")))
+                            tris, slots, tint or SAMPLE, uv, spans, role, note))
         return out
 
 

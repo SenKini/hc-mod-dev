@@ -15,7 +15,7 @@
 | 插件构建 | .NET SDK 6.0.428（`tools/dotnet-sdk`）+ `D:\game_copy\HC\BepInEx\interop` |
 
 - 所有命令在仓库根执行；`$HC` 可用环境变量 `HC_ROOT` 覆盖。
-- 游戏内运行不作为判据：**所有判定来自离线数值 + 渲染**（口径见 [05](docs/05-验证与门禁.md)）。
+- 判定分两条工具线：**服装 / 饰品 / 鞋 / 发 / 素体**全部来自离线数值 + 预览器渲染（口径见 [05](docs/05-验证与门禁.md)）；**头 / 脸**不由离线预览器判，走游戏内非 UI 桥出的头裁图做视觉一致（见 [16](docs/16-面部mod验收.md)）。
 - 输出目录（`--out` / `--outdir`）由调用方指定，过程产物不入库。
 
 ## 目录
@@ -28,8 +28,10 @@ dist/          交付物（72 个文件）：Sparkle_Cloth / Sparkle_Hair / Spar
                / Sparkle_Shoes / HC_Heelz + HC_Heelz.zip
 docs/          16 篇文档，01–16 + research/（外部调研，带引用），见文末索引
 src/           HC_Heelz/ 高跟鞋插件源码（.csproj + 4 个 .cs）
+artifacts/     HCHeadBridge/ 头部桥（头/脸预览与验收入口）：插件源码 + DLL + build.ps1
+               + cmd.sample.json + headbridge-client.ps1
 tools/         现役工具：顶层 *.py + ab/（打包与写网格核心）+ hcr/（离线内核）+ sock_check/（贴皮件验收）
-               + dotnet-sdk/ dotnet-home/ temp/（插件构建链，不入库）
+               + data/truth/（桥真值头裁图）+ dotnet-sdk/ dotnet-home/ temp/（插件构建链，不入库）
 ```
 
 ## 交付物
@@ -132,6 +134,8 @@ $env:PYTHONIOENCODING = 'utf-8'
 # 饰品身份门禁：CAB / AB 名全套唯一 + 顶点流布局
 & $py tools/acc_check_set.py --dir dist\Sparkle_Cloth\abdata --glob 'chara/MOD/hanabi/acc/*.unity3d'
 ```
+
+- 头/脸**不在 `hc_preview` 里**：出图与判据走 `artifacts/HCHeadBridge/`（游戏内非 UI 桥，零点击进 maker、只出头裁、测毕杀进程），命令接口与视觉一致口径见 [16-面部mod验收](docs/16-面部mod验收.md)；`hc_preview` 的 `head` 只是发饰/服装取景的参照站点。
 
 - 判据、阈值、误报与门禁顺序：[05-验证与门禁](docs/05-验证与门禁.md)；拟合与修复算子：[04-拟合与修复](docs/04-拟合与修复.md)。
 - 门禁三档：`HARD`（一定错）/ `REVIEW`（要人看）/ `PASS`，`hc_equiv.py` 退出码 0 / 1 / 2。
