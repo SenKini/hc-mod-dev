@@ -33,7 +33,7 @@ public class HeadBridgePlugin : BasePlugin
         OutDir = Path.Combine(Paths.PluginPath, "HeadBridge_out");
         Directory.CreateDirectory(OutDir);
         ListPath = Path.Combine(Paths.GameRootPath, @"abdata\list\characustom\000_845050_hanabi_head01.unity3d");
-        Append("Load ok v13 list=" + ListPath + " exists=" + File.Exists(ListPath));
+        Append("Load ok v14 list=" + ListPath + " exists=" + File.Exists(ListPath));
         try
         {
             var h = new Harmony("senkini.hc.headbridge");
@@ -136,8 +136,8 @@ public class HeadBridgePlugin : BasePlugin
             Vector3 fwd = ht.forward; fwd.y = 0f; fwd.Normalize();   // head facing (horizontal)
             Vector3 right = ht.right; right.y = 0f; right.Normalize();
             float d = 0.62f;
-            Vector3 pos = view == "front" ? t - fwd * d
-                        : view == "back"  ? t + fwd * d
+            Vector3 pos = view == "front" ? t + fwd * d
+                        : view == "back"  ? t - fwd * d
                                           : t + right * d;          // side
             cam.transform.position = pos;
             cam.transform.LookAt(t);
@@ -306,6 +306,7 @@ public class HeadBridgePlugin : BasePlugin
         L?.LogInfo(s);
     }
 }
+
 
 
 
