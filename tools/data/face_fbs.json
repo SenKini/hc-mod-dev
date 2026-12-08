@@ -1,0 +1,1507 @@
+{
+ "cf_O_face": {
+  "face.eye_f00_def_cl": 0,
+  "face.eye_f00_def_op": 1,
+  "face.kuti_f00_def_op": 2,
+  "face.kuti_f00_kisu": 3,
+  "face.kuti_f00_kuwae": 4,
+  "face.eye_f00_gag": 5,
+  "face.kuti_f00_def_cl": 6,
+  "face.kuti_f00_neko_cl": 7,
+  "face.kuti_f00_neko_op": 8,
+  "face.kuti_f00_san": 9,
+  "face.kuti_f00_egao_s_cl": 10,
+  "face.kuti_f00_egao_s_op": 11,
+  "face.kuti_f00_egao_cl": 12,
+  "face.kuti_f00_egao_op": 13,
+  "face.kuti_f00_doki_s_cl": 14,
+  "face.kuti_f00_doki_cl": 15,
+  "face.kuti_f00_doki_op": 16,
+  "face.kuti_f00_ikari_cl": 17,
+  "face.kuti_f00_ikari_s_cl": 18,
+  "face.kuti_f00_ikari_op": 19,
+  "face.kuti_f00_sinken_s_cl": 20,
+  "face.kuti_f00_sinken_cl": 21,
+  "face.kuti_f00_sinken_s_op": 22,
+  "face.kuti_f00_sinken_op": 23,
+  "face.kuti_f00_keno_op": 24,
+  "face.kuti_f00_keno_cl": 25,
+  "face.kuti_f00_doya_cl": 26,
+  "face.kuti_f00_doya_op": 27,
+  "face.kuti_f00_aseri_cl": 28,
+  "face.kuti_f00_aseri_op": 29,
+  "face.kuti_f00_sabisi_cl": 30,
+  "face.kuti_f00_sabisi_op": 31,
+  "face.kuti_f00_human_cl": 32,
+  "face.kuti_f00_pero": 33,
+  "face.kuti_f00_vo_a": 34,
+  "face.kuti_f00_vo_i": 35,
+  "face.kuti_f00_vo_u": 36,
+  "face.kuti_f00_vo_e": 37,
+  "face.kuti_f00_vo_o": 38,
+  "face.eye_f00_egao_s_op": 39,
+  "face.eye_f00_egao_cl": 40,
+  "face.eye_f00_egao_op": 41,
+  "face.eye_f00_ikari_op": 42,
+  "face.eye_f00_sabisi_op": 43,
+  "face.eye_f00_doya_op": 44,
+  "face.eye_f00_human_op": 45,
+  "face.eye_f00_winkL": 46,
+  "face.eye_f00_winkR": 47,
+  "face.kuti_f00_peroL": 48,
+  "face.kuti_f00_peroR": 49,
+  "face.kuti_f00_name": 50,
+  "face.kuti_f00_niko_op": 51,
+  "face.eye_f00_gimon_op": 52,
+  "ptn": {
+   "close": 6,
+   "open": 2
+  },
+  "default_ptn": 0,
+  "ptn_by_ctrl": {
+   "mouth": {
+    "close": 6,
+    "open": 2
+   },
+   "eyes": {
+    "close": 0,
+    "open": 1
+   }
+  },
+  "ptn_sets": {
+   "mouth": [
+    {
+     "close": 6,
+     "open": 2
+    },
+    {
+     "close": 12,
+     "open": 13
+    },
+    {
+     "close": 10,
+     "open": 11
+    },
+    {
+     "close": 15,
+     "open": 16
+    },
+    {
+     "close": 14,
+     "open": 16
+    },
+    {
+     "close": 17,
+     "open": 19
+    },
+    {
+     "close": 18,
+     "open": 19
+    },
+    {
+     "close": 21,
+     "open": 23
+    },
+    {
+     "close": 20,
+     "open": 22
+    },
+    {
+     "close": 30,
+     "open": 31
+    },
+    {
+     "close": 28,
+     "open": 29
+    },
+    {
+     "close": 32,
+     "open": 38
+    },
+    {
+     "close": 26,
+     "open": 27
+    },
+    {
+     "close": 33,
+     "open": 33
+    },
+    {
+     "close": 48,
+     "open": 48
+    },
+    {
+     "close": 49,
+     "open": 49
+    },
+    {
+     "close": 4,
+     "open": 4
+    },
+    {
+     "close": 3,
+     "open": 3
+    },
+    {
+     "close": 50,
+     "open": 50
+    },
+    {
+     "close": 6,
+     "open": 34
+    },
+    {
+     "close": 6,
+     "open": 35
+    },
+    {
+     "close": 6,
+     "open": 36
+    },
+    {
+     "close": 6,
+     "open": 37
+    },
+    {
+     "close": 6,
+     "open": 38
+    },
+    {
+     "close": 7,
+     "open": 8
+    },
+    {
+     "close": 9,
+     "open": 9
+    },
+    {
+     "close": 12,
+     "open": 51
+    },
+    {
+     "close": 50,
+     "open": 50
+    }
+   ],
+   "eyes": [
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 0
+    },
+    {
+     "close": 40,
+     "open": 41
+    },
+    {
+     "close": 40,
+     "open": 39
+    },
+    {
+     "close": 40,
+     "open": 40
+    },
+    {
+     "close": 0,
+     "open": 42
+    },
+    {
+     "close": 0,
+     "open": 43
+    },
+    {
+     "close": 0,
+     "open": 45
+    },
+    {
+     "close": 0,
+     "open": 52
+    },
+    {
+     "close": 0,
+     "open": 44
+    },
+    {
+     "close": 40,
+     "open": 46
+    },
+    {
+     "close": 40,
+     "open": 47
+    },
+    {
+     "close": 5,
+     "open": 5
+    },
+    {
+     "close": 5,
+     "open": 5
+    },
+    {
+     "close": 5,
+     "open": 5
+    },
+    {
+     "close": 5,
+     "open": 5
+    },
+    {
+     "close": 5,
+     "open": 5
+    },
+    {
+     "close": 5,
+     "open": 5
+    },
+    {
+     "close": 5,
+     "open": 5
+    },
+    {
+     "close": 5,
+     "open": 5
+    },
+    {
+     "close": 5,
+     "open": 5
+    },
+    {
+     "close": 5,
+     "open": 5
+    },
+    {
+     "close": 42,
+     "open": 42
+    },
+    {
+     "close": 5,
+     "open": 5
+    },
+    {
+     "close": 5,
+     "open": 5
+    }
+   ]
+  }
+ },
+ "cf_O_tooth": {
+  "tooth.f00_def_op": 0,
+  "tooth.f00_no_dw_op": 1,
+  "tooth.f00_kuwae": 2,
+  "tooth.f00_def_cl": 3,
+  "tooth.f00_none": 4,
+  "ptn": {
+   "close": 3,
+   "open": 0
+  },
+  "default_ptn": 0,
+  "ptn_by_ctrl": {
+   "mouth": {
+    "close": 3,
+    "open": 0
+   }
+  },
+  "ptn_sets": {
+   "mouth": [
+    {
+     "close": 3,
+     "open": 0
+    },
+    {
+     "close": 3,
+     "open": 1
+    },
+    {
+     "close": 3,
+     "open": 0
+    },
+    {
+     "close": 3,
+     "open": 0
+    },
+    {
+     "close": 3,
+     "open": 0
+    },
+    {
+     "close": 3,
+     "open": 0
+    },
+    {
+     "close": 3,
+     "open": 0
+    },
+    {
+     "close": 3,
+     "open": 1
+    },
+    {
+     "close": 3,
+     "open": 0
+    },
+    {
+     "close": 3,
+     "open": 0
+    },
+    {
+     "close": 3,
+     "open": 0
+    },
+    {
+     "close": 3,
+     "open": 0
+    },
+    {
+     "close": 3,
+     "open": 0
+    },
+    {
+     "close": 0,
+     "open": 0
+    },
+    {
+     "close": 3,
+     "open": 0
+    },
+    {
+     "close": 3,
+     "open": 0
+    },
+    {
+     "close": 2,
+     "open": 2
+    },
+    {
+     "close": 0,
+     "open": 0
+    },
+    {
+     "close": 0,
+     "open": 0
+    },
+    {
+     "close": 3,
+     "open": 0
+    },
+    {
+     "close": 3,
+     "open": 3
+    },
+    {
+     "close": 3,
+     "open": 0
+    },
+    {
+     "close": 3,
+     "open": 0
+    },
+    {
+     "close": 3,
+     "open": 0
+    },
+    {
+     "close": 3,
+     "open": 0
+    },
+    {
+     "close": 4,
+     "open": 4
+    },
+    {
+     "close": 4,
+     "open": 4
+    },
+    {
+     "close": 0,
+     "open": 0
+    }
+   ]
+  }
+ },
+ "cf_O_canine": {
+  "canine.f00_def_op": 0,
+  "canine.f00_kuwae": 1,
+  "canine.f00_def_cl": 2,
+  "canine.f00_none": 3,
+  "ptn": {
+   "close": 2,
+   "open": 0
+  },
+  "default_ptn": 0,
+  "ptn_by_ctrl": {
+   "mouth": {
+    "close": 2,
+    "open": 0
+   }
+  },
+  "ptn_sets": {
+   "mouth": [
+    {
+     "close": 2,
+     "open": 0
+    },
+    {
+     "close": 2,
+     "open": 0
+    },
+    {
+     "close": 2,
+     "open": 0
+    },
+    {
+     "close": 2,
+     "open": 0
+    },
+    {
+     "close": 2,
+     "open": 0
+    },
+    {
+     "close": 2,
+     "open": 0
+    },
+    {
+     "close": 2,
+     "open": 0
+    },
+    {
+     "close": 2,
+     "open": 0
+    },
+    {
+     "close": 2,
+     "open": 0
+    },
+    {
+     "close": 2,
+     "open": 0
+    },
+    {
+     "close": 2,
+     "open": 0
+    },
+    {
+     "close": 2,
+     "open": 0
+    },
+    {
+     "close": 2,
+     "open": 0
+    },
+    {
+     "close": 0,
+     "open": 0
+    },
+    {
+     "close": 2,
+     "open": 0
+    },
+    {
+     "close": 2,
+     "open": 0
+    },
+    {
+     "close": 1,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 0
+    },
+    {
+     "close": 0,
+     "open": 0
+    },
+    {
+     "close": 2,
+     "open": 0
+    },
+    {
+     "close": 2,
+     "open": 2
+    },
+    {
+     "close": 2,
+     "open": 0
+    },
+    {
+     "close": 2,
+     "open": 0
+    },
+    {
+     "close": 2,
+     "open": 0
+    },
+    {
+     "close": 2,
+     "open": 0
+    },
+    {
+     "close": 3,
+     "open": 3
+    },
+    {
+     "close": 3,
+     "open": 3
+    },
+    {
+     "close": 0,
+     "open": 0
+    }
+   ]
+  }
+ },
+ "o_tango": {
+  "tang.f00_kuwae": 0,
+  "tang.f00_def_op": 1,
+  "tang.f00_def_cl": 2,
+  "tang.f00_pero": 3,
+  "tang.f00_peroL": 4,
+  "tang.f00_peroR": 5,
+  "tang.f00_name": 6,
+  "tang.f00_sinken_op": 7,
+  "ptn": {
+   "close": 2,
+   "open": 1
+  },
+  "default_ptn": 0,
+  "ptn_by_ctrl": {
+   "mouth": {
+    "close": 2,
+    "open": 1
+   }
+  },
+  "ptn_sets": {
+   "mouth": [
+    {
+     "close": 2,
+     "open": 1
+    },
+    {
+     "close": 2,
+     "open": 1
+    },
+    {
+     "close": 2,
+     "open": 1
+    },
+    {
+     "close": 2,
+     "open": 1
+    },
+    {
+     "close": 2,
+     "open": 1
+    },
+    {
+     "close": 2,
+     "open": 1
+    },
+    {
+     "close": 2,
+     "open": 1
+    },
+    {
+     "close": 2,
+     "open": 7
+    },
+    {
+     "close": 2,
+     "open": 1
+    },
+    {
+     "close": 2,
+     "open": 1
+    },
+    {
+     "close": 2,
+     "open": 1
+    },
+    {
+     "close": 2,
+     "open": 1
+    },
+    {
+     "close": 2,
+     "open": 1
+    },
+    {
+     "close": 3,
+     "open": 3
+    },
+    {
+     "close": 4,
+     "open": 4
+    },
+    {
+     "close": 5,
+     "open": 5
+    },
+    {
+     "close": 0,
+     "open": 0
+    },
+    {
+     "close": 2,
+     "open": 2
+    },
+    {
+     "close": 6,
+     "open": 6
+    },
+    {
+     "close": 2,
+     "open": 1
+    },
+    {
+     "close": 2,
+     "open": 1
+    },
+    {
+     "close": 2,
+     "open": 1
+    },
+    {
+     "close": 2,
+     "open": 1
+    },
+    {
+     "close": 2,
+     "open": 1
+    },
+    {
+     "close": 2,
+     "open": 1
+    },
+    {
+     "close": 1,
+     "open": 1
+    },
+    {
+     "close": 1,
+     "open": 7
+    },
+    {
+     "close": 2,
+     "open": 2
+    }
+   ]
+  }
+ },
+ "cf_O_eyelash_up": {
+  "eyelash.eye_f00_def_cl": 0,
+  "eyelash.eye_f00_def_op": 1,
+  "eyelash.eye_f00_gag": 2,
+  "eyelash.eye_f00_egao_s_op": 3,
+  "eyelash.eye_f00_egao_cl": 4,
+  "eyelash.eye_f00_egao_op": 5,
+  "eyelash.eye_f00_ikari_op": 6,
+  "eyelash.eye_f00_sabisi_op": 7,
+  "eyelash.eye_f00_doya_op": 8,
+  "eyelash.eye_f00_human_op": 9,
+  "eyelash.eye_f00_winkL": 10,
+  "eyelash.eye_f00_winkR": 11,
+  "eyelash.eye_f00_gimon_op": 12,
+  "ptn": {
+   "close": 0,
+   "open": 1
+  },
+  "default_ptn": 0,
+  "ptn_by_ctrl": {
+   "eyes": {
+    "close": 0,
+    "open": 1
+   }
+  },
+  "ptn_sets": {
+   "eyes": [
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 0
+    },
+    {
+     "close": 4,
+     "open": 5
+    },
+    {
+     "close": 4,
+     "open": 3
+    },
+    {
+     "close": 4,
+     "open": 4
+    },
+    {
+     "close": 0,
+     "open": 6
+    },
+    {
+     "close": 0,
+     "open": 7
+    },
+    {
+     "close": 0,
+     "open": 9
+    },
+    {
+     "close": 0,
+     "open": 12
+    },
+    {
+     "close": 0,
+     "open": 8
+    },
+    {
+     "close": 4,
+     "open": 10
+    },
+    {
+     "close": 4,
+     "open": 11
+    },
+    {
+     "close": 1,
+     "open": 1
+    },
+    {
+     "close": 1,
+     "open": 1
+    },
+    {
+     "close": 1,
+     "open": 1
+    },
+    {
+     "close": 1,
+     "open": 1
+    },
+    {
+     "close": 1,
+     "open": 1
+    },
+    {
+     "close": 1,
+     "open": 1
+    },
+    {
+     "close": 1,
+     "open": 1
+    },
+    {
+     "close": 1,
+     "open": 1
+    },
+    {
+     "close": 1,
+     "open": 1
+    },
+    {
+     "close": 1,
+     "open": 1
+    },
+    {
+     "close": 6,
+     "open": 6
+    },
+    {
+     "close": 1,
+     "open": 1
+    },
+    {
+     "close": 1,
+     "open": 1
+    }
+   ]
+  }
+ },
+ "cf_O_eyelid": {
+  "eyelid.eye_f00_def_cl": 0,
+  "eyelid.eye_f00_def_op": 1,
+  "eyelid.eye_f00_gag": 2,
+  "eyelid.eye_f00_egao_s_op": 3,
+  "eyelid.eye_f00_egao_cl": 4,
+  "eyelid.eye_f00_egao_op": 5,
+  "eyelid.eye_f00_ikari_op": 6,
+  "eyelid.eye_f00_sabisi_op": 7,
+  "eyelid.eye_f00_doya_op": 8,
+  "eyelid.eye_f00_human_op": 9,
+  "eyelid.eye_f00_winkL": 10,
+  "eyelid.eye_f00_winkR": 11,
+  "eyelid.eye_f00_gimon_op": 12,
+  "ptn": {
+   "close": 0,
+   "open": 1
+  },
+  "default_ptn": 0,
+  "ptn_by_ctrl": {
+   "eyes": {
+    "close": 0,
+    "open": 1
+   }
+  },
+  "ptn_sets": {
+   "eyes": [
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 0
+    },
+    {
+     "close": 4,
+     "open": 5
+    },
+    {
+     "close": 4,
+     "open": 3
+    },
+    {
+     "close": 4,
+     "open": 4
+    },
+    {
+     "close": 0,
+     "open": 6
+    },
+    {
+     "close": 0,
+     "open": 7
+    },
+    {
+     "close": 0,
+     "open": 9
+    },
+    {
+     "close": 0,
+     "open": 12
+    },
+    {
+     "close": 0,
+     "open": 8
+    },
+    {
+     "close": 4,
+     "open": 10
+    },
+    {
+     "close": 4,
+     "open": 11
+    },
+    {
+     "close": 1,
+     "open": 1
+    },
+    {
+     "close": 1,
+     "open": 1
+    },
+    {
+     "close": 1,
+     "open": 1
+    },
+    {
+     "close": 1,
+     "open": 1
+    },
+    {
+     "close": 1,
+     "open": 1
+    },
+    {
+     "close": 1,
+     "open": 1
+    },
+    {
+     "close": 1,
+     "open": 1
+    },
+    {
+     "close": 1,
+     "open": 1
+    },
+    {
+     "close": 1,
+     "open": 1
+    },
+    {
+     "close": 1,
+     "open": 1
+    },
+    {
+     "close": 6,
+     "open": 6
+    },
+    {
+     "close": 1,
+     "open": 1
+    },
+    {
+     "close": 1,
+     "open": 1
+    }
+   ]
+  }
+ },
+ "cf_O_mayuge": {
+  "mayuge.eye_f00_def_cl": 0,
+  "mayuge.eye_f00_def_op": 1,
+  "mayuge.f00_ikari": 2,
+  "mayuge.f00_egao": 3,
+  "mayuge.f00_sabisi": 4,
+  "mayuge.f00_komari": 5,
+  "mayuge.f00_doki": 6,
+  "mayuge.f00_akire": 7,
+  "mayuge.f00_gimon": 8,
+  "mayuge.f00_winkL": 9,
+  "mayuge.f00_winkR": 10,
+  "ptn": {
+   "close": 0,
+   "open": 1
+  },
+  "default_ptn": 0,
+  "ptn_by_ctrl": {
+   "eyes": {
+    "close": 0,
+    "open": 1
+   },
+   "eyebrow": {
+    "close": 1,
+    "open": 1
+   }
+  },
+  "ptn_sets": {
+   "eyes": [
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 1,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    }
+   ],
+   "eyebrow": [
+    {
+     "close": 1,
+     "open": 1
+    },
+    {
+     "close": 3,
+     "open": 3
+    },
+    {
+     "close": 6,
+     "open": 6
+    },
+    {
+     "close": 2,
+     "open": 2
+    },
+    {
+     "close": 0,
+     "open": 0
+    },
+    {
+     "close": 4,
+     "open": 4
+    },
+    {
+     "close": 8,
+     "open": 8
+    },
+    {
+     "close": 7,
+     "open": 7
+    },
+    {
+     "close": 5,
+     "open": 5
+    },
+    {
+     "close": 9,
+     "open": 9
+    },
+    {
+     "close": 10,
+     "open": 10
+    }
+   ]
+  }
+ },
+ "cf_O_namida_L": {
+  "namida_L.f00_def_cl": 0,
+  "namida_L.f00_def_op": 1,
+  "namida_L.f00_egao_s_op": 2,
+  "namida_L.f00_egao_cl": 3,
+  "namida_L.f00_egao_op": 4,
+  "namida_L.f00_doya_op": 5,
+  "namida_L.f00_winkL": 6,
+  "namida_L.f00_winkR": 7,
+  "ptn": {
+   "close": 0,
+   "open": 1
+  },
+  "default_ptn": 0,
+  "ptn_by_ctrl": {
+   "eyes": {
+    "close": 0,
+    "open": 1
+   }
+  },
+  "ptn_sets": {
+   "eyes": [
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 0
+    },
+    {
+     "close": 3,
+     "open": 4
+    },
+    {
+     "close": 3,
+     "open": 2
+    },
+    {
+     "close": 3,
+     "open": 3
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 5
+    },
+    {
+     "close": 3,
+     "open": 6
+    },
+    {
+     "close": 3,
+     "open": 7
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 1,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    }
+   ]
+  }
+ },
+ "cf_O_namida_M": {
+  "namida_M.f00_def_cl": 0,
+  "namida_M.f00_def_op": 1,
+  "namida_M.f00_egao_s_op": 2,
+  "namida_M.f00_egao_cl": 3,
+  "namida_M.f00_egao_op": 4,
+  "namida_M.f00_doya_op": 5,
+  "namida_M.f00_winkL": 6,
+  "namida_M.f00_winkR": 7,
+  "ptn": {
+   "close": 0,
+   "open": 1
+  },
+  "default_ptn": 0,
+  "ptn_by_ctrl": {
+   "eyes": {
+    "close": 0,
+    "open": 1
+   }
+  },
+  "ptn_sets": {
+   "eyes": [
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 0
+    },
+    {
+     "close": 3,
+     "open": 4
+    },
+    {
+     "close": 3,
+     "open": 2
+    },
+    {
+     "close": 3,
+     "open": 3
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 5
+    },
+    {
+     "close": 3,
+     "open": 6
+    },
+    {
+     "close": 3,
+     "open": 7
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 1,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    }
+   ]
+  }
+ },
+ "cf_O_namida_S": {
+  "namida_S.f00_def_cl": 0,
+  "namida_S.f00_def_op": 1,
+  "namida_S.f00_egao_s_op": 2,
+  "namida_S.f00_egao_cl": 3,
+  "namida_S.f00_egao_op": 4,
+  "namida_S.f00_doya_op": 5,
+  "namida_S.f00_winkL": 6,
+  "namida_S.f00_winkR": 7,
+  "ptn": {
+   "close": 0,
+   "open": 1
+  },
+  "default_ptn": 0,
+  "ptn_by_ctrl": {
+   "eyes": {
+    "close": 0,
+    "open": 1
+   }
+  },
+  "ptn_sets": {
+   "eyes": [
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 0
+    },
+    {
+     "close": 3,
+     "open": 4
+    },
+    {
+     "close": 3,
+     "open": 2
+    },
+    {
+     "close": 3,
+     "open": 3
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 5
+    },
+    {
+     "close": 3,
+     "open": 6
+    },
+    {
+     "close": 3,
+     "open": 7
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 1,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    },
+    {
+     "close": 0,
+     "open": 1
+    }
+   ]
+  }
+ }
+}

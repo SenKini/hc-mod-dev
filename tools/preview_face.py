@@ -68,6 +68,105 @@ class FaceError(Exception):
     pass
 
 
+_REF_CACHE = {}
+
+
+def shapes_amp(shapes):
+    """shapes 的形变幅度：任一 frame 任一顶点位置增量非 0 即为活（返回 True）。
+
+    `shapes` 是 `mesh.decode_shapes` 的产物（[{name, frames:[{indices, deltas}]}]）。全 0（或
+    各 frame `vertexCount=0`、无顶点）即「表情死形」——通道名都在但没有任何位移，游戏里表情不驱动。
+    """
+    for c in shapes or []:
+        for fr in c.get("frames") or []:
+            for d in fr.get("deltas") or []:
+                if any(abs(float(v)) > 1e-9 for v in d):
+                    return True
+    return False
+
+
+def degen_of(verts):
+    """网格是否「真退化」：顶点去重后只剩 1 点，或 bbox extent 三轴全 0（塌成一点/一线/一面）。
+
+    `verts` 为 (N,3) 坐标（rest 或蒙皮后皆可——塌缩点经刚变换/同点 LBS 仍是一点）。空/取不到 → 不判退化。
+    """
+    if verts is None or len(verts) == 0:
+        return False
+    v = np.atleast_2d(np.asarray(verts, dtype=np.float64))
+    uniq = np.unique(np.round(v, 6), axis=0)
+    ext = v.max(0) - v.min(0)
+    return len(uniq) <= 1 or bool(np.all(ext <= 1e-6))
+
+
+def reference(game, name="oo_base.unity3d"):
+    """原版头参照（门禁比对用）：`cf_O_face` 表情通道名 + 形变幅度 + 头骨架 `cf_J_*` 骨名。
+
+    读 `D:\\game_copy\\HC\\abdata\\chara\\oo_base.unity3d`（`game` 默认 HC 根），通道名走
+    `mesh.decode_shapes`（`m.m_Shapes.channels`），骨名走场景图里全部 `cf_J_*` 节点。参照读的是
+    固定资产，不受 `NO_BUNDLE` 约束；读不到就给空集，调用方据此跳过对应判据（不假判 PASS）。
+    """
+    path = os.path.join(game or ps.DEFAULT_GAME, "abdata", "chara", name)
+    if path in _REF_CACHE:
+        return _REF_CACHE[path]
+    shapes, bones, amp = [], [], False
+    degen = {}                                    # 头部件名 -> 原版是否退化（真值=非退化才可对比）
+    if os.path.isfile(path):
+        try:
+            b = Bundle(path)
+            for m in b.meshes().values():
+                if m.name and m.name not in degen and m.positions is not None \
+                        and str(m.name).startswith(("cf_O_", "o_")):
+                    degen[m.name] = degen_of(m.positions)
+                if m.name == "cf_O_face":
+                    shapes = [c.get("name") for c in (m.shapes or []) if c.get("name")]
+                    amp = shapes_amp(m.shapes)
+            for n in b.graph.nodes.values():
+                if n.name and str(n.name).startswith("cf_J_"):
+                    bones.append(n.name)
+        except Exception:                           # noqa: BLE001 - 参照读不出只记空集
+            shapes, bones, amp = [], [], False
+    _REF_CACHE[path] = {"path": path, "shapes": shapes, "bones": sorted(set(bones)),
+                        "shape_amp": amp, "degen": degen}
+    return _REF_CACHE[path]
+
+
+def mod_part_verts(snap):
+    """mod 侧各头部件名 -> 包内 rest 顶点（`verticesLocal`，与参照 `md.positions` 同口径），供退化比对。"""
+    out = {}
+    for n in ((snap.data.get("nodes") or []) if snap is not None else []):
+        r = n.get("renderer") or n.get("meshRenderer") or {}
+        nm = r.get("sharedMesh")
+        if nm and nm not in out and r.get("verticesLocal"):
+            out[nm] = np.asarray(r["verticesLocal"], dtype=np.float64)
+    return out
+
+
+def mod_shape_names(layers):
+    """mod 侧 `cf_O_face` 的表情通道名（从快照 mesh 的 shapes 字段取）。"""
+    for layer in layers:
+        if layer["part"].name == "cf_O_face":
+            return [c.get("name") for c in (layer["part"].shapes or []) if c.get("name")]
+    return None
+
+
+def mod_face_shapes(layers):
+    """mod 侧 `cf_O_face` 的完整 shapes（含各 frame deltas），无则 None。"""
+    for layer in layers:
+        if layer["part"].name == "cf_O_face":
+            return layer["part"].shapes or []
+    return None
+
+
+def mod_bone_names(snap):
+    """mod 侧头骨架 `cf_J_*` 骨名（快照节点路径尾名）。"""
+    out = set()
+    for n in (snap.data.get("nodes") or []):
+        tail = (n.get("path") or "").rsplit("/", 1)[-1]
+        if tail.startswith("cf_J_"):
+            out.add(tail)
+    return out
+
+
 def preset_of(path=None):
     """默认预设 + （可选）JSON 覆盖：`rows` / `material`。"""
     preset = json.loads(json.dumps(DEFAULT_PRESET))
@@ -312,7 +411,9 @@ def _layer_rgba(layer, snap, cam):
             rgb = pr.apply_color_slots(rgb, cols, mg)
             mult = pr.color_slot_tint(cols, mg)
             if mult is not None:
-                layer["tints"].append(np.mean(mult, 0))
+                # mult 无掩膜时是 (3,) 常量因子（每像素同色）、有掩膜时是 (N,3)；
+                # atleast_2d 保证两种都按行平均成 (3,) 主色，不再被压成标量。
+                layer["tints"].append(np.mean(np.atleast_2d(mult), 0))
         flat, flata, flatseen = img.reshape(-1, 3), alp.reshape(-1), seen.reshape(-1)
         flat[fi] = rgb
         flata[fi] = alpha
@@ -364,7 +465,7 @@ def _delta(rgb, ref):
     return round(float(np.linalg.norm(np.asarray(rgb) - np.asarray(ref))), 1)
 
 
-def render_face(snap, site, view, size, out_png, res, base=None, layers_dir=None):
+def render_face(snap, site, view, size, out_png, res, base=None, layers_dir=None, camera=None):
     prefab = site.get("prefab")
     src = (snap.data.get("source") or {}).get("prefab")
     if src and not any((n.get("path") or "").startswith(prefab + "/")
@@ -376,10 +477,15 @@ def render_face(snap, site, view, size, out_png, res, base=None, layers_dir=None
     if not parts:
         raise FaceError("%s 在快照里没有可渲染件" % site["id"])
     layers = build(parts, snap, res)
-    target, _unit = pr.aim(site, [l["part"] for l in layers], view)
-    if _unit is None:
-        target[0] = pr.lateral(site, view, [l["part"] for l in layers])
-    cam = pr.Camera(view, size[0], size[1], target, 0.55)
+    if camera is not None:
+        # 真值机位（口径同 render）：投影复用 preview_render.TruthCamera，不另写
+        cam = camera
+        cam.W, cam.H = size[0], size[1]
+    else:
+        target, _unit = pr.aim(site, [l["part"] for l in layers], view)
+        if _unit is None:
+            target[0] = pr.lateral(site, view, [l["part"] for l in layers])
+        cam = pr.Camera(view, size[0], size[1], target, 0.55)
     out, alpha, vis, bufs = composite(layers, snap, cam)
     out = np.where(alpha[:, :, None] > 0, out, 255.0)
     pr.save(np.clip(out, 0, 255).astype(np.uint8), out_png)
@@ -395,7 +501,7 @@ def render_face(snap, site, view, size, out_png, res, base=None, layers_dir=None
     return out, vis, bufs, layers, cam
 
 
-def report(layers, vis, out, cam, view, size, out_json, meta=None):
+def report(layers, vis, out, cam, view, size, out_json, meta=None, snap=None):
     skin_mask = vis.get("cf_O_face")
     skin_rgb = _mean_rgb(out, skin_mask)
     items = []
@@ -480,6 +586,46 @@ def report(layers, vis, out, cam, view, size, out_json, meta=None):
                                   "（_Create_jm_main_skin_head / _FaceTex / _Eye_mask）只驱动原版那几支，"
                                   "脸贴图合成与皮肤着色都不会按脸部口径走（配件 shader 还会吃颜色槽）"
                                   % "、".join(wrong)})
+    ref = reference((meta or {}).get("game"))
+    if ref["shapes"]:
+        mod_shapes = set(mod_shape_names(layers) or [])
+        miss = [s for s in ref["shapes"] if s not in mod_shapes]
+        if miss:
+            checks.append({"code": "face.shape", "level": "HARD",
+                           "message": "cf_O_face 缺 %d 个原版表情通道（%s）：游戏按名/索引驱动表情"
+                                      "（face.eye_f00_* 13 + face.kuti_f00_* 40），缺通道 = 表情崩坏；"
+                                      "原版 %s 共 %d 名，mod 须全含（顺序可不同）"
+                                      % (len(miss), "、".join(miss[:10]) + ("…" if len(miss) > 10 else ""),
+                                         os.path.basename(ref["path"]), len(ref["shapes"]))})
+    face_shapes = mod_face_shapes(layers)
+    if ref.get("shape_amp") and face_shapes is not None:
+        nchan = len(face_shapes)
+        if nchan and not shapes_amp(face_shapes):
+            checks.append({"code": "face.shapeAmp", "level": "HARD",
+                           "message": "cf_O_face 有 %d 个表情通道但全部 deltas 恒 0（原版非 0）："
+                                      "通道名齐、形变数据空=表情死形，游戏里表情滑杆推满也无位移；"
+                                      "须按原版各通道写入顶点位置增量（参照 %s）"
+                                      % (nchan, os.path.basename(ref["path"]))})
+    if ref["bones"] and snap is not None:
+        mod_bones = mod_bone_names(snap)
+        miss = [b for b in ref["bones"] if b not in mod_bones]
+        if miss:
+            checks.append({"code": "face.bones", "level": "HARD",
+                           "message": "头骨架缺 %d 根原版 cf_J_* 骨（%s）：游戏用同一张骨表驱动任何头模的"
+                                      "脸型滑杆（cf_J_FaceBase..cf_J_EarLow_R），缺骨 = 脸型失效或撕裂；"
+                                      "原版 %s 共 %d 根，mod 须全含"
+                                      % (len(miss), "、".join(miss[:10]) + ("…" if len(miss) > 10 else ""),
+                                         os.path.basename(ref["path"]), len(ref["bones"]))})
+    ref_degen = ref.get("degen") or {}
+    if ref_degen:
+        bad = [nm for nm, v in mod_part_verts(snap).items()
+               if ref_degen.get(nm) is False and degen_of(v)]
+        if bad:
+            checks.append({"code": "face.degen", "level": "HARD",
+                           "message": "头部件网格包内真退化（顶点全坍一点 / bbox extent 全 0）：%s——原版"
+                                      "同名件非退化，退化件游戏里渲染成不可见/畸形，须按原版拓扑写有效顶点（参照 %s）"
+                                      % ("、".join(sorted(bad)[:10]) + ("…" if len(bad) > 10 else ""),
+                                         os.path.basename(ref["path"]))})
     if ipd_mm is not None and feature_px > 0 and not (40.0 <= ipd_mm <= 120.0):
         checks.append({"code": "face.ipd", "level": "REVIEW",
                        "message": "瞳距 %.1f mm 超出 40–120 mm" % ipd_mm})

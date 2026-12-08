@@ -25,7 +25,7 @@ class MeshError(Exception):
 
 class MeshData(object):
     __slots__ = ("name", "pid", "vcount", "positions", "normals", "uvs", "weights",
-                 "boneidx", "strides", "layout", "external")
+                 "boneidx", "strides", "layout", "external", "shapes")
 
     def __init__(self):
         self.name = None
@@ -39,6 +39,39 @@ class MeshData(object):
         self.strides = {}
         self.layout = "declared"
         self.external = False
+        self.shapes = []
+
+
+def decode_shapes(tree):
+    """`m_Shapes` -> [{name, frames:[{vertexCount, indices, deltas}]}]（表情通道名 + 各 frame 顶点位置增量）。
+
+    Unity 序列化里 `m_Shapes.channels` 给通道名与它在 `m_Shapes.shapes` 里的帧区间
+    （`frameIndex` / `frameCount`）；`shapes[*].firstVertex/vertexCount` 指向摊平的
+    `vertices` 数组，每个顶点是「基网格顶点下标 `index` + 位置增量 `vertex`」。
+    本 game 的 blendshape 只带位移（`hasNormals/hasTangents` 全 false），所以这里只取位置增量、
+    不读法线切线。解不出（无 `m_Shapes`）返回 `[]`，不猜。
+    """
+    sh = tree.get("m_Shapes") or {}
+    chans = sh.get("channels") or []
+    frames = sh.get("shapes") or []
+    verts = sh.get("vertices") or []
+    out = []
+    for c in chans:
+        name = c.get("name")
+        if not name:
+            continue
+        fi, fc = int(c.get("frameIndex") or 0), int(c.get("frameCount") or 0)
+        fl = []
+        for f in frames[fi:fi + fc]:
+            fv, vc = int(f.get("firstVertex") or 0), int(f.get("vertexCount") or 0)
+            idx, dlt = [], []
+            for v in verts[fv:fv + vc]:
+                p = v.get("vertex") or {}
+                idx.append(int(v.get("index") or 0))
+                dlt.append([round(float(p.get(k, 0.0)), 6) for k in ("x", "y", "z")])
+            fl.append({"vertexCount": vc, "indices": idx, "deltas": dlt})
+        out.append({"name": name, "frames": fl})
+    return out
 
 
 def _resS(env):
@@ -107,6 +140,7 @@ def mesh_index(env):
         m.boneidx = geom_dump.chan_val(ch, 13, offs, strides, data, n)
         if m.boneidx is not None:
             m.boneidx = m.boneidx.astype(np.int64)
+        m.shapes = decode_shapes(tree)
         out.append(m)
     return objs, out
 

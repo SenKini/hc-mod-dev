@@ -1,0 +1,78 @@
+{
+ "camera": {
+  "worldToCameraMatrix": [
+   -0.9999999999161162,
+   -1.264527561651376e-05,
+   2.804377615096686e-06,
+   1.0549527878428717e-06,
+   -1.0931445509919135e-05,
+   0.9400818855099273,
+   0.34094874749235127,
+   -0.08207560677174218,
+   -6.947735479227864e-06,
+   0.34094874743309533,
+   -0.940081885569301,
+   2.161068974192196,
+   0.0,
+   0.0,
+   0.0,
+   1.0
+  ],
+  "projectionMatrix": [
+   14.324303520277075,
+   0.0,
+   -0.02402477675584791,
+   0.0,
+   0.0,
+   14.324303520277075,
+   -0.2685674302959078,
+   0.0,
+   0.0,
+   0.0,
+   1.0,
+   0.0,
+   0.0,
+   0.0,
+   1.0,
+   0.0
+  ],
+  "pixelRect": [
+   0.0,
+   0.0,
+   128.0,
+   128.0
+  ]
+ },
+ "canvas": [
+  128,
+  128
+ ],
+ "view": "thumb",
+ "source": "solved (thumb_cam silhouette IoU, face_cam 口径)",
+ "type": "perspective",
+ "params": {
+  "pack": "ao_head_000_02",
+  "sprite": "p_acs_head_fincent00",
+  "mesh": "cf_O_canine+cf_O_eyelash_up+cf_O_eyelid+cf_O_face+cf_O_gag_eye_00+cf_O_hitomi_L+cf_O_hitomi_R+cf_O_mayuge+cf_O_namida_L+cf_O_namida_M+cf_O_namida_S+cf_O_tooth+o_tango",
+  "target": [
+   0.0,
+   0.08489900454878807,
+   0.0066390931606292725
+  ],
+  "yawDeg": -0.0,
+  "pitchDeg": 19.935,
+  "rollDeg": -0.001,
+  "distance": 2.1838,
+  "focalPx": 916.76,
+  "cx": 62.46,
+  "cy": 81.19,
+  "cropBottom": 0.15,
+  "spritesInPack": 1
+ },
+ "iou": 0.7606,
+ "residual": {
+  "truthOnlyPx": 1016,
+  "renderOnlyPx": 714,
+  "iouInRenderBox": 0.834
+ }
+}
