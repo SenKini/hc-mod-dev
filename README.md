@@ -15,7 +15,7 @@
 | 插件构建 | .NET SDK 6.0.428（`tools/dotnet-sdk`）+ `D:\game_copy\HC\BepInEx\interop` |
 
 - 所有命令在仓库根执行；`$HC` 可用环境变量 `HC_ROOT` 覆盖。
-- 游戏内运行不作为判据：**所有判定来自离线数值 + 渲染**（口径见 [05](docs/05-验证与门禁.md)）。
+- 判定分两条工具线：**服装 / 饰品 / 鞋 / 发 / 素体**全部来自离线数值 + 预览器渲染（口径见 [05](docs/05-验证与门禁.md)）；**头 / 脸**不由离线预览器判，走游戏内非 UI 桥出的头裁图做视觉一致（见 [16](docs/16-面部mod验收.md)）。
 - 输出目录（`--out` / `--outdir`）由调用方指定，过程产物不入库。
 
 ## 目录
@@ -26,10 +26,12 @@ assets/        icon/（mod 图标 sparkle_avatar_1306.png，各包缩略图都�
 blender/       源模型（9 个 .blend）—— 只读，所有产物的唯一源头
 dist/          交付物（72 个文件）：Sparkle_Cloth / Sparkle_Hair / Sparkle_Socks
                / Sparkle_Shoes / HC_Heelz + HC_Heelz.zip
-docs/          15 篇文档，01–15 + research/（外部调研，带引用），见文末索引
+docs/          16 篇文档，01–16 + research/（外部调研，带引用），见文末索引
 src/           HC_Heelz/ 高跟鞋插件源码（.csproj + 4 个 .cs）
+artifacts/     HCHeadBridge/ 头部桥（头/脸预览与验收入口）：插件源码 + DLL + build.ps1
+               + cmd.sample.json + headbridge-client.ps1
 tools/         现役工具：顶层 *.py + ab/（打包与写网格核心）+ hcr/（离线内核）+ sock_check/（贴皮件验收）
-               + dotnet-sdk/ dotnet-home/ temp/（插件构建链，不入库）
+               + data/truth/（桥真值头裁图）+ dotnet-sdk/ dotnet-home/ temp/（插件构建链，不入库）
 ```
 
 ## 交付物
@@ -133,6 +135,8 @@ $env:PYTHONIOENCODING = 'utf-8'
 & $py tools/acc_check_set.py --dir dist\Sparkle_Cloth\abdata --glob 'chara/MOD/hanabi/acc/*.unity3d'
 ```
 
+- 头/脸**不在 `hc_preview` 里**：出图与判据走 `artifacts/HCHeadBridge/`（游戏内非 UI 桥，零点击进 maker、只出头裁、测毕杀进程），命令接口与视觉一致口径见 [16-面部mod验收](docs/16-面部mod验收.md)；`hc_preview` 的 `head` 只是发饰/服装取景的参照站点。
+
 - 判据、阈值、误报与门禁顺序：[05-验证与门禁](docs/05-验证与门禁.md)；拟合与修复算子：[04-拟合与修复](docs/04-拟合与修复.md)。
 - 门禁三档：`HARD`（一定错）/ `REVIEW`（要人看）/ `PASS`，`hc_equiv.py` 退出码 0 / 1 / 2。
 - 袜子的贴图连续性只能用 `tools/tex_render.py`（逐三角形内插 UV + 双线性采样的逐像素渲染）判，完整命令见 [10](docs/10-袜子.md) §9。
@@ -175,5 +179,6 @@ $env:DOTNET_CLI_HOME="$PWD\tools\dotnet-home"; $env:NUGET_PACKAGES="$PWD\tools\n
 | 13 | [浮空件贴合](docs/13-浮空件贴合.md) | 有意悬空曲面件的边缘判据、五种修法的代价排序、构建改动证明与离线 / 实机分工 |
 | 14 | [鞋](docs/14-鞋.md) | 鞋类 hardmod：`co_shoes` 25 列与 8 骨模板、反旋落静置版、高跟两态判据、坑表与限制 |
 | 15 | [通用经验](docs/15-通用经验.md) | 跨界规律：路线判定、原版基线、两态验收、形变纪律、四件套身份链、参数化与反模式 |
+| 16 | [面部mod验收](docs/16-面部mod验收.md) | 面部=脸的一切，光照口径外，贴图/外貌视觉一致；路线=游戏内非UI桥（已验证出图，零点击/头裁/NSFW隔离），离线预览器不在本路线 |
 
 各包的装法与文件清单另见 `dist/Sparkle_Cloth/README.md`、`dist/Sparkle_Hair/README.md`、`dist/Sparkle_Socks/README.md`、`dist/Sparkle_Shoes/README.md`、`dist/HC_Heelz/README.md`。

@@ -10,7 +10,9 @@
   6. 列表链：全部 TextAsset 的 consumed == len
   7. 静止位形：蒙皮后世界顶点 == 未蒙皮世界顶点
 """
+import argparse
 import os
+import sys
 
 import numpy as np
 
@@ -137,3 +139,17 @@ def _report(res):
                                ("  " + i["detail"]) if i["detail"] else ""))
     print("SELFTEST %s  (%d checks)" % ("PASS" if res.ok() else "FAIL", len(res.items)))
     return 0 if res.ok() else 1
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="python -m tools.hcr.selftest",
+                                 description="T03 离线自检（不启动游戏）")
+    ap.add_argument("--game", default=os.environ.get("HC_ROOT", r"D:\game_copy\HC"))
+    ap.add_argument("--bundle", default=None,
+                    help="缺省按样件表取列表第一行的 MainAB")
+    a = ap.parse_args(argv)
+    return run(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

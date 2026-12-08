@@ -1,0 +1,8 @@
+[
+  { "head": "default", "preset": "front", "out": "cmd_default_front.png" },
+  { "head": "default", "preset": "side",  "out": "cmd_default_side.png" },
+  { "head": "hanabi",  "preset": "front", "out": "cmd_hanabi_front.png" },
+  { "head": "hanabi",  "preset": "side",  "out": "cmd_hanabi_side.png" },
+  { "head": "hanabi",  "preset": "back",  "out": "cmd_hanabi_back.png" },
+  { "head": "hanabi", "yaw": 0, "pitch": 20, "fov": 30, "target": [0, 0.02, 0], "bg": [0.2, 0.2, 0.25], "out": "cmd_hanabi_custom.png" }
+]

@@ -470,7 +470,7 @@ def inject_material(s, row, game, out_json):
 
 
 def export_bundle(bundle, out_json, site=None, prefab=None, game=None):
-    """包 -> 出图快照（JSON + 同目录 `<stem>.tex/` 贴图像素）；返回快照 dict。"""
+    """包 -> 出图快照（JSON + 同目录 `<名>.tex/` 贴图像素）；返回快照文件路径。"""
     bundle = os.path.abspath(bundle)
     if not os.path.isfile(bundle):
         raise InputError("包不存在：%s" % bundle)

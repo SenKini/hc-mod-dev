@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""HC 预览调试器：`render` 一条命令出图，`check` 一次调试出判决。
+"""HC 预览调试器（服装 / 饰品 / 鞋 / 发 / 素体）：`render` 出图，`check` 出判决。
 
     python tools/hc_preview.py render --bundle <unity3d> --views front,back,left,three --out <dir>
     python tools/hc_preview.py render --snapshot <snap.json> --views front --out <dir>
@@ -10,14 +10,19 @@
         --kernel work/kernel --allow-hidden-body 1,22 --out <dir>
     python tools/hc_preview.py check --root dist/Sparkle_Cloth --root dist/Sparkle_Hair --out <dir>
 
-`render`：每种输入都走同一颗光栅（`tools/preview_render.py`）：六类部位、四种模式（texture / flat /
-heat / nofill）、默认三视图（front / left / back）、真值机位 `--camera`、近景视角（waist / neck / hem / feet）。
-每张 PNG 配同名 sidecar（`.json`），目录里再落一份 `preview.json` 汇总 `runs[]` 与
-`unruleable[]`。出不了图（缺 uv0、缺贴图、看不见参照面）只记原因，不落占位色图。
+`render`：每种输入都走同一颗光栅（`tools/preview_render.py`）：五种模式（game / texture / flat /
+heat / nofill，默认 `game` = 游戏口径）、默认三视图（front / left / back）、真值机位 `--camera`、
+近景视角（waist / neck / hem / feet）。每张 PNG 配同名 sidecar（`.json`），目录里再落一份
+`preview.json` 汇总 `runs[]` 与 `unruleable[]`。出不了图（缺 uv0、缺贴图、看不见参照面）只记原因，
+不落占位色图。
 
 `check`（`tools/preview_check.py`）：对单包 / 快照 / 整目录，一次给出与 `hc_equiv` 同源的
 HARD/REVIEW/PASS 逐行证据、有真值时按 C4 §4.1 的三判据读数、可锚定到渲染图的缺陷清单，写
 `debug.json`。无真值 / 无配对一律 `UNVERIFIABLE`，不折算 `PASS`。
+
+头/脸的预览与判决不在本工具：走游戏内非 UI 桥（`artifacts/HCHeadBridge/`，成图与相机读数＝桥产物），
+路线与判据见 [16-面部mod验收](../docs/16-面部mod验收.md)。这里的 `head` 只是六类部位之一（发饰 /
+服装按头骨 `cf_j_head` 取景时的参照件），不含面部合成与面部门禁。
 
 退出码：render 0 = 至少出一张图 / 3 = 输入错误 / 4 = 全部 UNRULEABLE；
 check 0 PASS / 1 HARD 或 FAIL / 2 REVIEW 或 UNVERIFIABLE / 3 输入错误。
@@ -297,108 +302,9 @@ def build_parser():
     c.add_argument("--size", help="证据图画布：1024 或 1920x1080")
     c.add_argument("--out", help="输出目录（work/preview/**）：写 debug.json + 渲染证据")
     c.set_defaults(func=run_check)
-    f = sub.add_parser("face", help="头/脸包 -> 分层合成图 + face.json（面部验收：按包内显隐与游戏颜色槽出图，头部 shader 门禁）")
-    f.add_argument("--bundle", help="一个 .unity3d（现场解码成快照再出图）")
-    f.add_argument("--snapshot", help="出图快照 json（不打开任何 .unity3d）")
-    f.add_argument("--prefab", help="包内 prefab 根名（多个根时指定）")
-    f.add_argument("--views", default="front,three,left",
-                   help="视角，逗号分隔（默认 front,three,left）")
-    f.add_argument("--size", help="画布：1024 或 1920x1080")
-    f.add_argument("--out", help="输出目录（face.json + 合成图 + 可选分层图）")
-    f.add_argument("--preset", help="面部预设 json（默认内建：眉/睫/眼/眼睑行 0/0/0/1）")
-    f.add_argument("--layers", action="store_true", help="另存每件的分层 RGBA 图（--out/layers_<视角>/）")
-    f.add_argument("--compare", action="append", default=[],
-                   help="参照 face_<视角>.json（可重复）：对表头型/瞳距/逐件像素与颜色")
-    f.add_argument("--build-bones", dest="build_bones", action="store_true",
-                   help="缺 bones_body.json 时按列表行现场解码一份")
-    f.add_argument("--refs", help="参照目录（body.json / bones_body.json）")
-    f.add_argument("--game", default=ps.DEFAULT_GAME, help="游戏根（默认 %s）" % ps.DEFAULT_GAME)
-    f.set_defaults(func=run_face)
     return ap
 
 
-def run_face(a):
-    import preview_face as pf
-    inputs = [k for k in ("bundle", "snapshot") if getattr(a, k)]
-    if len(inputs) != 1:
-        raise InputError("face 需要且只需要一种输入（--bundle / --snapshot）")
-    if a.out is None:
-        raise InputError("--out 必填（face.json、合成图与分层图的目录）")
-    if a.refs and not os.path.isdir(a.refs):
-        raise InputError("参照目录不存在：%s（默认 %s）" % (a.refs, ps.REFERENCE_DIR))
-    if a.preset and not os.path.isfile(a.preset):
-        raise InputError("预设不存在：%s" % a.preset)
-    if not os.path.isdir(a.game):
-        raise InputError("游戏根不存在：%s" % a.game)
-    out_dir = os.path.abspath(a.out)
-    os.makedirs(out_dir, exist_ok=True)
-    W, H = pr.parse_size(a.size) or (1024, 1024)
-    site = ps.site_from_text("head")
-    if inputs[0] == "bundle":
-        if not os.path.isfile(a.bundle):
-            raise InputError("包不存在：%s" % a.bundle)
-        snap_path = os.path.join(out_dir, "%s.json" % os.path.splitext(
-            os.path.basename(a.bundle))[0])
-        ps.NO_BUNDLE[0] = False
-        from preview_decode import export_bundle
-        export_bundle(a.bundle, snap_path, site, prefab=a.prefab, game=a.game)
-        base, _frames = ps.load_frames(site, a.refs, a.game, build=a.build_bones)
-    else:
-        if not os.path.isfile(a.snapshot):
-            raise InputError("快照不存在：%s" % a.snapshot)
-        ps.NO_BUNDLE[0] = True
-        snap_path = os.path.abspath(a.snapshot)
-        base, _frames = ps.load_frames(site, a.refs, a.game, build=False)
-    snap = ps.Snapshot(snap_path)
-    preset = pf.preset_of(a.preset)
-    res = pf.FaceTextures(a.game or ps.DEFAULT_GAME, out_dir, preset)
-    views = parse_views(a.views or "front,three,left", list(pr.VIEWS))
-    runs, level = [], "PASS"
-    for view in views:
-        png = os.path.join(out_dir, "head_face_%s.png" % view)
-        layers_dir = os.path.join(out_dir, "layers_%s" % view) if a.layers else None
-        out, vis, bufs, layers, cam = pf.render_face(
-            snap, site, view, (W, H), png, res, base, layers_dir)
-        doc = pf.report(layers, vis, out, cam, view, (W, H),
-                        os.path.join(out_dir, "face_%s.json" % view),
-                        meta={"preset": preset, "source": os.path.basename(snap_path),
-                              "hidden": [h for h in snap.hidden if h.get("role") == "sample"]})
-        doc["png"] = os.path.abspath(png)
-        runs.append(doc)
-        if doc["level"] == "HARD" or (doc["level"] == "REVIEW" and level == "PASS"):
-            level = doc["level"]
-        print("FACE> %-5s %-7s parts=%d HARD=%d REVIEW=%d"
-              % (view, doc["level"], len(doc["parts"]),
-                 sum(1 for c in doc["checks"] if c["level"] == "HARD"),
-                 sum(1 for c in doc["checks"] if c["level"] != "HARD")))
-        for item in doc["parts"]:
-            print("  %-18s %-6s px=%-6d dE=%s tex=%s"
-                  % (item["name"], item["source"], item["visiblePixels"],
-                     "-" if item["deltaE"] is None else "%.1f" % item["deltaE"],
-                     ",".join(t.get("file", "?") for t in item["textures"]) or "-"))
-        for check in doc["checks"]:
-            print("  [%s] %s" % (check["level"], check["message"]))
-    for path in a.compare:
-        if not os.path.isfile(path):
-            raise InputError("参照不存在：%s" % path)
-    cmp = pf.compare(runs, a.compare) if a.compare else []
-    for block in cmp:
-        print("CMP> %-5s ref=%s bboxΔ=%s mm ipdΔ=%s mm"
-              % (block["view"], os.path.basename(block["reference"]),
-                 block["bboxDeltaMm"], block["ipdDeltaMm"]))
-        for row in block["parts"]:
-            print("  %-18s px=%-6d vs %-6s dRGB=%s"
-                  % (row["name"], row["px"], row["refPx"], row.get("dRGB", "-")))
-        for check in block["checks"]:
-            print("  [%s] %s" % (check["level"], check["message"]))
-            if check["level"] == "HARD":
-                level = "HARD"
-            elif level == "PASS":
-                level = "REVIEW"
-    summary = {"snapshot": os.path.abspath(snap_path), "size": [W, H],
-               "views": runs, "compare": cmp, "level": level}
-    pr.write_json(summary, os.path.join(out_dir, "face.json"))
-    return 1 if level == "HARD" else (2 if level == "REVIEW" else 0)
 
 
 def run_check(a):
