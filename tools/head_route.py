@@ -252,6 +252,289 @@ def push_group(env, slot, dz, name="cf_O_face"):
     obj.save_typetree(t)
 
 
+def neck_taper(env, radius=0.02, axis_z=None, below=-0.02, reach=0.075, z_max=0.03,
+               lift=0.0, name="cf_O_face"):
+    """Shrink the head's neck opening so the body's neck fills it.
+
+    The source mesh ends in an open stump whose hole (radius about 37 mm) is wider than the body's
+    neck (32 mm), and its jaw underside flares out past the neck as well, so the neck fails to cover
+    it: the stump's interior shows as a dark band under the jaw and the underside prints as a pale
+    plate. Pulling that whole underside inside the neck's radius lets the neck cover it, which is
+    how the game's own head is built (its lowest rim is a small funnel of about 20 mm).
+    """
+    obj = _mesh_tree(env, name)
+    t = _tree(obj)
+    vd = t["m_VertexData"]
+    ch = vd["m_Channels"]
+    n = vd["m_VertexCount"]
+    offs, strides = _layout(ch, n)
+    data = bytearray(bytes(vd["m_DataSize"]))
+    pos_ch = ch[0]
+    P = np.array([struct.unpack_from("<3f", data, offs[0] + i * strides[0]) for i in range(n)])
+    idx = list(struct.unpack("<%dI" % (len(t["m_IndexBuffer"]) // 4), bytes(t["m_IndexBuffer"])))
+    seen = {}
+    for k in range(0, len(idx), 3):
+        a, b, c = idx[k], idx[k + 1], idx[k + 2]
+        for u, v in ((a, b), (b, c), (c, a)):
+            key = (u, v) if u < v else (v, u)
+            seen[key] = seen.get(key, 0) + 1
+    rim = sorted({v for e, k in seen.items() if k == 1 for v in e if P[v, 1] < below})
+    if axis_z is None:
+        axis_z = float(np.median(P[rim, 2])) if rim else 0.0
+    sel = [v for v in range(n)
+           if P[v, 1] < below and P[v, 2] < z_max and np.hypot(P[v, 0], P[v, 2] - axis_z) < reach]
+    if not sel:
+        print("TAPER> no rim verts within %.3f of axis z=%.3f" % (reach, axis_z))
+        return
+    before = np.hypot(P[sel, 0], P[sel, 2] - axis_z)
+    for v in sel:
+        dx, dz = P[v, 0], P[v, 2] - axis_z
+        r = float(np.hypot(dx, dz)) or 1e-6
+        k = min(radius / r, 1.0)
+        off = offs[pos_ch["stream"]] + v * strides[pos_ch["stream"]] + pos_ch["offset"]
+        struct.pack_into("<3f", data, off, dx * k, P[v, 1] + lift, axis_z + dz * k)
+    vd["m_DataSize"] = bytes(data)
+    obj.save_typetree(t)
+    print("TAPER> %d rim verts, radius %.4f..%.4f -> %.3f about z=%+.4f (y %.4f..%.4f, lift %+.3f)"
+          % (len(sel), before.min(), before.max(), radius, axis_z,
+             P[sel, 1].min(), P[sel, 1].max(), lift))
+
+
+def fill_holes(env, y_max=0.02, min_verts=5, atlas=None, name="cf_O_face"):
+    """Close the openings left in the head's underside with skin-coloured fans.
+
+    The source mesh is stitched from eleven painted pieces, and around the throat the seams leave
+    real holes: with the body's neck behind them they read as a dark notch under the jaw. Every
+    border loop that lies wholly below y_max gets a fan through a centre vertex, painted with the
+    same plain skin texel the flat materials use.
+    """
+    obj = _mesh_tree(env, name)
+    t = _tree(obj)
+    vd = t["m_VertexData"]
+    ch = vd["m_Channels"]
+    n = vd["m_VertexCount"]
+    offs, strides = _layout(ch, n)
+    data = bytes(vd["m_DataSize"])
+    pos_ch = ch[0]
+    uv_ch = next(c for c in ch if c["dimension"] == 2 and c["format"] == 0)
+    P = np.array([struct.unpack_from("<3f", data, offs[0] + i * strides[0]) for i in range(n)])
+    UV = np.array([struct.unpack_from("<2f", data, offs[uv_ch["stream"]]
+                                     + i * strides[uv_ch["stream"]] + uv_ch["offset"])
+                   for i in range(n)])
+    idx = list(struct.unpack("<%dI" % (len(t["m_IndexBuffer"]) // 4), bytes(t["m_IndexBuffer"])))
+    seen = {}
+    for k in range(0, len(idx), 3):
+        a, b, c = idx[k], idx[k + 1], idx[k + 2]
+        for u, v in ((a, b), (b, c), (c, a)):
+            key = (u, v) if u < v else (v, u)
+            seen[key] = seen.get(key, 0) + 1
+    adj = {}
+    for e, cnt in seen.items():
+        if cnt != 1:
+            continue
+        adj.setdefault(e[0], []).append(e[1])
+        adj.setdefault(e[1], []).append(e[0])
+    loops, done = [], set()
+    for start in sorted(adj):
+        if start in done:
+            continue
+        loop, cur, prev = [start], start, None
+        done.add(start)
+        while True:
+            nxt = [v for v in adj[cur] if v != prev and v not in done]
+            if not nxt:
+                break
+            prev, cur = cur, nxt[0]
+            done.add(cur)
+            loop.append(cur)
+        if len(loop) >= min_verts and P[loop, 1].max() < y_max:
+            loops.append(loop)
+    if not loops:
+        print("HOLES> nothing to fill below y=%.3f" % y_max)
+        return
+    flat_uv = (0.5, 0.5)
+    if atlas is not None and atlas.size:
+        img = np.asarray(atlas.convert("RGB"))
+        h, w = img.shape[:2]
+        cols = []
+        for lp in loops:
+            for v in lp:
+                y = int(np.clip((1 - UV[v, 1]) * h, 0, h - 1))
+                x = int(np.clip(UV[v, 0] * w, 0, w - 1))
+                cols.append(img[y, x])
+        want = np.median(np.array(cols), axis=0)
+        band = img[int(h * 0.35):int(h * 0.85), int(w * 0.25):int(w * 0.75)]
+        d = np.abs(band.astype(np.int16) - want.astype(np.int16)).sum(2)
+        yy, xx = np.unravel_index(int(d.argmin()), d.shape)
+        flat_uv = ((int(w * 0.25) + xx + 0.5) / w, 1.0 - (int(h * 0.35) + yy + 0.5) / h)
+    streams = {}
+    for s in sorted(strides):
+        streams[s] = [data[offs[s] + i * strides[s]: offs[s] + (i + 1) * strides[s]] for i in range(n)]
+    centres = []
+    for lp in loops:
+        c = P[lp].mean(0)
+        centres.append(c)
+        for s in streams:
+            streams[s].append(streams[s][lp[0]])
+    for j, c in enumerate(centres):
+        i = n + j
+        s = pos_ch["stream"]
+        row = bytearray(streams[s][i])
+        struct.pack_into("<3f", row, pos_ch["offset"], *c)
+        streams[s][i] = bytes(row)
+        s = uv_ch["stream"]
+        row = bytearray(streams[s][i])
+        struct.pack_into("<2f", row, uv_ch["offset"], *flat_uv)
+        streams[s][i] = bytes(row)
+    buf = bytearray()
+    for s in sorted(streams):
+        while len(buf) % 16:
+            buf.append(0)
+        for r in streams[s]:
+            buf.extend(r)
+    vd["m_DataSize"] = bytes(buf)
+    vd["m_VertexCount"] = n + len(loops)
+    tris = []
+    for j, lp in enumerate(loops):
+        m = len(lp)
+        for i in range(m):
+            a, b = lp[i], lp[(i + 1) % m]
+            tris += [a, b, n + j]
+    last = t["m_SubMeshes"][-1]
+    if last["firstByte"] // 4 + last["indexCount"] != len(idx):
+        sys.exit("HOLES> last submesh is not the tail of the index buffer")
+    idx.extend(tris)
+    last["indexCount"] += len(tris)
+    t["m_IndexBuffer"] = list(struct.pack("<%dI" % len(idx), *idx))
+    obj.save_typetree(t)
+    print("HOLES> filled %d loop(s) (%s verts) with fans, uv=(%.3f, %.3f)"
+          % (len(loops), "/".join(str(len(lp)) for lp in loops), flat_uv[0], flat_uv[1]))
+
+
+def match_underside(env, darken=1.0, y_max=0.02, z_max=0.045, atlas=None, name="cf_O_face"):
+    """Repaint the jaw's underside with the tone of the chin right in front of it.
+
+    The chin's front and its underside come from different atlas islands, so with flat (unlit)
+    materials the seam between them prints as a hard V-shaped tone step under the jaw where the
+    game shows one soft curve. Painting the underside with the tone sampled just above the seam
+    makes the step disappear; darken < 1 adds back a little of the shadow the flat material drops.
+    """
+    obj = _mesh_tree(env, name)
+    t = _tree(obj)
+    vd = t["m_VertexData"]
+    ch = vd["m_Channels"]
+    n = vd["m_VertexCount"]
+    offs, strides = _layout(ch, n)
+    data = bytearray(bytes(vd["m_DataSize"]))
+    pos_ch = ch[0]
+    uv_ch = next(c for c in ch if c["dimension"] == 2 and c["format"] == 0)
+    P = np.array([struct.unpack_from("<3f", data, offs[0] + i * strides[0]) for i in range(n)])
+    UV = np.array([struct.unpack_from("<2f", data, offs[uv_ch["stream"]]
+                                     + i * strides[uv_ch["stream"]] + uv_ch["offset"])
+                   for i in range(n)])
+    img = np.asarray(atlas.convert("RGB"))
+    h, w = img.shape[:2]
+
+    def texel(uv):
+        y = int(np.clip((1 - uv[1]) * h, 0, h - 1))
+        x = int(np.clip(uv[0] * w, 0, w - 1))
+        return img[y, x]
+
+    front = [v for v in range(n) if -0.005 < P[v, 1] < 0.03 and P[v, 2] > z_max]
+    if not front:
+        print("SHADE> no chin verts to sample")
+        return
+    target = np.median(np.array([texel(UV[v]) for v in front]), axis=0) * darken
+    band = img[int(h * 0.30):int(h * 0.90), int(w * 0.20):int(w * 0.80)]
+    d = np.abs(band.astype(np.int16) - target.astype(np.int16)).sum(2)
+    yy, xx = np.unravel_index(int(d.argmin()), d.shape)
+    flat = ((int(w * 0.20) + xx + 0.5) / w, 1.0 - (int(h * 0.30) + yy + 0.5) / h)
+    sel = [v for v in range(n) if P[v, 1] < y_max and P[v, 2] < z_max]
+    for v in sel:
+        off = offs[uv_ch["stream"]] + v * strides[uv_ch["stream"]] + uv_ch["offset"]
+        struct.pack_into("<2f", data, off, *flat)
+    vd["m_DataSize"] = bytes(data)
+    obj.save_typetree(t)
+    print("SHADE> %d underside verts -> uv=(%.3f, %.3f) colour=%s (chin %s x %.2f)"
+          % (len(sel), flat[0], flat[1], img[int((1 - flat[1]) * h), int(flat[0] * w)],
+             target.round().astype(int), darken))
+
+
+def seal_neck(env, radius=0.026, axis_z=-0.032, tone=0.88, y_max=0.0, atlas=None,
+              name="cf_O_face"):
+    """Close the head's neck opening with a solid cap painted as shadowed skin.
+
+    Even with the rim pulled inside the neck, three-quarter and low cameras can still catch a sliver
+    of the shell's interior under the jaw, which reads as a hole straight into the head. A fan across
+    the opening turns whatever shows there into a continuous skin surface: the underside of the jaw
+    seen in shadow, which is what the game's own head shows.
+    """
+    obj = _mesh_tree(env, name)
+    t = _tree(obj)
+    vd = t["m_VertexData"]
+    ch = vd["m_Channels"]
+    n = vd["m_VertexCount"]
+    offs, strides = _layout(ch, n)
+    data = bytes(vd["m_DataSize"])
+    pos_ch = ch[0]
+    uv_ch = next(c for c in ch if c["dimension"] == 2 and c["format"] == 0)
+    P = np.array([struct.unpack_from("<3f", data, offs[0] + i * strides[0]) for i in range(n)])
+    UV = np.array([struct.unpack_from("<2f", data, offs[uv_ch["stream"]]
+                                     + i * strides[uv_ch["stream"]] + uv_ch["offset"])
+                   for i in range(n)])
+    ring = [v for v in range(n)
+            if P[v, 1] < y_max and abs(float(np.hypot(P[v, 0], P[v, 2] - axis_z)) - radius) < 0.002]
+    if len(ring) < 6:
+        print("SEAL> only %d rim verts at r=%.3f, not sealing" % (len(ring), radius))
+        return
+    ring.sort(key=lambda v: np.arctan2(P[v, 2] - axis_z, P[v, 0]))
+    img = np.asarray(atlas.convert("RGB"))
+    h, w = img.shape[:2]
+    front = [v for v in range(n) if -0.005 < P[v, 1] < 0.03 and P[v, 2] > 0.045]
+    base = np.median(np.array([img[int(np.clip((1 - UV[v, 1]) * h, 0, h - 1)),
+                                  int(np.clip(UV[v, 0] * w, 0, w - 1))] for v in front]), axis=0)
+    want = base * tone
+    band = img[int(h * 0.30):int(h * 0.90), int(w * 0.15):int(w * 0.85)]
+    d = np.abs(band.astype(np.int16) - want.astype(np.int16)).sum(2)
+    yy, xx = np.unravel_index(int(d.argmin()), d.shape)
+    flat = ((int(w * 0.15) + xx + 0.5) / w, 1.0 - (int(h * 0.30) + yy + 0.5) / h)
+    centre = np.array([0.0, float(np.median(P[ring, 1])) + 0.004, axis_z])
+    streams = {}
+    for s in sorted(strides):
+        streams[s] = [data[offs[s] + i * strides[s]: offs[s] + (i + 1) * strides[s]] for i in range(n)]
+    for s in streams:
+        streams[s].append(streams[s][ring[0]])
+    row = bytearray(streams[pos_ch["stream"]][n])
+    struct.pack_into("<3f", row, pos_ch["offset"], *centre)
+    streams[pos_ch["stream"]][n] = bytes(row)
+    row = bytearray(streams[uv_ch["stream"]][n])
+    struct.pack_into("<2f", row, uv_ch["offset"], *flat)
+    streams[uv_ch["stream"]][n] = bytes(row)
+    buf = bytearray()
+    for s in sorted(streams):
+        while len(buf) % 16:
+            buf.append(0)
+        for r in streams[s]:
+            buf.extend(r)
+    vd["m_DataSize"] = bytes(buf)
+    vd["m_VertexCount"] = n + 1
+    idx = list(struct.unpack("<%dI" % (len(t["m_IndexBuffer"]) // 4), bytes(t["m_IndexBuffer"])))
+    tris = []
+    for i in range(len(ring)):
+        a, b = ring[i], ring[(i + 1) % len(ring)]
+        tris += [a, b, n]                     # one winding
+        tris += [a, n, b]                     # and the other: never see through the cap
+    last = t["m_SubMeshes"][-1]
+    if last["firstByte"] // 4 + last["indexCount"] != len(idx):
+        sys.exit("SEAL> last submesh is not the tail of the index buffer")
+    idx.extend(tris)
+    last["indexCount"] += len(tris)
+    t["m_IndexBuffer"] = list(struct.pack("<%dI" % len(idx), *idx))
+    obj.save_typetree(t)
+    print("SEAL> capped %d rim verts at r=%.3f (centre y=%+.4f z=%+.4f), texel colour=%s (chin %s x %.2f)"
+          % (len(ring), radius, centre[1], axis_z, want.round().astype(int), base.round().astype(int), tone))
+
+
 def uv_debug(env, tex_name):
     """R = u, G = v, B = 40: read the sampled UV straight off the screen."""
     obj = None
@@ -331,6 +614,18 @@ def main():
     ap.add_argument("--disable-dupes", action="store_true",
                     help="set m_Enabled=0 on the duplicate sub-objects; the game re-assigns some of "
                          "their materials (rendEyebrow) so a transparent material is not enough")
+    ap.add_argument("--neck-taper", default=None,
+                    help="RADIUS[:AXIS_Z[:BELOW[:REACH[:Z_MAX[:LIFT]]]]] in metres: pull the jaw "
+                         "underside in under the body's neck radius so the neck covers it")
+    ap.add_argument("--fill-holes", type=float, default=None, metavar="Y_MAX",
+                    help="fan-fill every open loop of the head below this y (the throat seams "
+                         "leave holes that print as a dark notch under the jaw)")
+    ap.add_argument("--underside-match", type=float, default=None, metavar="DARKEN",
+                    help="repaint the jaw underside with the chin's tone (DARKEN < 1 adds shadow); "
+                         "the two islands otherwise meet in a hard V step under the chin")
+    ap.add_argument("--neck-seal", default=None,
+                    help="RADIUS[:AXIS_Z[:TONE]]: close the tapered neck ring with a solid cap "
+                         "painted as shadowed skin, so no camera can see into the head's interior")
     a = ap.parse_args()
 
     face_png = os.path.join(a.tex_dir, "脸.png")
@@ -513,6 +808,23 @@ def main():
             o.save_typetree(t)
             off.append(name)
         print("ROUTE> disabled: %s" % ", ".join(off))
+
+    if a.neck_taper:
+        parts = [float(x) for x in a.neck_taper.split(":")]
+        neck_taper(env, radius=parts[0],
+                   **dict(zip(("axis_z", "below", "reach", "z_max", "lift"), parts[1:])))
+
+    if a.fill_holes is not None:
+        fill_holes(env, y_max=a.fill_holes, atlas=Image.open(face_png).convert("RGB"))
+
+    if a.underside_match is not None:
+        match_underside(env, darken=a.underside_match,
+                        atlas=Image.open(face_png).convert("RGB"))
+
+    if a.neck_seal:
+        parts = [float(x) for x in a.neck_seal.split(":")]
+        seal_neck(env, radius=parts[0], **dict(zip(("axis_z", "tone"), parts[1:])),
+                  atlas=Image.open(face_png).convert("RGB"))
 
     hc_package.save(env, a.out)
     print("WROTE %s (%d B)" % (a.out, os.path.getsize(a.out)))
