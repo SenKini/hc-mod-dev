@@ -1,0 +1,212 @@
+# -*- coding: utf-8 -*-
+"""Fill the head package's fifty-three face blendshape channels from the source model's shape keys.
+
+The source model is a painted face - eyes, brows and mouth are drawn into one atlas - so the bundle
+carries HC's channel names (face.eye_f00_def_cl, face.kuti_f00_def_op, ...) with no deltas at all:
+every shape has vertexCount 0 and the game's expression weights move nothing. The .blend it came
+from does have a full toon expression set (75 keys: ウインク, じと目, あいうえお, 怒り, 困る, ...),
+exported into out\\scratch\\src_head.npz as `shapes`/`D`. Those keys were drawn for this face, so
+each HC channel is a weighted sum of them (see CHANNELS) rather than something transferred from the
+vanilla topology, which lands deltas on the wrong art and smears the painted eyes.
+
+Usage
+-----
+  python tools\\head_expr.py --bundle out\\scratch\\h67.unity3d --out out\\scratch\\h68.unity3d
+  python tools\\head_expr.py --bundle ... --out ... --list      # print the channel table only
+"""
+import argparse
+import os
+import sys
+
+import numpy as np
+import UnityPy
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, _HERE)
+sys.path.insert(0, os.path.join(_HERE, "ab"))
+import head_fix  # noqa: E402
+
+SCRATCH = os.path.join(_HERE, "..", "out", "scratch")
+SRC_NPZ = os.path.join(SCRATCH, "src_head.npz")
+
+# Eye patches that sit in front of the painted lid: when a channel shuts the eye they sink into the
+# head, otherwise the iris art (and the violet band at its top) stays visible inside the closed lid.
+SINK = {"face.eye_f00_def_cl": 0.015,
+        "face.eye_f00_winkL": 0.015,
+        "face.eye_f00_winkR": 0.015,
+        "face.eye_f00_egao_cl": 0.015}
+EYE_GROUPS = ("眼白", "眼睛", "眼睛1", "眼睛2")
+
+# HC channel -> [(source shape key, weight)]. The keys are the model's own toon expressions; the
+# sums follow what the channel means (def_cl = both eyes shut, egao_op = grin with the mouth open,
+# and so on). Channels the source cannot express stay empty so the face simply holds its rest pose.
+CHANNELS = {
+    # ---- eyes
+    "face.eye_f00_def_cl": [("ウィンク", 1.0), ("ウィンク右", 1.0)],
+    "face.eye_f00_def_op": [],
+    "face.eye_f00_winkL": [("ウィンク右", 1.0)],
+    "face.eye_f00_winkR": [("ウィンク", 1.0)],
+    "face.eye_f00_egao_cl": [("ウィンク２", 0.7), ("ｳｨﾝｸ２右", 0.7)],
+    "face.eye_f00_egao_op": [("ｷﾘｯ", 0.4)],
+    "face.eye_f00_egao_s_op": [("じと目", 0.4)],
+    "face.eye_f00_ikari_op": [("じと目", 0.6), ("怒り", 1.0)],
+    "face.eye_f00_sabisi_op": [("困る", 1.0), ("困る1", 0.4)],
+    "face.eye_f00_doya_op": [("じと目", 0.7)],
+    "face.eye_f00_human_op": [("びっくり", 0.5)],
+    "face.eye_f00_gimon_op": [("じと目1", 0.5)],
+    "face.eye_f00_gag": [("はぅ", 0.25)],
+    # ---- mouth (the source's mouth keys are the vowels plus the corner/width sets)
+    "face.kuti_f00_def_op": [("あ", 1.0)],
+    "face.kuti_f00_def_cl": [],
+    "face.kuti_f00_vo_a": [("あ", 1.0)],
+    "face.kuti_f00_vo_i": [("い", 1.0)],
+    "face.kuti_f00_vo_u": [("う", 1.0)],
+    "face.kuti_f00_vo_e": [("え", 1.0)],
+    "face.kuti_f00_vo_o": [("お", 1.0)],
+    "face.kuti_f00_kisu": [("う", 1.0), ("口横缩げ", 0.8)],
+    "face.kuti_f00_egao_cl": [("にやり２", 1.0), ("にこり", 0.6), ("じと目", 0.25)],
+    "face.kuti_f00_egao_op": [("にやり２", 1.0), ("あ", 0.7), ("にこり", 0.6), ("じと目", 0.25)],
+    "face.kuti_f00_egao_s_cl": [("にやり２", 0.5), ("にこり", 0.6)],
+    "face.kuti_f00_egao_s_op": [("にやり２", 0.6), ("あ", 0.3), ("にこり", 0.6)],
+    "face.kuti_f00_ikari_cl": [("口角下げ", 1.0), ("怒り", 1.0), ("じと目", 0.4)],
+    "face.kuti_f00_ikari_s_cl": [("口角下げ", 0.6), ("怒り", 0.7)],
+    "face.kuti_f00_ikari_op": [("口角下げ", 1.0), ("あ", 0.6), ("怒り", 1.0), ("じと目", 0.5)],
+    "face.kuti_f00_sabisi_cl": [("口角下げ", 0.7), ("困る", 1.0)],
+    "face.kuti_f00_sabisi_op": [("口角下げ", 1.0), ("あ", 0.2), ("困る", 1.0), ("困る1", 0.4)],
+    "face.kuti_f00_doya_cl": [("にやり２", 0.8)],
+    "face.kuti_f00_doya_op": [("にやり２", 1.0), ("あ", 0.5)],
+    "face.kuti_f00_aseri_cl": [("困る1", 1.0)],
+    "face.kuti_f00_aseri_op": [("困る1", 1.0), ("あ", 0.2), ("口横缩げ", 0.5)],
+    "face.kuti_f00_human_cl": [("□", 0.6)],
+    "face.kuti_f00_human_op": [("□", 1.0)],
+    "face.kuti_f00_neko_cl": [("∧", 1.0)],
+    "face.kuti_f00_neko_op": [("∧", 1.0), ("あ", 0.4)],
+    "face.kuti_f00_pero": [("ぺろっ", 1.0)],
+    "face.kuti_f00_peroL": [("ぺろっ", 1.0)],
+    "face.kuti_f00_peroR": [("ぺろっ", 1.0)],
+    "face.kuti_f00_san": [("口横広げ", 1.0)],
+    "face.kuti_f00_kuwae": [("口横缩げ", 1.0)],
+    "face.kuti_f00_sinken_cl": [("口横缩げ", 0.7), ("真面目", 1.0), ("じと目", 0.3)],
+    "face.kuti_f00_sinken_s_cl": [("口横缩げ", 0.4), ("真面目", 0.6)],
+    "face.kuti_f00_sinken_op": [("口横缩げ", 1.0), ("あ", 0.5), ("真面目", 1.0), ("じと目", 0.3)],
+    "face.kuti_f00_sinken_s_op": [("口横缩げ", 0.7), ("あ", 0.3), ("真面目", 0.6)],
+    "face.kuti_f00_keno_cl": [("口横缩げ", 1.0)],
+    "face.kuti_f00_keno_op": [("口横缩げ", 1.0), ("あ", 0.6)],
+    "face.kuti_f00_doki_cl": [("にやり２", 0.6), ("じと目", 0.3)],
+    "face.kuti_f00_doki_s_cl": [("にやり２", 0.4), ("じと目", 0.2)],
+    "face.kuti_f00_doki_op": [("にやり２", 0.8), ("あ", 0.4), ("じと目", 0.5)],
+    "face.kuti_f00_name": [("ぺろっ1", 1.0)],
+    "face.kuti_f00_niko_op": [("にやり２", 1.0), ("あ", 0.4), ("にこり", 0.6)],
+}
+
+
+def _tree(o):
+    return head_fix._live_tree(o)
+
+
+def positions(t):
+    import struct
+    from hc_write_mesh import layout as _layout
+    vd = t["m_VertexData"]
+    ch = vd["m_Channels"]
+    n = vd["m_VertexCount"]
+    offs, strides = _layout(ch, n)
+    buf = bytes(vd["m_DataSize"])
+    return np.array([struct.unpack_from("<3f", buf, offs[0] + i * strides[0]) for i in range(n)],
+                    dtype=np.float64)
+
+
+def build_table(npz_path, mesh_t, verbose=True):
+    """Per HC channel: (vertex indices, deltas) in the package's own space."""
+    z = np.load(npz_path, allow_pickle=True)
+    V = z["V"].astype(np.float64)
+    D = z["D"].astype(np.float64)
+    names = [str(s) for s in z["shapes"]]
+    key = {n: i for i, n in enumerate(names)}
+    mats = [str(m) for m in z["mats"]]
+    eye = np.array([mats[int(i)] in EYE_GROUPS for i in z["vmat"]], dtype=bool)
+    _name, s, R, tr = head_fix.src_face_transform(V, positions(mesh_t))
+    print("EXPR> source -> package: s=%.6f R=%s t=(%.6f, %.6f, %.6f)"
+          % (s, R.tolist(), tr[0], tr[1], tr[2]))
+    moved = (np.linalg.norm(D, axis=2).max(1) > 1e-6).sum()
+    print("EXPR> %s: %d keys, %d of them displacing vertices" % (os.path.basename(npz_path), len(names), moved))
+    out = []
+    for want in [c["name"] for c in mesh_t["m_Shapes"]["channels"]]:
+        summands = CHANNELS.get(want)
+        if summands is None:
+            print("EXPR> WARN %s: no mapping, left empty" % want)
+            summands = []
+        delta = np.zeros_like(V)
+        for key_name, w in summands:
+            i = key.get(key_name)
+            if i is None:
+                sys.exit("shape key %r is not in %s" % (key_name, npz_path))
+            delta += w * D[i]
+        delta = s * (delta @ R.T)
+        if want in SINK:
+            delta[eye, 2] -= SINK[want]
+        mag = np.linalg.norm(delta, axis=1)
+        idx = np.where(mag > 1e-6)[0]
+        out.append((want, idx, delta[idx], float(mag.max() * 1000) if len(idx) else 0.0))
+        if verbose:
+            print("EXPR>   %-28s %4d verts  peak %5.2f mm  <- %s"
+                  % (want, len(idx), out[-1][3],
+                     ", ".join("%s*%.1f" % (k, w) for k, w in summands) or "-"))
+    return out
+
+
+def apply_table(mesh_obj, mesh_t, table):
+    verts, shapes, weights = [], [], []
+    for name, idx, delta, _peak in table:
+        first = len(verts)
+        for j, d in zip(idx, delta):
+            verts.append({"vertex": {"x": float(d[0]), "y": float(d[1]), "z": float(d[2])},
+                          "normal": {"x": 0.0, "y": 0.0, "z": 0.0},
+                          "tangent": {"x": 0.0, "y": 0.0, "z": 0.0},
+                          "index": int(j)})
+        shapes.append({"firstVertex": first, "vertexCount": len(idx),
+                       "hasNormals": False, "hasTangents": False})
+        weights.append(100.0)
+    mesh_t["m_Shapes"] = {"vertices": verts,
+                          "shapes": shapes,
+                          "channels": [dict(c) for c in mesh_t["m_Shapes"]["channels"]],
+                          "fullWeights": weights}
+    mesh_obj.save_typetree(mesh_t)
+    return len(verts)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--bundle", required=True)
+    ap.add_argument("--out")
+    ap.add_argument("--mesh", default="cf_O_face")
+    ap.add_argument("--src", default=SRC_NPZ)
+    ap.add_argument("--list", action="store_true", help="print the table without writing a bundle")
+    a = ap.parse_args()
+
+    env = UnityPy.load(a.bundle)
+    obj = None
+    for o in env.objects:
+        if o.type.name == "Mesh" and _tree(o).get("m_Name") == a.mesh:
+            obj = o
+            break
+    if obj is None:
+        sys.exit("no Mesh named %s in %s" % (a.mesh, a.bundle))
+    t = _tree(obj)
+    if not t["m_Shapes"]["channels"]:
+        sys.exit("%s carries no channel list to fill" % a.mesh)
+    table = build_table(a.src, t)
+    if a.list:
+        return
+    if not a.out:
+        sys.exit("--out is required unless --list is given")
+    total = apply_table(obj, t, table)
+    data = env.file.save(packer="lz4")
+    with open(a.out, "wb") as f:
+        f.write(data)
+    print("EXPR> wrote %d shape entries across %d channels" % (total, len(table)))
+    print("WROTE %s (%d B)" % (a.out, len(data)))
+
+
+if __name__ == "__main__":
+    main()
