@@ -18,4 +18,8 @@ src/**/obj/
 dist/*.zip
 
 # 过程产物（中间几何、读数、热图；随时可由 tools/ 重跑）
-out/
+out/*
+# 例外：桥接一轮的驱动脚本是正式入口，必须入库
+!out/bridge/
+out/bridge/*
+!out/bridge/run_round.py

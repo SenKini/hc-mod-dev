@@ -11,10 +11,22 @@ using UnityEngine;
 using Character;
 using CharacterCreation;
 
-// v15 bridge: full-face framing via head bounding-box auto-fit + cmd.json command interface.
+// v52 bridge: head AND body framing from bone anchors + cmd.json command interface.
+// tick reads cmd.json (list of objects); every key is per-shot and nothing leaks between shots.
+// update: subject=head|body (body keeps hair/clothes/accessory, filters NSFW), part+dir camera presets
+//         (head/face/chest/waist/torso/arm/forearm/hand/leg/knee/shin/foot/toes/full x front/back/left/right/up/down),
+//         fine overrides (anchor/box/zoom/dist/fov/yaw/pitch/roll/target), expr/exprSet/exprDump (blendshapes),
+//         pose=tpose|default|list|<index> (game pose list, last item is T-pose), facts dump on start.
+// gate: patching and scene entry happen ONLY when the process was started with -hcbridge, HCBRIDGE=1, or
+//       a "enable.flag" file sits next to cmd.json. A normal launch is therefore byte-for-byte untouched.
+// v51 bridge: full-face framing via head bounding-box auto-fit + cmd.json command interface.
 // tick reads cmd.json (list of {head,yaw,pitch,dist,fov,target,bg,out,preset}); not limited to 3 views.
-// front/side/back presets kept. Falls back to built-in demo (default+hanabi) when no cmd.json.
-[BepInPlugin("senkini.hc.headbridge", "HC HeadBridge", "0.17.0")]
+// optional makeup keys write HumanCustom.fileFace (brow/lash/eye/pupil/white) and re-apply before each shot.
+// material-side ink: matWhite / matR..matB / matProps / faceTexBlack drive rendFace + the 5 face renderers.
+// inkTex=1 / inkTexBlack=1 rebind the brow+lash mask textures at runtime; bake dump proves which.
+// matFloats="name=value;name=value" writes float props (_BrowWidth, _Ligjht_influence, _AlphaCutoff, _Dither).
+// inkMpb=1 writes the ink into each renderer's MaterialPropertyBlock; 'mpb' lines dump every block.
+[BepInPlugin("senkini.hc.headbridge", "HC HeadBridge", "0.52.0")]
 [BepInProcess("HoneyCome.exe")]
 public class HeadBridgePlugin : BasePlugin
 {
@@ -22,6 +34,7 @@ public class HeadBridgePlugin : BasePlugin
     public static string OutDir;
     public static string CmdPath;
     public static bool enteredMaker;
+    public static bool Active;
     public static float bootAt = -1f;
     public static readonly string[] HeadKeep =
     {
@@ -29,13 +42,39 @@ public class HeadBridgePlugin : BasePlugin
         "cf_O_namida","cf_O_tooth","cf_O_canine","cf_O_tang","cf_O_tango","cf_O_nose"
     };
 
+    // IL2CPP interop spreads game types over several assemblies; "Type, Assembly-CSharp" is not enough.
+    static Type FindType(string fullName)
+    {
+        var t = Type.GetType(fullName);
+        if (t != null) return t;
+        try
+        {
+            foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                if (!asm.GetName().Name.StartsWith("Assembly-CSharp", StringComparison.OrdinalIgnoreCase)
+                    && !asm.GetName().Name.StartsWith("IL", StringComparison.OrdinalIgnoreCase)
+                    && !asm.GetName().Name.StartsWith("UnityEngine", StringComparison.OrdinalIgnoreCase)) continue;
+                t = asm.GetType(fullName);
+                if (t != null) return t;
+            }
+        }
+        catch { }
+        return null;
+    }
+
     public override void Load()
     {
         L = Log;
         OutDir = Path.Combine(Paths.PluginPath, "HeadBridge_out");
         Directory.CreateDirectory(OutDir);
         CmdPath = Path.Combine(OutDir, "cmd.json");
-        Append("Load ok v17 cmd=" + CmdPath);
+        Active = HasBridgeFlag();
+        Append("Load ok v52 active=" + Active + " cmd=" + CmdPath);
+        if (!Active)
+        {
+            Append("idle: not a bridge launch (need -hcbridge / HCBRIDGE=1 / enable.flag) -> game untouched");
+            return;
+        }
         try
         {
             var h = new Harmony("senkini.hc.headbridge");
@@ -47,9 +86,37 @@ public class HeadBridgePlugin : BasePlugin
             var sndUpd = sndT?.GetMethod("Update", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
             if (sndUpd != null) { h.Patch(sndUpd, null, new HarmonyMethod(typeof(HeadBridgePlugin).GetMethod(nameof(PostSound)))); Append("patched Manager.Sound.Update"); }
             else Append("ERR no Manager.Sound.Update");
+            var fbsT = FindType("ILLGames.Unity.FaceBlendShape");
+            var fbsUpd = fbsT?.GetMethod("OnLateUpdate", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+            if (fbsUpd != null) { h.Patch(fbsUpd, null, new HarmonyMethod(typeof(HeadBridgePlugin).GetMethod(nameof(PostFbs)))); Append("patched FaceBlendShape.OnLateUpdate"); }
+            else Append("ERR no FaceBlendShape.OnLateUpdate");
         }
         catch (Exception e) { Append("patch fail " + e.Message); }
     }
+
+    // The bridge must not change a normal launch in any way. Only an explicit opt-in (a command line
+    // switch, an env var, or a flag file) turns it on; everything else means "load and do nothing".
+    static bool HasBridgeFlag()
+    {
+        try
+        {
+            foreach (var a in Environment.GetCommandLineArgs())
+            {
+                string s = (a ?? "").Trim().Trim('"');
+                if (s.Equals("-hcbridge", StringComparison.OrdinalIgnoreCase)) return true;
+                if (s.Equals("--hcbridge", StringComparison.OrdinalIgnoreCase)) return true;
+                if (s.Equals("-hclive", StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            if ((Environment.GetEnvironmentVariable("HCBRIDGE") ?? "") == "1") return true;
+            if (File.Exists(Path.Combine(OutDir, "enable.flag"))) return true;
+        }
+        catch { }
+        return false;
+    }
+
+    // FaceBlendShape.OnLateUpdate re-bakes every channel each frame, so a weight written earlier in the
+    // frame is gone by render time. The postfix re-applies the sticky expression after it.
+    public static void PostFbs() { try { ApplyStickyExpr(); } catch { } }
 
     public static void PostSound() { try { EnterMaker(); } catch (Exception e) { Append("PostSound " + e.Message); } }
     public static void PostHuman(object __instance) { try { Run((HumanCustom)__instance); } catch (Exception e) { Append("PostHuman " + e.Message); } }
@@ -68,14 +135,141 @@ public class HeadBridgePlugin : BasePlugin
     }
 
     // ---- command model ----
+    // nullable makeup fields: null = key absent = leave the game's current value untouched, so a
+    // cmd.json without them behaves exactly as it did before these keys existed.
     class Cmd
     {
         public string head = "default";
         public float yaw = 0f, pitch = 0f;
+        public bool yawSet, pitchSet;             // distinguishes "explicit 0" from "unset" (dir preset fills)
         public float dist = 0f, fov = 0f;         // 0 = auto from bbox
         public Vector3 targetOff;                 // added to bbox center
         public Color bg = new Color(0.5f, 0.5f, 0.5f, 1f);
         public string outName = "shot.png";
+        public int w = 512, h = 512;              // screenshot size
+
+        // ---- v52 framing / body ----
+        public string subject = "head";           // head | body | full
+        public string part = "";                  // camera anchor part (empty = head, or torso for body)
+        public string side = "L";                 // L | R for paired parts
+        public string dir = "";                   // front | back | left | right | up | down | three | <yaw degrees>
+        public string anchor = "";                // explicit bone name, wins over part
+        public Vector3 box;                       // per-axis override of the nominal part box (0 = nominal)
+        public float zoom = 1f;                   // multiplies the auto distance
+        public float roll = 0f;                   // camera roll in degrees (portrait tilt)
+        public float margin = 0f;                 // 0 = 1.2
+        public int nsfw = 1;                      // 1 = hide genital/prop renderers in body mode
+        public string hide = null, show = null;   // comma lists of renderer-name substrings (show wins)
+
+        public int makeup = 1;                    // 0 = ignore every makeup key below
+        public int reload;                        // 1 = Human.ReloadHead() after the re-apply chain
+
+        public int? eyebrowId;                    // mt_eyebrow index (原版 0..19)
+        public float? eyebrowW, eyebrowH;         // eyebrowWidth / eyebrowHeight
+        public float? eyebrowR, eyebrowG, eyebrowB;   // -> eyebrowColor AND eyebrowColor2
+
+        public int? eyelineUpId;                  // mt_eyeline_up index (原版 0..14)
+        public int? eyelineDownId;                // mt_eyeline_down index (原版 0..15)
+        public float? eyelineW;                   // eyelineUpWeight
+        public float? eyelineR, eyelineG, eyelineB;    // -> eyelineColor
+        public float? eyelineR2, eyelineG2, eyelineB2; // -> eyelineColor2
+        public float? eyelineR3, eyelineG3, eyelineB3; // -> eyelineColor3
+
+        public int? pupilId;                      // HumanDataFace.pupil[].id (mt_eyepipil)
+        public int? whiteId;                      // mt_eye_white index
+
+        public float? whiteBaseR, whiteBaseG, whiteBaseB;   // -> fileFace.whiteBaseColor
+        public float? whiteSubR, whiteSubG, whiteSubB;      // -> fileFace.whiteSubColor
+
+        // per pupil entry (written to EVERY element of fileFace.pupil)
+        public int? pupilOverId;                  // pupil[].overId
+        public float? pupilBaseR, pupilBaseG, pupilBaseB;   // -> pupil[].baseColor
+        public float? pupilSubR, pupilSubG, pupilSubB;      // -> pupil[].subColor
+        public float? eyeColor01R, eyeColor01G, eyeColor01B;      // -> pupil[].eye01Color
+        public float? eyeColor02R, eyeColor02G, eyeColor02B;      // -> pupil[].eye02Color
+        public float? eyeColor03R, eyeColor03G, eyeColor03B;      // -> pupil[].eye03Color
+        public float? pupilColor01R, pupilColor01G, pupilColor01B; // -> pupil[].pupil01Color
+        public float? pupilColor02R, pupilColor02G, pupilColor02B; // -> pupil[].pupil02Color
+        public float? pupilColor03R, pupilColor03G, pupilColor03B; // -> pupil[].pupil03Color
+
+        public int matWhite;                      // 1 = overwrite every colour-ish property of the 5 face renderer materials with white
+        public float? matR, matG, matB;           // paint _Color of those same materials (keeps each material's alpha)
+        public string matProps;                   // "name=r,g,b;name=r,g,b;..." explicit per-property setter
+        public List<MatSet> matSets = new List<MatSet>();
+        public int matBad;                        // malformed matProps entries
+        public int faceTexBlack;                  // 1 = rebind rendFace makeup texture slots to the black placeholder
+        public int rebake;                        // 1 = re-run the face/skin texture bake after the data writes
+
+        public int inkTex;                        // 1 = bind runtime ink textures on the brow + lash renderers
+        public float? inkR, inkG, inkB;           // brow ink 0..1 (default 75,60,60 / 255)
+        public float? lashInkR, lashInkG, lashInkB; // lash ink 0..1 (default 40,11,21 / 255)
+        public int inkTexBlack;                   // 1 = bind solid opaque black to the brow/lash texture slots
+
+        public int inkMpb;                        // 1 = write the ink into each renderer's MaterialPropertyBlock
+
+        public string matFloats;                  // "name=value;name=value" float properties
+        public List<MatF> matFloatSets = new List<MatF>();
+        public int matFloatBad;                   // malformed matFloats entries
+
+        public int tintMaskValue;                 // scope from a Tag: prefix on matWhite/matR..matB (0 = unset)
+        public int tintMaskTag;                   // scope from matWhiteTag (0 = unset, wins over tintMaskValue)
+        public int faceBlackMask;                 // scope from a Tag: prefix on faceTexBlack (0 = unset)
+
+        public int reloadHead;                    // 1 = reload AFTER the makeup writes (v29 order)
+        public int reloadFirst;                   // 1 = reload BEFORE the makeup writes (v30 order)
+        public int skinAlpha = -1;                // -1 keep, 0/1 = alpha to force on the two Alpha8 face masks
+        public int[] skinAlphaRect;               // null = whole texture, else x0,y0,x1,y1 in pixels
+        public int skinAlphaShot;                 // 1 = repeat the write right before the shot
+        public float? skinR, skinG, skinB;         // skinRGB flat colour fill (alpha preserved)
+        public int[] skinRgbRect;                 // null = whole texture, else x0,y0,x1,y1
+        public int skinPaint;                     // 1 = blit the source face art into the RT
+        public string skinPaintSrc;               // optional: force the paint source texture by name
+        public string skinPaintFile;              // optional: PNG on disk used as the paint source
+        public int eyeDump;                       // 1 = dump live eye renderers/materials/properties
+        public List<EyeSet> eyeCols;              // eyeCol_<prop>=r,g,b[,a] sets, applied to live eye materials
+        public string eyeColScope;                // hitomi (default) | eyes | all
+        public List<EyeSet> lashCols;             // lashCol<...>=_Prop=r,g,b[,a]
+        public List<LashFloat> lashFloats;         // lashFloat<...>=_Prop=v
+        public List<TexSet> lashTexs;             // lashTex<...>=_Prop=<pngPath>
+        public List<TexSet> faceTexs;             // faceTex<...>=_Prop=<pngPath>
+        public List<EyeSet> faceCols;             // faceCol<...>=_Prop=r,g,b[,a]
+        public List<LashFloat> faceFloats;        // faceFloat<...>=_Prop=v
+        public string faceColScope;               // face (default) | all
+        public int faceDump;                      // 1 = typed dump of every face material property
+        public int faceNoop;                      // 1 = write each named property back to its current value
+        public int faceRepaint;                   // 1 = re-apply the skin paint after the material writes
+        public int faceTexRepaint;                // 1 = same, only when faceTex bound a texture
+        public string faceDumpScope;              // face (default) | all
+        public int skinDump;                      // 1 = dump live face renderers/materials/properties
+        public int skinFlip = -1;                 // -1 = unset (default 1), 0/1 = horizontal flip of the painted art
+        public float? skinMulR, skinMulG, skinMulB; // per-channel RGB multiplier applied after paint
+        public int[] skinMulRect;                 // null = whole texture, else x0,y0,x1,y1
+        public int skinRestore;                   // 0 = off, 1 = capture baseline, 2 = restore baseline
+        public float? skinGainR, skinGainG, skinGainB; // integer per-channel gain
+        public int[] skinGainRect;                // null = whole texture, else x0,y0,x1,y1
+
+        // ---- v52 expressions / pose / diagnostics ----
+        public string expr = null;                // preset: neutral|smile|angry|sad|surprise|close_eyes|wink
+        public string exprSet = null;             // "channel=weight;channel=weight" (substring match on blendshape name)
+        public int exprDump;                      // 1 = log every blendshape name + weight of the face meshes
+        public int exprMap;                       // 1 = walk every eyes/brow/mouth pattern index and log what it drives
+        public string pose = null;                // tpose | default | list | <index into the game pose list>
+        public int poseDump;                      // 1 = log the pose list / candidate controllers
+        public int probe;                         // 1 = write the full facts dump (renderers/bones/blendshapes/types)
+    }
+
+    class MatF
+    {
+        public string name;
+        public float v;
+        public int scope;                         // 0 = all renderers, else BitFace/.. of one target
+    }
+
+    class MatSet
+    {
+        public string name;
+        public float r, g, b;
+        public int scope;                         // 0 = all renderers, else BitFace/.. of one target
     }
 
     static int step = -1;
@@ -99,22 +293,74 @@ public class HeadBridgePlugin : BasePlugin
         if (pending) return;
         switch (step)
         {
-            case 0: // settle maker, freeze rig, hide body, then load queue (cmd.json or built-in demo)
+            case 0: // settle maker, freeze rig, set visibility, then load queue (cmd.json or built-in demo)
                 if (now - stepAt < 6f) return;
                 try { hc.CamCtrl.enabled = false; } catch { }
-                DoHide();
+                RebuildBoneCache();
+                ApplyVisibility(hc, null);
                 LoadQueue();
+                if (cur == null && queue != null && queue.Count > 0 && queue[0].probe == 1) WriteFacts(hc);
                 step = 1; stepAt = now; break;
             case 1:
                 if (queue == null || qi >= queue.Count) { Append("ALL DONE"); step = 99; stepAt = now; break; }
                 cur = queue[qi];
+                if (string.IsNullOrEmpty(cur.expr) && string.IsNullOrEmpty(cur.exprSet)) ClearStickyExpr();
+                LogSkinInit(hc, cur, "pre");
                 ApplyHead(hc, cur.head);
-                DoHide();
-                step = 2; stepAt = now; Append("shot[" + qi + "] head=" + cur.head + " out=" + cur.outName); break;
+                ApplyPose(hc, cur);
+                ApplyExpr(hc, cur);
+                ApplyReloadFirst(hc, cur);
+                ApplyMakeup(hc, cur);
+                ApplyReloadHead(hc, cur);
+                RebuildFace(hc, cur);
+                ApplyMatTint(hc, cur);
+                ApplyMatProps(hc, cur);
+                ApplyMatFloats(hc, cur);
+                LogMatScope(cur);
+                ApplyFaceTexBlack(hc, cur);
+                ApplyInkTex(hc, cur);
+                ApplyInkMpb(hc, cur);
+                ApplySkinAlpha(hc, cur, "pre");
+                ApplyEyeCol(hc, cur, "pre");
+                ApplyLashProps(hc, cur, "pre");
+                ApplyFaceProps(hc, cur, "pre");
+                RefreshVisCache();          // head / outfit swaps destroy renderers: re-scan before hiding
+                ApplyVisibility(hc, cur);
+                if (cur.probe == 1) { WriteFacts(hc); DumpFaceCtrl(hc); DumpAnimRoots(hc); }
+                if (cur.exprDump == 1) DumpExpr(hc);
+                if (cur.exprMap == 1) ExprMap(hc);
+                if (cur.poseDump == 1) { DumpPoseCandidates(hc); DumpPoseRuntime(hc); }
+                if (cur.poseDump >= 2) { DumpPoseCandidates(hc); DumpPoseDeep(hc); }
+                if (cur.poseDump >= 3) DumpPoseApi(hc);
+                RtRelease();
+                step = 2; stepAt = now; Append("shot[" + qi + "] head=" + cur.head + " view=" + cur.subject + "/" + (cur.part.Length == 0 ? "auto" : cur.part) + "/" + cur.dir + " out=" + cur.outName); break;
             case 2: // settle redraw then frame+capture
                 if (now - stepAt < 3f) return;
+                LogSkinInit(hc, cur, "shot");
+                LogFaceDiag(hc);
+                LogHold(hc, cur);
+                LogMatDiag(hc, cur);
+                LogFaceSlots(hc);
+                if (cur.eyeDump == 1) EyeDump(hc, cur);
+                if (cur.skinDump == 1) SkinDump(hc, cur);
+                LogAllTex(hc);
+                LogSkinRegions(hc, cur);
+                LogBakeTex(hc);
+                LogMpb(hc);
+                if (!string.IsNullOrEmpty(cur.pose)) ApplyPose(hc, cur);   // re-sample: idle animation may overwrite bones
+                if (!string.IsNullOrEmpty(cur.expr) || !string.IsNullOrEmpty(cur.exprSet)) ApplyExpr(hc, cur);  // face weights are re-driven every frame
                 FrameShot(hc, cur);
-                Shoot(cur.outName);
+                ApplySkinAlphaShot(hc, cur);
+                if (cur.skinAlphaShot == 1) ApplyEyeCol(hc, cur, "shot");
+                if (cur.skinAlphaShot == 1) ApplyLashProps(hc, cur, "shot");
+                if (cur.skinAlphaShot == 1) ApplyFaceProps(hc, cur, "shot");
+                if (cur.faceNoop == 1) FaceNoop(hc, cur);
+                if (cur.faceRepaint == 1) FaceRepaint(hc, cur, "facerepaint");
+                if (cur.faceTexRepaint == 1) FaceTexRepaint(hc, cur);
+                if (cur.faceDump == 1) FaceDump(hc, cur);
+                if (!string.IsNullOrEmpty(cur.pose)) Append("pose: probe@shot " + PoseProbe());
+                Shoot(cur.w, cur.h, cur.outName);
+                RtRelease();
                 qi++; step = 1; stepAt = now; break;
             case 99: // idle: live-reload cmd.json when it changes
                 if (!File.Exists(CmdPath)) return;
@@ -203,31 +449,48 @@ public class HeadBridgePlugin : BasePlugin
             if (cam == null) { Append("FrameShot no cam"); return; }
             cam.clearFlags = CameraClearFlags.SolidColor;
             cam.backgroundColor = c.bg;
-            if (headLayerMask != -1) cam.cullingMask = headLayerMask;
             cam.orthographic = false;
 
-            Vector3 center, size; HeadBounds(hc, out center, out size);
-            Vector3 target = center + c.targetOff;
+            Vector3 target, size; string boneUsed;
+            ResolveFraming(hc, c, out target, out size, out boneUsed);
 
             float fov = c.fov > 0f ? c.fov : 24f;
-            float margin = 1.2f;
+            float margin = c.margin > 0f ? c.margin : 1.2f;
             float aspect = (float)Screen.width / Mathf.Max(1, Screen.height);
-            float halfV = size.y * margin * 0.5f;
-            float halfH = size.x * margin * 0.5f;
+            // a side view sees the depth of the part, so the depth axis has to enter both half extents
+            float halfV = Mathf.Max(size.y, size.z) * margin * 0.5f;
+            float halfH = Mathf.Max(size.x, size.z) * margin * 0.5f;
             float tanV = Mathf.Tan(fov * 0.5f * Mathf.Deg2Rad);
             float fovH = 2f * Mathf.Atan(tanV * aspect) * Mathf.Rad2Deg;
             float tanH = Mathf.Tan(fovH * 0.5f * Mathf.Deg2Rad);
-            float dist = c.dist > 0f ? c.dist : Mathf.Max(halfV / tanV, halfH / tanH);
+            float zoom = c.zoom > 0f ? c.zoom : 1f;
+            float auto = Mathf.Max(halfV / tanV, halfH / tanH) * zoom;
+            float dist = c.dist > 0f ? c.dist : auto;
             cam.fieldOfView = fov;
 
-            float ry = c.yaw * Mathf.Deg2Rad, rp = c.pitch * Mathf.Deg2Rad;
+            float yaw = c.yaw, pitch = c.pitch;
+            if (!string.IsNullOrEmpty(c.dir))
+            {
+                float dy, dp;
+                if (DirAngles(c.dir, out dy, out dp))
+                {
+                    if (!c.yawSet) yaw = dy;
+                    if (!c.pitchSet) pitch = dp;
+                }
+            }
+            float ry = yaw * Mathf.Deg2Rad, rp = pitch * Mathf.Deg2Rad;
             Vector3 pos = target + new Vector3(
                 dist * Mathf.Cos(rp) * Mathf.Sin(ry),
                 dist * Mathf.Sin(rp),
                 dist * Mathf.Cos(rp) * Mathf.Cos(ry));
+            Quaternion look = Quaternion.LookRotation(target - pos, Vector3.up);
             cam.transform.position = pos;
-            cam.transform.LookAt(target);
-            Append("frame center=" + center + " size=" + size + " dist=" + dist.ToString("0.###") + " fov=" + fov + " pos=" + pos);
+            cam.transform.rotation = c.roll != 0f ? look * Quaternion.Euler(0f, 0f, c.roll) : look;
+
+            int mask = LayerMaskOfKeptRenderers();
+            if (mask != 0) cam.cullingMask = mask;
+            Append("frame bone=" + boneUsed + " target=" + target + " size=" + size + " dist=" + dist.ToString("0.###")
+                + " fov=" + fov + " yaw=" + yaw + " pitch=" + pitch + " roll=" + c.roll + " mask=" + mask + " pos=" + pos);
         }
         catch (Exception e) { Append("FrameShot " + e.Message); }
     }
@@ -251,26 +514,224 @@ public class HeadBridgePlugin : BasePlugin
         return list;
     }
 
+    // every skin knob is per-cmd: nothing may leak from the previous queue entry
+    static void ResetSkinParams(Cmd c)
+    {
+        c.skinAlpha = -1;
+        c.skinAlphaRect = null;
+        c.skinAlphaShot = 0;
+        c.skinR = null; c.skinG = null; c.skinB = null;
+        c.skinRgbRect = null;
+        c.skinPaint = 0;
+        c.skinPaintSrc = null;
+        c.skinPaintFile = null;
+        c.skinFlip = -1;
+        c.skinMulR = null; c.skinMulG = null; c.skinMulB = null;
+        c.skinMulRect = null;
+        c.skinGainR = null; c.skinGainG = null; c.skinGainB = null;
+        c.skinGainRect = null;
+        c.skinRestore = 0;
+        c.eyeDump = 0;
+        c.eyeCols = null;
+        c.lashCols = null;
+        c.lashFloats = null;
+        c.lashTexs = null;
+        c.faceTexs = null;
+        c.faceCols = null;
+        c.faceFloats = null;
+        c.faceColScope = null;
+        c.faceDump = 0;
+        c.faceNoop = 0;
+        c.faceRepaint = 0;
+        c.faceTexRepaint = 0;
+        c.faceDumpScope = null;
+        c.eyeColScope = null;
+        c.skinDump = 0;
+    }
+
     static Cmd ParseObj(string body)
     {
         var c = new Cmd();
+        ResetSkinParams(c);
         foreach (var pair in SplitTop(body))
         {
             int colon = pair.IndexOf(':');
             if (colon < 0) continue;
             string k = pair.Substring(0, colon).Trim().Trim('"');
             string v = pair.Substring(colon + 1).Trim();
+            if (k.StartsWith("faceTex", StringComparison.OrdinalIgnoreCase) && !string.Equals(k, "faceTexBlack", StringComparison.OrdinalIgnoreCase))
+            {
+                string tail = k.Substring(7);
+                bool numeric = true;
+                for (int i = 0; i < tail.Length; i++) if (tail[i] < '0' || tail[i] > '9') { numeric = false; break; }
+                if (numeric)
+                { if (c.faceTexs == null) c.faceTexs = new List<TexSet>(); ParseTexSets(c.faceTexs, v, "faceTex"); continue; }
+            }
+            if (k.StartsWith("faceCol", StringComparison.OrdinalIgnoreCase))
+            {
+                if (string.Equals(k, "faceColScope", StringComparison.OrdinalIgnoreCase))
+                {
+                    string sv = (Unquote(v) ?? "").Trim().ToLowerInvariant();
+                    if (sv == "face" || sv == "all") c.faceColScope = sv;
+                    else Append("faceColScope bad value '" + v + "' (want face|all)");
+                }
+                else { if (c.faceCols == null) c.faceCols = new List<EyeSet>(); ParseColSets(c.faceCols, v, "faceCol"); }
+                continue;
+            }
+            if (k.StartsWith("faceFloat", StringComparison.OrdinalIgnoreCase))
+            { if (c.faceFloats == null) c.faceFloats = new List<LashFloat>(); ParseFloatSets(c.faceFloats, v, "faceFloat"); continue; }
+            if (k.StartsWith("faceNoop", StringComparison.OrdinalIgnoreCase))
+            { c.faceNoop = OptI(v) ?? 1; continue; }
+            if (k.StartsWith("faceRepaint", StringComparison.OrdinalIgnoreCase))
+            { c.faceRepaint = OptI(v) ?? 1; continue; }
+            if (k.StartsWith("faceTexRepaint", StringComparison.OrdinalIgnoreCase))
+            { c.faceTexRepaint = OptI(v) ?? 1; continue; }
+            if (k.StartsWith("facedump", StringComparison.OrdinalIgnoreCase) || k.StartsWith("faceDump", StringComparison.OrdinalIgnoreCase))
+            {
+                if (string.Equals(k, "faceDumpScope", StringComparison.OrdinalIgnoreCase))
+                {
+                    string sv2 = (Unquote(v) ?? "").Trim().ToLowerInvariant();
+                    if (sv2 == "face" || sv2 == "all") c.faceDumpScope = sv2;
+                    else Append("faceDumpScope bad value '" + v + "' (want face|all)");
+                }
+                else c.faceDump = OptI(v) ?? 1;
+                continue;
+            }
+            if (k.StartsWith("lashTex", StringComparison.OrdinalIgnoreCase))
+            { if (c.lashTexs == null) c.lashTexs = new List<TexSet>(); ParseTexSets(c.lashTexs, v, "lashTex"); continue; }
+            if (k.StartsWith("lashCol", StringComparison.OrdinalIgnoreCase))
+            { if (c.lashCols == null) c.lashCols = new List<EyeSet>(); ParseColSets(c.lashCols, v, "lashCol"); continue; }
+            if (k.StartsWith("lashFloat", StringComparison.OrdinalIgnoreCase))
+            { if (c.lashFloats == null) c.lashFloats = new List<LashFloat>(); ParseFloatSets(c.lashFloats, v, "lashFloat"); continue; }
+            if (k.StartsWith("eyeCol", StringComparison.OrdinalIgnoreCase))
+            {
+                if (string.Equals(k, "eyeColScope", StringComparison.OrdinalIgnoreCase))
+                {
+                    string sv = (Unquote(v) ?? "").Trim().ToLowerInvariant();
+                    if (sv == "hitomi" || sv == "eyes" || sv == "all") c.eyeColScope = sv;
+                    else Append("eyeColScope bad value '" + v + "' (want hitomi|eyes|all)");
+                }
+                else { if (c.eyeCols == null) c.eyeCols = new List<EyeSet>(); ParseColSets(c.eyeCols, v, "eyeCol"); }
+                continue;
+            }
             switch (k)
             {
                 case "head": c.head = Unquote(v); break;
                 case "out": c.outName = Unquote(v); break;
                 case "preset": ApplyPreset(c, Unquote(v)); break;
-                case "yaw": c.yaw = F(v); break;
-                case "pitch": c.pitch = F(v); break;
+                case "yaw": c.yaw = F(v); c.yawSet = true; break;
+                case "pitch": c.pitch = F(v); c.pitchSet = true; break;
                 case "dist": c.dist = F(v); break;
                 case "fov": c.fov = F(v); break;
                 case "target": { var a = Arr(v); if (a.Length >= 3) c.targetOff = new Vector3(a[0], a[1], a[2]); break; }
                 case "bg": { var a = Arr(v); if (a.Length >= 3) c.bg = new Color(a[0], a[1], a[2], a.Length >= 4 ? a[3] : 1f); break; }
+                case "subject": c.subject = Unquote(v); break;
+                case "part": c.part = Unquote(v); break;
+                case "side": c.side = Unquote(v); break;
+                case "dir": c.dir = Unquote(v); break;
+                case "anchor": c.anchor = Unquote(v); break;
+                case "box": { var a = Arr(v); if (a.Length >= 3) c.box = new Vector3(a[0], a[1], a[2]); break; }
+                case "zoom": c.zoom = F(v); break;
+                case "roll": c.roll = F(v); break;
+                case "margin": c.margin = F(v); break;
+                case "nsfw": c.nsfw = OptI(v) ?? 1; break;
+                case "hide": c.hide = Unquote(v); break;
+                case "show": c.show = Unquote(v); break;
+                case "size": { var a = Arr(v); if (a.Length >= 2) { c.w = (int)a[0]; c.h = (int)a[1]; } else if (a.Length == 1) { c.w = c.h = (int)a[0]; } break; }
+                case "expr": c.expr = Unquote(v); break;
+                case "exprSet": c.exprSet = Unquote(v); break;
+                case "exprDump": c.exprDump = OptI(v) ?? 1; break;
+                case "exprMap": c.exprMap = OptI(v) ?? 1; break;
+                case "pose": c.pose = Unquote(v); break;
+                case "poseDump": c.poseDump = OptI(v) ?? 1; break;
+                case "probe": c.probe = OptI(v) ?? 1; break;
+                // ---- optional makeup overrides (absent key = leave current game value) ----
+                case "makeup": c.makeup = OptI(v) ?? 1; break;
+                case "reload": c.reload = OptI(v) ?? 0; break;
+                case "eyebrowId": c.eyebrowId = OptI(v); break;
+                case "eyebrowW": c.eyebrowW = OptF(v); break;
+                case "eyebrowH": c.eyebrowH = OptF(v); break;
+                case "eyebrowR": c.eyebrowR = OptF(v); break;
+                case "eyebrowG": c.eyebrowG = OptF(v); break;
+                case "eyebrowB": c.eyebrowB = OptF(v); break;
+                case "eyelineUpId": c.eyelineUpId = OptI(v); break;
+                case "eyelineDownId": c.eyelineDownId = OptI(v); break;
+                case "eyelineW": c.eyelineW = OptF(v); break;
+                case "eyelineR": c.eyelineR = OptF(v); break;
+                case "eyelineG": c.eyelineG = OptF(v); break;
+                case "eyelineB": c.eyelineB = OptF(v); break;
+                case "eyelineR2": c.eyelineR2 = OptF(v); break;
+                case "eyelineG2": c.eyelineG2 = OptF(v); break;
+                case "eyelineB2": c.eyelineB2 = OptF(v); break;
+                case "eyelineR3": c.eyelineR3 = OptF(v); break;
+                case "eyelineG3": c.eyelineG3 = OptF(v); break;
+                case "eyelineB3": c.eyelineB3 = OptF(v); break;
+                case "pupilId": c.pupilId = OptI(v); break;
+                case "whiteId": c.whiteId = OptI(v); break;
+                case "whiteBaseR": c.whiteBaseR = OptF(v); break;
+                case "whiteBaseG": c.whiteBaseG = OptF(v); break;
+                case "whiteBaseB": c.whiteBaseB = OptF(v); break;
+                case "whiteSubR": c.whiteSubR = OptF(v); break;
+                case "whiteSubG": c.whiteSubG = OptF(v); break;
+                case "whiteSubB": c.whiteSubB = OptF(v); break;
+                case "pupilOverId": c.pupilOverId = OptI(v); break;
+                case "pupilBaseR": c.pupilBaseR = OptF(v); break;
+                case "pupilBaseG": c.pupilBaseG = OptF(v); break;
+                case "pupilBaseB": c.pupilBaseB = OptF(v); break;
+                case "pupilSubR": c.pupilSubR = OptF(v); break;
+                case "pupilSubG": c.pupilSubG = OptF(v); break;
+                case "pupilSubB": c.pupilSubB = OptF(v); break;
+                case "eyeColor01R": c.eyeColor01R = OptF(v); break;
+                case "eyeColor01G": c.eyeColor01G = OptF(v); break;
+                case "eyeColor01B": c.eyeColor01B = OptF(v); break;
+                case "eyeColor02R": c.eyeColor02R = OptF(v); break;
+                case "eyeColor02G": c.eyeColor02G = OptF(v); break;
+                case "eyeColor02B": c.eyeColor02B = OptF(v); break;
+                case "eyeColor03R": c.eyeColor03R = OptF(v); break;
+                case "eyeColor03G": c.eyeColor03G = OptF(v); break;
+                case "eyeColor03B": c.eyeColor03B = OptF(v); break;
+                case "pupilColor01R": c.pupilColor01R = OptF(v); break;
+                case "pupilColor01G": c.pupilColor01G = OptF(v); break;
+                case "pupilColor01B": c.pupilColor01B = OptF(v); break;
+                case "pupilColor02R": c.pupilColor02R = OptF(v); break;
+                case "pupilColor02G": c.pupilColor02G = OptF(v); break;
+                case "pupilColor02B": c.pupilColor02B = OptF(v); break;
+                case "pupilColor03R": c.pupilColor03R = OptF(v); break;
+                case "pupilColor03G": c.pupilColor03G = OptF(v); break;
+                case "pupilColor03B": c.pupilColor03B = OptF(v); break;
+                case "matWhite": c.matWhite = ScopedInt("matWhite", v, ref c.tintMaskValue); break;
+                case "matR": c.matR = ScopedFloat("matR", v, ref c.tintMaskValue); break;
+                case "matG": c.matG = ScopedFloat("matG", v, ref c.tintMaskValue); break;
+                case "matB": c.matB = ScopedFloat("matB", v, ref c.tintMaskValue); break;
+                case "matWhiteTag": c.tintMaskTag = ScopeMask(Unquote(v), "matWhiteTag"); Append("matScope matWhiteTag=" + MaskText(c.tintMaskTag)); break;
+                case "matProps": c.matProps = Unquote(v); ParseMatSets(c, c.matProps); break;
+                case "matFloats": c.matFloats = Unquote(v); ParseMatFloatSets(c, c.matFloats); break;
+                case "faceTexBlack": c.faceTexBlack = ScopedInt("faceTexBlack", v, ref c.faceBlackMask); break;
+                case "reloadHead": c.reloadHead = OptI(v) ?? 0; break;
+                case "reloadFirst": c.reloadFirst = OptI(v) ?? 0; break;
+                case "skinAlpha": ParseSkinAlpha(c, v); break;
+                case "skinAlphaShot": c.skinAlphaShot = OptI(v) ?? 0; break;
+                case "skinRGB": ParseSkinRgb(c, v); break;
+                case "skinPaint": c.skinPaint = OptI(v) ?? 0; break;
+                case "skinPaintSrc": c.skinPaintSrc = (Unquote(v) ?? "").Trim(); if (c.skinPaintSrc.Length == 0) c.skinPaintSrc = null; break;
+                case "skinPaintFile": c.skinPaintFile = (Unquote(v) ?? "").Trim(); if (c.skinPaintFile.Length == 0) c.skinPaintFile = null; break;
+                case "skinFlip": c.skinFlip = OptI(v) ?? 1; break;
+                case "skinMul": ParseSkinMul(c, v); break;
+                case "skinMulRect": ParseSkinMul(c, v); break;
+                case "skinRestore": c.skinRestore = ParseRestoreMode(v); break;
+                case "skinGain": ParseSkinGain(c, v); break;
+                case "eyedump": c.eyeDump = OptI(v) ?? 1; break;
+                case "skindump": c.skinDump = OptI(v) ?? 1; break;
+                case "rebake": c.rebake = OptI(v) ?? 0; break;
+                case "inkTex": c.inkTex = OptI(v) ?? 0; break;
+                case "inkR": c.inkR = OptF(v); break;
+                case "inkG": c.inkG = OptF(v); break;
+                case "inkB": c.inkB = OptF(v); break;
+                case "lashInkR": c.lashInkR = OptF(v); break;
+                case "lashInkG": c.lashInkG = OptF(v); break;
+                case "lashInkB": c.lashInkB = OptF(v); break;
+                case "inkTexBlack": c.inkTexBlack = OptI(v) ?? 0; break;
+                case "inkMpb": c.inkMpb = OptI(v) ?? 0; break;
             }
         }
         return c;
@@ -278,10 +739,12 @@ public class HeadBridgePlugin : BasePlugin
 
     static IEnumerable<string> SplitTop(string s)
     {
-        int depth = 0; int start = 0;
+        int depth = 0; int start = 0; bool inStr = false;
         for (int i = 0; i < s.Length; i++)
         {
             char ch = s[i];
+            if (ch == '"') { inStr = !inStr; continue; }   // commas inside a string value are data, not separators
+            if (inStr) continue;
             if (ch == '[') depth++;
             else if (ch == ']') depth--;
             else if (ch == ',' && depth == 0) { yield return s.Substring(start, i - start); start = i + 1; }
@@ -296,6 +759,4710 @@ public class HeadBridgePlugin : BasePlugin
         var parts = v.Split(','); var a = new float[parts.Length];
         for (int i = 0; i < parts.Length; i++) float.TryParse(parts[i].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out a[i]);
         return a;
+    }
+
+    // ---- optional-key parsers: malformed/absent value yields null = "not specified" ----
+    static int? OptI(string v)
+    {
+        int r;
+        return int.TryParse(v.Trim().Trim('"'), NumberStyles.Integer, CultureInfo.InvariantCulture, out r) ? (int?)r : null;
+    }
+    static float? OptF(string v)
+    {
+        float r;
+        return float.TryParse(v.Trim().Trim('"'), NumberStyles.Float, CultureInfo.InvariantCulture, out r) ? (float?)r : null;
+    }
+
+    // "1" or "Eyebrow:1"; an unknown tag is reported and the key is ignored (never parsed as a value)
+    static int ScopedInt(string key, string raw, ref int maskSlot)
+    {
+        string v = Unquote(raw);
+        int sc;
+        string rest;
+        if (!SplitScope(v, out sc, out rest))
+        {
+            Append("matScope unknown tag '" + v.Substring(0, v.IndexOf(':')).Trim() + "' in " + key + " ignored");
+            return 0;
+        }
+        if (sc != 0) maskSlot |= sc;
+        return OptI(rest) ?? 0;
+    }
+
+    static float? ScopedFloat(string key, string raw, ref int maskSlot)
+    {
+        string v = Unquote(raw);
+        int sc;
+        string rest;
+        if (!SplitScope(v, out sc, out rest))
+        {
+            Append("matScope unknown tag '" + v.Substring(0, v.IndexOf(':')).Trim() + "' in " + key + " ignored");
+            return null;
+        }
+        if (sc != 0) maskSlot |= sc;
+        return OptF(rest);
+    }
+
+    // "name=r,g,b;name=r,g,b" -> per-property colour writes (, and ; are only separators outside quotes)
+    static void ParseMatSets(Cmd c, string spec)
+    {
+        c.matSets = new List<MatSet>();
+        if (spec == null) return;
+        string[] items = spec.Split(';');
+        for (int i = 0; i < items.Length; i++)
+        {
+            string it = items[i].Trim();
+            if (it.Length == 0) continue;
+            int sc;
+            string body;
+            if (!SplitScope(it, out sc, out body))
+            {
+                c.matBad++;
+                Append("matScope unknown tag '" + it.Substring(0, it.IndexOf(':')).Trim() + "' entry skipped ('" + it + "')");
+                continue;
+            }
+            int eq = body.IndexOf('=');
+            if (eq <= 0) { c.matBad++; Append("matProps bad entry '" + it + "' (want name=r,g,b)"); continue; }
+            string nm = body.Substring(0, eq).Trim();
+            string[] ch = body.Substring(eq + 1).Split(',');
+            float r, g, b;
+            if (nm.Length == 0 || ch.Length < 3
+                || !float.TryParse(ch[0].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out r)
+                || !float.TryParse(ch[1].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out g)
+                || !float.TryParse(ch[2].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out b))
+            { c.matBad++; Append("matProps bad value '" + it + "' (want name=r,g,b)"); continue; }
+            var ms = new MatSet();
+            ms.name = nm; ms.r = r; ms.g = g; ms.b = b; ms.scope = sc;
+            c.matSets.Add(ms);
+        }
+    }
+
+    // "name=value;name=value" -> float property writes (_BrowWidth, _Ligjht_influence, _AlphaCutoff, ...)
+    static void ParseMatFloatSets(Cmd c, string spec)
+    {
+        c.matFloatSets = new List<MatF>();
+        if (spec == null) return;
+        string[] items = spec.Split(';');
+        for (int i = 0; i < items.Length; i++)
+        {
+            string it = items[i].Trim();
+            if (it.Length == 0) continue;
+            int sc;
+            string body;
+            if (!SplitScope(it, out sc, out body))
+            {
+                c.matFloatBad++;
+                Append("matScope unknown tag '" + it.Substring(0, it.IndexOf(':')).Trim() + "' entry skipped ('" + it + "')");
+                continue;
+            }
+            int eq = body.IndexOf('=');
+            if (eq <= 0) { c.matFloatBad++; Append("matFloats bad entry '" + it + "' (want name=value)"); continue; }
+            string nm = body.Substring(0, eq).Trim();
+            float val;
+            if (nm.Length == 0
+                || !float.TryParse(body.Substring(eq + 1).Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out val))
+            { c.matFloatBad++; Append("matFloats bad value '" + it + "' (want name=value)"); continue; }
+            var mf = new MatF();
+            mf.name = nm; mf.v = val; mf.scope = sc;
+            c.matFloatSets.Add(mf);
+        }
+    }
+
+    // ---- makeup: write only the fields the cmd actually named, then force the game to re-apply ----
+    static bool Has3(float? r, float? g, float? b) { return r.HasValue || g.HasValue || b.HasValue; }
+
+    static bool HasMakeupKeys(Cmd c)
+    {
+        return c.eyebrowId.HasValue || c.eyebrowW.HasValue || c.eyebrowH.HasValue
+            || Has3(c.eyebrowR, c.eyebrowG, c.eyebrowB)
+            || c.eyelineUpId.HasValue || c.eyelineDownId.HasValue || c.eyelineW.HasValue
+            || Has3(c.eyelineR, c.eyelineG, c.eyelineB)
+            || Has3(c.eyelineR2, c.eyelineG2, c.eyelineB2)
+            || Has3(c.eyelineR3, c.eyelineG3, c.eyelineB3)
+            || c.pupilId.HasValue || c.whiteId.HasValue
+            || Has3(c.whiteBaseR, c.whiteBaseG, c.whiteBaseB)
+            || Has3(c.whiteSubR, c.whiteSubG, c.whiteSubB)
+            || c.pupilOverId.HasValue
+            || Has3(c.pupilBaseR, c.pupilBaseG, c.pupilBaseB)
+            || Has3(c.pupilSubR, c.pupilSubG, c.pupilSubB)
+            || Has3(c.eyeColor01R, c.eyeColor01G, c.eyeColor01B)
+            || Has3(c.eyeColor02R, c.eyeColor02G, c.eyeColor02B)
+            || Has3(c.eyeColor03R, c.eyeColor03G, c.eyeColor03B)
+            || Has3(c.pupilColor01R, c.pupilColor01G, c.pupilColor01B)
+            || Has3(c.pupilColor02R, c.pupilColor02G, c.pupilColor02B)
+            || Has3(c.pupilColor03R, c.pupilColor03G, c.pupilColor03B);
+    }
+
+    static Color Merge(Color cur, float? r, float? g, float? b)
+    {
+        if (r.HasValue) cur.r = r.Value;
+        if (g.HasValue) cur.g = g.Value;
+        if (b.HasValue) cur.b = b.Value;
+        return cur;
+    }
+
+    static void ApplyMakeup(HumanCustom hc, Cmd c)
+    {
+        try
+        {
+            var hu = hc.Human;
+            if (hu == null) { Append("makeup no Human src=" + c.outName); return; }
+            bool hasKeys = HasMakeupKeys(c);
+            bool any = c.makeup != 0 && hasKeys;
+            bool reload = c.reload == 1;
+            // exactly one makeup line per shot, whatever the branch: a silent return made
+            // "no keys in this cmd entry" indistinguishable from a parse failure in bridge.log.
+            if (any) WriteMakeup(hu, c);
+            else if (hasKeys) Append("makeup off src=" + c.outName + " (keys present, makeup=0)");
+            else Append("makeup none src=" + c.outName + " (cmd entry has no makeup keys, reload=" + c.reload + ")");
+            if (!any && !reload) return;          // cmd carried no makeup keys: exact old behaviour
+            ReapplyFace(hu, c, any);
+        }
+        catch (Exception e) { Append("makeup FAIL " + e.Message); }
+    }
+
+    static void WriteMakeup(Human hu, Cmd c)
+    {
+        var f = hu.fileFace;
+        if (f == null) { Append("makeup no fileFace"); return; }
+        int n = 0;
+        try
+        {
+            if (c.eyebrowId.HasValue) { f.eyebrowId = c.eyebrowId.Value; n++; }
+            if (c.eyebrowW.HasValue) { f.eyebrowWidth = c.eyebrowW.Value; n++; }
+            if (c.eyebrowH.HasValue) { f.eyebrowHeight = c.eyebrowH.Value; n++; }
+            if (c.eyebrowR.HasValue || c.eyebrowG.HasValue || c.eyebrowB.HasValue)
+            {
+                Color col = Merge(f.eyebrowColor, c.eyebrowR, c.eyebrowG, c.eyebrowB);
+                f.eyebrowColor = col;
+                f.eyebrowColor2 = col;            // 单组 RGB 同时覆盖次色，否则残留渐变仍出红
+                n++;
+            }
+
+            if (c.eyelineUpId.HasValue) { f.eyelineUpId = c.eyelineUpId.Value; n++; }
+            if (c.eyelineDownId.HasValue) { f.eyelineDownId = c.eyelineDownId.Value; n++; }
+            if (c.eyelineW.HasValue) { f.eyelineUpWeight = c.eyelineW.Value; n++; }
+            if (c.eyelineR.HasValue || c.eyelineG.HasValue || c.eyelineB.HasValue)
+            { f.eyelineColor = Merge(f.eyelineColor, c.eyelineR, c.eyelineG, c.eyelineB); n++; }
+            if (c.eyelineR2.HasValue || c.eyelineG2.HasValue || c.eyelineB2.HasValue)
+            { f.eyelineColor2 = Merge(f.eyelineColor2, c.eyelineR2, c.eyelineG2, c.eyelineB2); n++; }
+            if (c.eyelineR3.HasValue || c.eyelineG3.HasValue || c.eyelineB3.HasValue)
+            { f.eyelineColor3 = Merge(f.eyelineColor3, c.eyelineR3, c.eyelineG3, c.eyelineB3); n++; }
+
+            if (c.whiteId.HasValue) { f.whiteId = c.whiteId.Value; n++; }
+            if (Has3(c.whiteBaseR, c.whiteBaseG, c.whiteBaseB))
+            { f.whiteBaseColor = Merge(f.whiteBaseColor, c.whiteBaseR, c.whiteBaseG, c.whiteBaseB); n++; }
+            if (Has3(c.whiteSubR, c.whiteSubG, c.whiteSubB))
+            { f.whiteSubColor = Merge(f.whiteSubColor, c.whiteSubR, c.whiteSubG, c.whiteSubB); n++; }
+            WritePupils(f, c, ref n);
+        }
+        catch (Exception e) { Append("makeup write FAIL " + e.Message); }
+        Append("makeup wrote=" + n + " src=" + c.outName);
+    }
+
+    // every pupil entry (eye01Color.. / pupil01..03Color live on PupilInfo, NOT on HumanDataFace)
+    static void WritePupils(HumanDataFace f, Cmd c, ref int n)
+    {
+        bool touched = c.pupilId.HasValue || c.pupilOverId.HasValue
+            || Has3(c.pupilBaseR, c.pupilBaseG, c.pupilBaseB)
+            || Has3(c.pupilSubR, c.pupilSubG, c.pupilSubB)
+            || Has3(c.eyeColor01R, c.eyeColor01G, c.eyeColor01B)
+            || Has3(c.eyeColor02R, c.eyeColor02G, c.eyeColor02B)
+            || Has3(c.eyeColor03R, c.eyeColor03G, c.eyeColor03B)
+            || Has3(c.pupilColor01R, c.pupilColor01G, c.pupilColor01B)
+            || Has3(c.pupilColor02R, c.pupilColor02G, c.pupilColor02B)
+            || Has3(c.pupilColor03R, c.pupilColor03G, c.pupilColor03B);
+        if (!touched) return;
+        var pu = f.pupil;
+        if (pu == null) { Append("makeup pupil null"); return; }
+        for (int i = 0; i < pu.Length; i++)
+        {
+            var pi = pu[i];
+            if (pi == null) { Append("makeup pupil[" + i + "] null"); continue; }
+            try
+            {
+                if (c.pupilId.HasValue) { pi.id = c.pupilId.Value; n++; }
+                if (c.pupilOverId.HasValue) { pi.overId = c.pupilOverId.Value; n++; }
+                if (Has3(c.pupilBaseR, c.pupilBaseG, c.pupilBaseB))
+                { pi.baseColor = Merge(pi.baseColor, c.pupilBaseR, c.pupilBaseG, c.pupilBaseB); n++; }
+                if (Has3(c.pupilSubR, c.pupilSubG, c.pupilSubB))
+                { pi.subColor = Merge(pi.subColor, c.pupilSubR, c.pupilSubG, c.pupilSubB); n++; }
+                if (Has3(c.eyeColor01R, c.eyeColor01G, c.eyeColor01B))
+                { pi.eye01Color = Merge(pi.eye01Color, c.eyeColor01R, c.eyeColor01G, c.eyeColor01B); n++; }
+                if (Has3(c.eyeColor02R, c.eyeColor02G, c.eyeColor02B))
+                { pi.eye02Color = Merge(pi.eye02Color, c.eyeColor02R, c.eyeColor02G, c.eyeColor02B); n++; }
+                if (Has3(c.eyeColor03R, c.eyeColor03G, c.eyeColor03B))
+                { pi.eye03Color = Merge(pi.eye03Color, c.eyeColor03R, c.eyeColor03G, c.eyeColor03B); n++; }
+                if (Has3(c.pupilColor01R, c.pupilColor01G, c.pupilColor01B))
+                { pi.pupil01Color = Merge(pi.pupil01Color, c.pupilColor01R, c.pupilColor01G, c.pupilColor01B); n++; }
+                if (Has3(c.pupilColor02R, c.pupilColor02G, c.pupilColor02B))
+                { pi.pupil02Color = Merge(pi.pupil02Color, c.pupilColor02R, c.pupilColor02G, c.pupilColor02B); n++; }
+                if (Has3(c.pupilColor03R, c.pupilColor03G, c.pupilColor03B))
+                { pi.pupil03Color = Merge(pi.pupil03Color, c.pupilColor03R, c.pupilColor03G, c.pupilColor03B); n++; }
+            }
+            catch (Exception e) { Append("makeup pupil[" + i + "] FAIL " + e.Message); }
+        }
+    }
+
+    // Re-apply chain, in the order the API survey proposed; every step logs its own success/failure
+    // so a dead step is visible in bridge.log instead of guessing why the face did not move.
+    static void ReapplyFace(Human hu, Cmd c, bool any)
+    {
+        var face = hu.face;
+        if (face == null) { Append("reapply no face"); return; }
+        try { face.AddUpdateCMFaceFlagsFull(); Append("reapply a AddUpdateCMFaceFlagsFull ok"); }
+        catch (Exception e) { Append("reapply a FAIL AddUpdateCMFaceFlagsFull " + e.Message); }
+        try { face.OnUpdateShader(); Append("reapply b OnUpdateShader ok"); }
+        catch (Exception e) { Append("reapply b FAIL OnUpdateShader " + e.Message); }
+        if (any)
+        {
+            try
+            {
+                if (c.eyebrowId.HasValue)
+                    TexSwap(hu, face.rendEyebrow, ChaListDefine.CategoryNo.mt_eyebrow, c.eyebrowId.Value,
+                        ChaListDefine.KeyType.EyebrowTex, ChaShader.Face.Eyebrow.sTextureID, "eyebrow");
+                if (c.eyelineUpId.HasValue)
+                    TexSwap(hu, face.rendEyelineUp, ChaListDefine.CategoryNo.mt_eyeline_up, c.eyelineUpId.Value,
+                        ChaListDefine.KeyType.EyelineUpTex, ChaShader.Face.Eyeline.sUpTextureID, "eyeline_up");
+                if (c.eyelineDownId.HasValue)
+                    TexSwap(hu, face.rendEyelineDown, ChaListDefine.CategoryNo.mt_eyeline_down, c.eyelineDownId.Value,
+                        ChaListDefine.KeyType.EyelineDownTex, ChaShader.Face.Eyeline.sDownTextureID, "eyeline_down");
+                if (c.pupilId.HasValue)
+                    TexSwapEyes(hu, face, ChaListDefine.CategoryNo.mt_eyepipil, c.pupilId.Value,
+                        ChaListDefine.KeyType.EyepipilTex, ChaShader.Face.Eyes.sPipilTextureID, "eye_pupil");
+                if (c.whiteId.HasValue)
+                    TexSwapEyes(hu, face, ChaListDefine.CategoryNo.mt_eye_white, c.whiteId.Value,
+                        ChaListDefine.KeyType.EyeWhiteTex, ChaShader.Face.Eyes.sMaskID, "eye_white");
+            }
+            catch (Exception e) { Append("reapply c FAIL ChangeTexture " + e.Message); }
+        }
+        if (c.reload == 1)
+        {
+            try { hu.ReloadHead(); Append("reapply d ReloadHead ok"); }
+            catch (Exception e) { Append("reapply d FAIL ReloadHead " + e.Message); }
+        }
+    }
+
+    static void TexSwap(Human hu, Renderer rend, ChaListDefine.CategoryNo cat, int id,
+                        ChaListDefine.KeyType assetKey, int slot, string tag)
+    {
+        if (rend == null) { Append("reapply c " + tag + " no renderer"); return; }
+        try
+        {
+            hu.ChangeTexture(rend, cat, id, ChaListDefine.KeyType.MainAB, assetKey, slot, "");
+            Append("reapply c " + tag + " id=" + id + " slot=" + slot + " ok");
+        }
+        catch (Exception e) { Append("reapply c " + tag + " FAIL " + e.Message); }
+    }
+
+    static void TexSwapEyes(Human hu, HumanFace face, ChaListDefine.CategoryNo cat, int id,
+                            ChaListDefine.KeyType assetKey, int slot, string tag)
+    {
+        try
+        {
+            var eye = face.rendEye;
+            if (eye == null || eye.Length == 0) { Append("reapply c " + tag + " no rendEye"); return; }
+            for (int i = 0; i < eye.Length; i++) TexSwap(hu, eye[i], cat, id, assetKey, slot, tag + "[" + i + "]");
+        }
+        catch (Exception e) { Append("reapply c " + tag + " FAIL rendEye " + e.Message); }
+    }
+
+    // ---- per-shot face diagnostic: settles makeup_api.md §7 #9 (are a mod head's brow/lash
+    //      renderers the ones HumanFace drives?) and #10 (do writes survive until capture?) ----
+    static void LogFaceDiag(HumanCustom hc)
+    {
+        try
+        {
+            var hu = hc.Human;
+            if (hu == null) { Append("diag no Human"); return; }
+            var f = hu.fileFace;
+            if (f == null) Append("diag fileFace=null");
+            else
+            {
+                string pid = "n/a", plen = "n/a";
+                try
+                {
+                    var pu = f.pupil;
+                    if (pu == null) plen = "null";
+                    else
+                    {
+                        plen = pu.Length.ToString();
+                        if (pu.Length > 0) pid = pu[0] != null ? pu[0].id.ToString() : "nullElem";
+                    }
+                }
+                catch (Exception e) { pid = "err:" + e.Message; }
+                Append("diag fileFace eyebrowId=" + f.eyebrowId + " eyelineUpId=" + f.eyelineUpId
+                    + " eyelineDownId=" + f.eyelineDownId + " whiteId=" + f.whiteId
+                    + " pupil[0].id=" + pid + " pupilLen=" + plen);
+                Append("diag fileFaceWhite base=" + C(f.whiteBaseColor) + " sub=" + C(f.whiteSubColor));
+                DiagPupils(f);
+            }
+            var face = hu.face;
+            if (face == null) { Append("diag face=null"); return; }
+            DiagRend("rendEyebrow", face.rendEyebrow,
+                new[] { ChaShader.Face.Eyebrow.sTextureID }, new[] { "sTextureID" });
+            DiagRend("rendEyeline", face.rendEyeline,
+                new[] { ChaShader.Face.Eyeline.sUpTextureID, ChaShader.Face.Eyeline.sDownTextureID },
+                new[] { "sUpTextureID", "sDownTextureID" });
+            DiagRend("rendEyelineUp", face.rendEyelineUp,
+                new[] { ChaShader.Face.Eyeline.sUpTextureID }, new[] { "sUpTextureID" });
+            DiagRend("rendEyelineDown", face.rendEyelineDown,
+                new[] { ChaShader.Face.Eyeline.sDownTextureID }, new[] { "sDownTextureID" });
+            DiagRend("rendEyelid", face.rendEyelid,
+                new[] { ChaShader.Face.Eyelid.sTextureID }, new[] { "sTextureID" });
+            DiagEyes(face);
+        }
+        catch (Exception e) { Append("diag FAIL " + e.Message); }
+    }
+
+    // HumanFace has no rendEyeWhite member (interop: rendFace/rendEye[]/rendEyeline(Up/Down)/rendEyelid/
+    // rendEyebrow/...): the eye-white sheet lives on the rendEye array, so it is reported there.
+    static string C(Color c)
+    {
+        return "(" + c.r.ToString("0.###", CultureInfo.InvariantCulture) + ","
+                   + c.g.ToString("0.###", CultureInfo.InvariantCulture) + ","
+                   + c.b.ToString("0.###", CultureInfo.InvariantCulture) + ","
+                   + c.a.ToString("0.###", CultureInfo.InvariantCulture) + ")";
+    }
+
+    // pupil[0] colours: base/sub plus the eye01..03 and pupil01..03 ramps (all on PupilInfo)
+    static void DiagPupils(HumanDataFace f)
+    {
+        try
+        {
+            var pu = f.pupil;
+            if (pu == null || pu.Length == 0) { Append("diag pupil[0]=none"); return; }
+            var pi = pu[0];
+            if (pi == null) { Append("diag pupil[0]=null"); return; }
+            Append("diag pupil[0] id=" + pi.id + " overId=" + pi.overId
+                + " base=" + C(pi.baseColor) + " sub=" + C(pi.subColor));
+            Append("diag pupil[0].eye grad=" + C(pi.eyeGradColor)
+                + " 01=" + C(pi.eye01Color) + " 02=" + C(pi.eye02Color) + " 03=" + C(pi.eye03Color));
+            Append("diag pupil[0].pip 01=" + C(pi.pupil01Color)
+                + " 02=" + C(pi.pupil02Color) + " 03=" + C(pi.pupil03Color));
+        }
+        catch (Exception e) { Append("diag pupil[0] colors FAIL " + e.Message); }
+    }
+
+    static void DiagEyes(HumanFace face)
+    {
+        try
+        {
+            var eye = face.rendEye;
+            if (eye == null || eye.Length == 0) { Append("diag rendEye=null"); return; }
+            for (int i = 0; i < eye.Length; i++)
+                DiagRend("rendEye[" + i + "]", eye[i],
+                    new[] { ChaShader.Face.Eyes.sMaskID, ChaShader.Face.Eyes.sPipilTextureID, ChaShader.Face.Eyes.sGradeTextureID },
+                    new[] { "sMaskID", "sPipilTextureID", "sGradeTextureID" });
+        }
+        catch (Exception e) { Append("diag rendEye FAIL " + e.Message); }
+    }
+
+    static void DiagRend(string tag, Renderer r, int[] slots, string[] slotNames)
+    {
+        if (r == null) { Append("diag " + tag + "=null"); return; }
+        string go = "?", en = "?", mat = "null", tex = "";
+        try { go = r.gameObject != null ? r.gameObject.name : "null"; } catch { }
+        try { en = r.enabled.ToString(); } catch { }
+        Material m = null;
+        try { m = r.sharedMaterial; } catch { }
+        try { if (m != null) mat = m.name; } catch { }
+        for (int i = 0; i < slots.Length; i++)
+        {
+            string v;
+            try
+            {
+                if (m == null) v = "no_mat";
+                else if (!m.HasProperty(slots[i])) v = "no_prop";
+                else { var t = m.GetTexture(slots[i]); v = t != null ? t.name : "null"; }
+            }
+            catch { v = "err"; }
+            tex += " " + slotNames[i] + "=" + v;
+        }
+        Append("diag " + tag + " go=" + go + " enabled=" + en + " mat=" + mat + tex);
+    }
+
+    // ---- material-side tint: the game drives the tint through the 5 face renderer materials, so the
+    //      card data cannot beat it. Dump every colour-ish property, overwrite with white, optionally
+    //      paint _Color, then dump again right before the shot to prove the change survived. ----
+    static readonly string[] MatProps =
+    {
+        // requested by the round-67 analysis
+        "_Color", "_Color0", "_Main_color",
+        "_Main_color_01", "_Main_color_02", "_Main_color_03", "_Main_color_04",
+        "_Eyelash_color01", "_Eyelash_color02", "_Eyelash_color03",
+        "_Eyelash_color1", "_Eyelash_color2", "_Eyelash_color3",
+        "_Eyebrow_color01", "_Eyebrow_color02", "_Eyebrow_color03",
+        "_eyebrow_color01", "_eyebrow_color02", "_eyebrow_color03",
+        "_line_color", "_Line_color", "_Line_color1",
+        "_ShadowColor", "_EmissionColor",
+        // verified to exist on cm_m_mayuge/eyelash_up/eyelid/hitomi_*_hanabi and cf_m_*_acs
+        // (offline UnityPy dump of hanabi_head01.unity3d, out\scratch\probe_face_mat_props.py)
+        "_BaseColor", "_Color1", "_Color5", "_Color6", "_Color7",
+        "_Emission_color", "_Extend_shadow_color",
+        "_Eyelash_color", "_Eyelash_color012", "_Eyelash_color4",
+        "_Shadow_color", "_Shadow_color_all", "_All_shadow_color", "_shadow_color_all",
+        "_Rim_color", "_Paint_color_1", "_Paint_color_2", "_Paint_color_3",
+        "_Eye_color_01", "_Eye_color_02", "_Eye_color_03",
+        "_eye_color_01", "_eye_color_02", "_eye_color_03",
+        "_Eye_white_color", "_Eye_white_color_01", "_Eye_white_color_02",
+        "_Eye_white_shadow_color", "_eye_white", "_eye_white_shadow",
+        "_Piple_color_01", "_Piple_color_02", "_Piple_color_03",
+        "_piple_color_01", "_piple_color_02", "_piple_color_03",
+        "_Grade_color", "_grade_color_01",
+        "_Highlight_color_01", "_Highlight_color_02", "_Highlight_color_03",
+        "_highlight_color_01", "_highlight_color_02", "_highlight_color_03",
+        // cm_m_face_hanabi: the makeup/skin colours the game tints per card (blush/nose/lip live here)
+        "_Cheek_color", "_Cheek_highlight_color",
+        "_Lip_color", "_Lip_highlight_color", "_Lip_line_color",
+        "_Nose_color", "_Nose_line_color", "_Eyelid_color", "_Hokuro_color",
+        "_Highlight_color",
+        "_Skincolor", "_Skincolor_01", "_Skincolor_02", "_Skincolor_03", "_Skinshadow_color",
+        "_mat_skin_color_01", "_mat_skin_color_02", "_mat_skin_color_03", "_mat_skin_color_04",
+        "_Nip_color", "_Nip_color_01", "_Nip_color_02", "_Nip_color_03", "_Nip_color_04",
+        "_Detail_color_01", "_Detail_color_02", "_Detail_color_03",
+        "_R", "_G", "_B", "_MainColor", "_Main_colordebug", "_Main_colortest",
+        "_Rim_main_color", "_Rim_shadow_color", "_Gloss_color", "_SpecColor", "_spcolor",
+        "_hohoakacolor"
+    };
+
+    // colour-slot properties that hold vectors/positions, never tints: whitening these would move
+    // the eye/highlight/paint anchors to (1,1,1,1), so they are excluded from the whiten set.
+    static bool SkipProp(string n)
+    {
+        if (n.IndexOf("position", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+        if (n.IndexOf("postion", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+        if (n.IndexOf("rotation", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+        if (n.IndexOf("vector", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+        if (n.IndexOf("tiling", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+        if (n.IndexOf("uv", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+        return false;
+    }
+
+    static bool KnownProp(string n)
+    {
+        for (int i = 0; i < MatProps.Length; i++) if (MatProps[i] == n) return true;
+        return false;
+    }
+
+    // ---- explicit per-property ink (matProps): the game's makeup textures are channel masks, so the
+    //      shader consumes named colour properties, not one composite ink. Runs after ApplyMatTint so
+    //      an explicit property always wins over the whiten/paint pass. ----
+    static void ApplyMatProps(HumanCustom hc, Cmd c)
+    {
+        try
+        {
+            var hu = hc.Human;
+            if (hu == null) { Append("matProps no Human src=" + c.outName); return; }
+            var face = hu.face;
+            if (face == null) { Append("matProps no face src=" + c.outName); return; }
+            if (c.matSets == null || c.matSets.Count == 0)
+            { Append("matProps none src=" + c.outName + " (no matProps key)"); return; }
+            Append("matProps start src=" + c.outName + " entries=" + c.matSets.Count + " bad=" + c.matBad);
+            int applied = 0, absent = 0;
+            MatWalk(face, "props", delegate (Renderer r, string tag) { PropSet(r, tag, c, ref applied, ref absent); });
+            Append("matProps applied=" + applied + " absent=" + absent + " src=" + c.outName);
+        }
+        catch (Exception e) { Append("matProps FAIL " + e.Message); }
+    }
+
+    static void PropSet(Renderer r, string tag, Cmd c, ref int applied, ref int absent)
+    {
+        Material m = MatOf(r, tag, "props");
+        if (m == null) { absent += PropsInScope(c, TagBit(tag)); return; }
+        string mn = "?";
+        try { mn = m.name; } catch { }
+        for (int i = 0; i < c.matSets.Count; i++)
+        {
+            var ms = c.matSets[i];
+            if (ms.scope != 0 && (ms.scope & TagBit(tag)) == 0) continue;
+            try
+            {
+                if (!m.HasProperty(ms.name))
+                {
+                    Append("matprop " + tag + " " + ms.name + " ABSENT mat=" + mn);
+                    absent++;
+                    continue;
+                }
+                Color old = m.GetColor(ms.name);
+                Color nw = Merge(old, ms.r, ms.g, ms.b);   // alpha kept from the current value
+                m.SetColor(ms.name, nw);
+                Append("matprop " + tag + " " + ms.name + " old=" + C(old) + " -> " + C(nw) + " APPLIED mat=" + mn);
+                applied++;
+            }
+            catch (Exception e) { Append("matprop " + tag + " " + ms.name + " FAIL " + e.Message); absent++; }
+        }
+    }
+
+    // pre-shot readback of the same properties: proves the values survived the settle
+    static void LogMatPropsShot(HumanFace face, Cmd c)
+    {
+        if (c == null || c.matSets == null || c.matSets.Count == 0) return;
+        MatWalk(face, "shot", delegate (Renderer r, string tag) { PropShotOne(r, tag, c); });
+    }
+
+    static void PropShotOne(Renderer r, string tag, Cmd c)
+    {
+        Material m = MatOf(r, tag, "shot");
+        if (m == null) return;
+        string mn = "?";
+        try { mn = m.name; } catch { }
+        string s = "";
+        for (int i = 0; i < c.matSets.Count; i++)
+        {
+            var ms = c.matSets[i];
+            string v;
+            try { v = m.HasProperty(ms.name) ? C(m.GetColor(ms.name)) : "ABSENT"; }
+            catch { v = "err"; }
+            s += ms.name + "=" + v + " ";
+        }
+        Append("matpropshot " + tag + " mat=" + mn + " " + s.Trim());
+    }
+
+    // ---- rendFace makeup injection: the face material ships cf_black_* placeholders and the game
+    //      rebinds the card's cheek/nose/lip/lipline/eyeshadow textures at runtime. faceTexBlack
+    //      puts the black placeholder back, after every other material pass. ----
+    static bool IsFaceMakeupSlot(string slot)
+    {
+        if (string.IsNullOrEmpty(slot)) return false;
+        return slot.IndexOf("cheek", StringComparison.OrdinalIgnoreCase) >= 0
+            || slot.IndexOf("lip", StringComparison.OrdinalIgnoreCase) >= 0
+            || slot.IndexOf("nose", StringComparison.OrdinalIgnoreCase) >= 0
+            || slot.IndexOf("mnpk", StringComparison.OrdinalIgnoreCase) >= 0
+            || slot.IndexOf("eyeshadow", StringComparison.OrdinalIgnoreCase) >= 0
+            || slot.IndexOf("expression", StringComparison.OrdinalIgnoreCase) >= 0
+            || slot.IndexOf("makeup", StringComparison.OrdinalIgnoreCase) >= 0;
+    }
+
+    static bool IsMakeupTexName(string tn)
+    {
+        if (string.IsNullOrEmpty(tn) || tn == "null") return false;
+        return tn.StartsWith("cf_cheek", StringComparison.OrdinalIgnoreCase)
+            || tn.StartsWith("cf_lip", StringComparison.OrdinalIgnoreCase)
+            || tn.StartsWith("cf_mnpk", StringComparison.OrdinalIgnoreCase)
+            || tn.StartsWith("cf_eyeshadow", StringComparison.OrdinalIgnoreCase)
+            || tn.StartsWith("cf_black", StringComparison.OrdinalIgnoreCase);
+    }
+
+    static Texture2D blackTex;
+
+    static Texture BlackTex()
+    {
+        try
+        {
+            if (blackTex == null)
+            {
+                blackTex = new Texture2D(1, 1, TextureFormat.RGBA32, false);
+                blackTex.SetPixel(0, 0, new Color(0f, 0f, 0f, 0f));
+                blackTex.Apply();
+                blackTex.name = "bhv_black_fallback";
+            }
+            return blackTex;
+        }
+        catch (Exception e) { Append("faceTexBlack make black FAIL " + e.Message); return null; }
+    }
+
+    // the bundle's own placeholder, if any material still holds it
+    static Texture FindBlackTexture(HumanFace face)
+    {
+        Texture found = null;
+        MatWalk(face, "black", delegate (Renderer r, string tag)
+        {
+            if (found != null) return;
+            Material m = null;
+            try { m = r != null ? r.sharedMaterial : null; } catch { }
+            if (m == null) return;
+            try
+            {
+                var names = m.GetTexturePropertyNames();
+                if (names == null) return;
+                for (int i = 0; i < names.Length; i++)
+                {
+                    Texture t = null;
+                    try { t = m.GetTexture(names[i]); } catch { continue; }
+                    if (t == null) continue;
+                    string tn = "";
+                    try { tn = t.name; } catch { }
+                    if (tn.StartsWith("cf_black", StringComparison.OrdinalIgnoreCase))
+                    {
+                        Append("faceTexBlack source " + tag + " slot=" + names[i] + " tex=" + tn);
+                        found = t;
+                        return;
+                    }
+                }
+            }
+            catch { }
+        });
+        return found;
+    }
+
+    static void ApplyFaceTexBlack(HumanCustom hc, Cmd c)
+    {
+        try
+        {
+            if (c.faceTexBlack != 1) { Append("faceTexBlack off src=" + c.outName); return; }
+            var hu = hc.Human;
+            if (hu == null) { Append("faceTexBlack no Human src=" + c.outName); return; }
+            var face = hu.face;
+            if (face == null) { Append("faceTexBlack no face src=" + c.outName); return; }
+            if (c.faceBlackMask != 0 && (c.faceBlackMask & BitFace) == 0)
+            { Append("faceTexBlack scope=" + MaskText(c.faceBlackMask) + " excludes rendFace -> nothing to do src=" + c.outName); return; }
+            var m = MatOf(face.rendFace, "rendFace", "black");
+            if (m == null) { Append("faceTexBlack no material src=" + c.outName); return; }
+            Texture black = FindBlackTexture(face);
+            if (black == null) black = BlackTex();
+            if (black == null) { Append("faceTexBlack no black texture src=" + c.outName); return; }
+            string bn = "?";
+            try { bn = black.name; } catch { }
+            var names = m.GetTexturePropertyNames();
+            if (names == null) { Append("faceTexBlack no texture slots"); return; }
+            string mn = "?";
+            try { mn = m.name; } catch { }
+            Append("faceTexBlack start src=" + c.outName + " mat=" + mn + " black=" + bn + " slots=" + names.Length);
+            int n = 0;
+            for (int i = 0; i < names.Length; i++)
+            {
+                string slot = names[i];
+                if (string.IsNullOrEmpty(slot)) continue;
+                Texture t = null;
+                try { t = m.GetTexture(slot); } catch { }
+                string old = "err";
+                try { old = t != null ? t.name : "null"; } catch { }
+                if (!IsFaceMakeupSlot(slot) && !IsMakeupTexName(old)) continue;
+                try
+                {
+                    m.SetTexture(slot, black);
+                    Append("faceTexBlack " + mn + " " + slot + " " + old + " -> " + bn);
+                    n++;
+                }
+                catch (Exception e) { Append("faceTexBlack " + slot + " FAIL " + e.Message); }
+            }
+            Append("faceTexBlack done rebound=" + n + "/" + names.Length + " src=" + c.outName);
+        }
+        catch (Exception e) { Append("faceTexBlack FAIL " + e.Message); }
+    }
+
+    // every texture slot of rendFace with its bound texture: the injected makeup shows up here
+    static void LogFaceTex(HumanFace face, string phase)
+    {
+        try
+        {
+            var m = MatOf(face.rendFace, "rendFace", phase);
+            if (m == null) return;
+            string mn = "?";
+            try { mn = m.name; } catch { }
+            var names = m.GetTexturePropertyNames();
+            if (names == null) { Append("facetex " + phase + " rendFace no slots"); return; }
+            int mk = 0;
+            for (int i = 0; i < names.Length; i++)
+            {
+                string slot = names[i];
+                string v = "err";
+                try { var t = m.GetTexture(slot); v = t != null ? t.name : "null"; } catch { }
+                bool isMk = IsFaceMakeupSlot(slot) || IsMakeupTexName(v);
+                if (isMk) mk++;
+                Append("facetex " + phase + " " + slot + " = " + v + (isMk ? " <makeup>" : ""));
+            }
+            Append("facetex " + phase + " rendFace mat=" + mn + " slots=" + names.Length + " makeup=" + mk);
+        }
+        catch (Exception e) { Append("facetex " + phase + " FAIL " + e.Message); }
+    }
+
+    // ---- rebake: the visible makeup is baked into a runtime-generated head texture, so the data writes
+    //      above only take effect once the bake re-runs. Real members (Assembly-CSharp interop):
+    //      HumanFace.CreateFaceTextureMaterial(), HumanFace.CreateFaceTexture() -> bool,
+    //      HumanFace.Update(), Human.ReloadSkin(). There is NO Human.Reload(ReloadFlags) overload —
+    //      the only ReloadFlags consumer is Human.ReloadCoordinate(ReloadFlags), which reloads
+    //      coordinates (clothes/accessories), so it is deliberately not used here. ----
+    static void RebuildFace(HumanCustom hc, Cmd c)
+    {
+        try
+        {
+            if (c.rebake != 1) { Append("rebake off src=" + c.outName); return; }
+            var hu = hc.Human;
+            if (hu == null) { Append("rebake no Human src=" + c.outName); return; }
+            var face = hu.face;
+            if (face == null) { Append("rebake no face src=" + c.outName); return; }
+            Append("rebake start src=" + c.outName);
+            string sigBefore = SkinSig(face);
+            // the bake reads these layers; mark every FaceTexKind dirty so nothing is skipped
+            int marked = 0;
+            for (int k = 0; k <= 7; k++)
+            {
+                try { face.AddUpdateCMFaceTexFlags((HumanFace.FaceTexKind)k); marked++; }
+                catch (Exception e) { Append("rebake a0 FAIL kind=" + k + " " + e.Message); }
+            }
+            Append("rebake a0 mark FaceTexKind dirty=" + marked + "/8 (inpBase..inpEyeShadow)");
+            try { face.CreateFaceTextureMaterial(); Append("rebake a CreateFaceTextureMaterial ok"); }
+            catch (Exception e) { Append("rebake a FAIL CreateFaceTextureMaterial " + e.Message); }
+            try { bool ok = face.CreateFaceTexture(); Append("rebake b CreateFaceTexture ok ret=" + ok); }
+            catch (Exception e) { Append("rebake b FAIL CreateFaceTexture " + e.Message); }
+            try { face.Update(); Append("rebake c HumanFace.Update ok"); }
+            catch (Exception e) { Append("rebake c FAIL HumanFace.Update " + e.Message); }
+            try { hu.ReloadSkin(); Append("rebake d ReloadSkin ok"); }
+            catch (Exception e) { Append("rebake d FAIL ReloadSkin " + e.Message); }
+            Append("rebake done src=" + c.outName);
+            string sigAfter = SkinSig(face);
+            Append("rebakeAfterWrites order=" + (c.reloadFirst == 1 ? "reloadFirst,rebake" : "rebake")
+                + " skinBefore=" + sigBefore + " skinAfter=" + sigAfter
+                + " changed=" + (sigBefore == sigAfter ? "0" : "1") + " src=" + c.outName);
+        }
+        catch (Exception e) { Append("rebake FAIL " + e.Message); }
+    }
+
+    static string F3(double v) { return v.ToString("0.000", CultureInfo.InvariantCulture); }
+
+    // ---- bake evidence: name/size/format/instanceID plus a sampled mean + checksum, so two shots
+    //      can be compared to prove the texture was regenerated rather than reused ----
+    static void LogBakeTex(HumanCustom hc)
+    {
+        try
+        {
+            var hu = hc.Human;
+            if (hu == null) { Append("bake no Human"); return; }
+            var face = hu.face;
+            if (face == null) { Append("bake no face"); return; }
+            BakeSlot(face.rendFace, "rendFace", "_Create_jm_main_skin_head");
+            BakeAllSlots(face.rendEyebrow, "rendEyebrow");
+            BakeAllSlots(face.rendEyelineUp, "rendEyelineUp");
+            BakeAllSlots(face.rendEyelineDown, "rendEyelineDown");
+        }
+        catch (Exception e) { Append("bake FAIL " + e.Message); }
+    }
+
+    static void BakeSlot(Renderer r, string tag, string slot)
+    {
+        Material m = MatOf(r, tag, "bake");
+        if (m == null) return;
+        Texture t = null;
+        try { t = m.HasProperty(slot) ? m.GetTexture(slot) : null; } catch { }
+        TexSummary(t, tag, slot);
+    }
+
+    static void BakeAllSlots(Renderer r, string tag)
+    {
+        Material m = MatOf(r, tag, "bake");
+        if (m == null) return;
+        var names = m.GetTexturePropertyNames();
+        if (names == null) return;
+        for (int i = 0; i < names.Length; i++)
+        {
+            string slot = names[i];
+            if (string.IsNullOrEmpty(slot)) continue;
+            Texture t = null;
+            try { t = m.GetTexture(slot); } catch { }
+            if (t == null) continue;
+            TexSummary(t, tag, slot);
+        }
+    }
+
+    static void TexSummary(Texture t, string tag, string slot)
+    {
+        TexSummary(t, tag, slot, "baketex");
+    }
+
+    // sampler shared by every texture summary so "did the pixels change" is measured the same way
+    class TexStat
+    {
+        public string name = "";
+        public string disp = "<empty>";
+        public int w, h, id, samples, opaque;
+        public bool readable, ok;
+        public string fmt = "?", note;
+        public double mr, mg, mb, ma, sum;
+    }
+
+    static TexStat TexSample(Texture t)
+    {
+        var st = new TexStat();
+        if (t == null) { st.note = "null"; return st; }
+        string nm = "";
+        try { nm = t.name; } catch { }
+        st.name = nm == null ? "" : nm;
+        st.disp = st.name.Length == 0 ? "<empty>" : st.name;
+        try { st.w = t.width; st.h = t.height; } catch { }
+        try { st.readable = t.isReadable; } catch { }
+        try { st.id = t.GetInstanceID(); } catch { }
+        Texture2D t2 = null;
+        try { t2 = t.TryCast<Texture2D>(); } catch { }
+        if (t2 != null) { try { st.fmt = t2.format.ToString(); } catch { } }
+        if (t2 == null)
+        {
+            // a RenderTexture is bound here by the game; sample it through a CPU readback instead of
+            // reinterpreting its pointer as a Texture2D, which fabricates Alpha8 white pixels
+            RenderTexture rt = null;
+            try { rt = t.TryCast<RenderTexture>(); } catch { }
+            if (rt != null)
+            {
+                string rerr;
+                t2 = RtRead(rt, out rerr);
+                if (t2 == null) { st.note = "rtReadbackFAIL: " + rerr; return st; }
+                string rfmt = "?";
+                try { rfmt = rt.format.ToString(); } catch { }
+                st.fmt = "RT:" + rfmt;
+                try { st.w = t2.width; st.h = t2.height; } catch { }
+            }
+            else { st.note = "notTexture2D(" + TexTypeName(t) + ")"; return st; }
+        }
+        if (st.w < 1 || st.h < 1) { st.note = "zeroSize"; return st; }
+        int gw = st.w < 32 ? st.w : 32;
+        int gh = st.h < 32 ? st.h : 32;
+        double sr = 0, sg = 0, sb = 0, sa = 0, sum = 0;
+        int opaque = 0, n = 0;
+        string err = null;
+        for (int y = 0; y < gh && err == null; y++)
+        {
+            int py = (int)((long)y * st.h / gh);
+            for (int x = 0; x < gw; x++)
+            {
+                int px = (int)((long)x * st.w / gw);
+                Color col;
+                try { col = t2.GetPixel(px, py); }
+                catch (Exception e) { err = e.Message; break; }
+                sr += col.r; sg += col.g; sb += col.b; sa += col.a;
+                if (col.a >= 0.5f) opaque++;
+                sum += (int)(col.r * 255) * 31 + (int)(col.g * 255) * 17 + (int)(col.b * 255) * 7;
+                n++;
+            }
+        }
+        if (err != null) { st.note = "unreadable GetPixel: " + err; return st; }
+        if (n == 0) { st.note = "noSamples"; return st; }
+        st.ok = true;
+        st.samples = n;
+        st.opaque = opaque;
+        st.mr = sr / n; st.mg = sg / n; st.mb = sb / n; st.ma = sa / n;
+        st.sum = sum;
+        return st;
+    }
+
+    // compact "did it change" signature for the skin slot, used to prove a rebuild in one shot
+    static string SkinSig(HumanFace face)
+    {
+        var st = TexSample(SkinTex(face));
+        if (st == null || st.note != null) return "none(" + (st == null ? "null" : st.note) + ")";
+        return "id=" + st.id + ",sum=" + st.sum.ToString("0", CultureInfo.InvariantCulture)
+            + ",mean=(" + F3(st.mr) + "," + F3(st.mg) + "," + F3(st.mb) + ")";
+    }
+
+    static void TexSummary(Texture t, string tag, string slot, string prefix)
+    {
+        var st = TexSample(t);
+        if (st == null || st.note == "null") { Append(prefix + " " + tag + " " + slot + " = null"); return; }
+        string head = prefix + " " + tag + " " + slot + " name=" + st.disp + " size=" + st.w + "x" + st.h
+            + " fmt=" + st.fmt + " id=" + st.id + " readable=" + (st.readable ? "yes" : "no");
+        if (!st.ok) { Append(head + " pixel=" + st.note); return; }
+        Append(head + " samples=" + st.samples
+            + " mean=(" + F3(st.mr) + "," + F3(st.mg) + "," + F3(st.mb) + "," + F3(st.ma) + ")"
+            + " opaque=" + F3((double)st.opaque / st.samples)
+            + " sum=" + st.sum.ToString("0", CultureInfo.InvariantCulture));
+    }
+    // ---- runtime ink textures: the brow/lash renderers draw cf_eyebrow_00 / cf_eyelash_* channel
+    //      masks whose art the bundle never ships, so the only lever is to bind our own texture.
+    //      RGB comes from the ink keys; ALPHA must be copied from the original mask, because a solid
+    //      rectangle would paint a block across the whole brow/lash area. Copied alpha needs a
+    //      readable source: when the original is not readable the original stays bound and the ink
+    //      colour properties are set instead. inkTexBlack rebinds a solid opaque black as a flood test.
+    static readonly string[] BrowInkProps = { "_eyebrow_color01", "_eyebrow_color02", "_eyebrow_color03",
+                                              "_Eyebrow_color01", "_Eyebrow_color02", "_Eyebrow_color03",
+                                              "_Line_color", "_line_color" };
+
+    static readonly string[] LashInkProps = { "_Eyelash_color01", "_Eyelash_color02", "_Eyelash_color03",
+                                              "_Eyelash_color012", "_Eyelash_color4",
+                                              "_Main_color", "_Paint_color_1", "_Paint_color_2", "_Paint_color_3",
+                                              "_Line_color", "_line_color" };
+
+    static Texture2D blackOpaque;
+
+    static readonly List<Texture2D> inkMade = new List<Texture2D>();
+
+    // a 2048x2048 RGBA32 copy is 16 MB, so the previous shot's copies are released before the next
+    static void InkTrash()
+    {
+        for (int i = 0; i < inkMade.Count; i++)
+        {
+            try { UnityEngine.Object.Destroy(inkMade[i]); } catch { }
+        }
+        inkMade.Clear();
+    }
+
+    static Texture2D BlackOpaqueTex()
+    {
+        try
+        {
+            if (blackOpaque == null)
+            {
+                blackOpaque = new Texture2D(4, 4, TextureFormat.RGBA32, false);
+                var px = blackOpaque.GetPixels32();
+                for (int i = 0; i < px.Length; i++) px[i] = new Color32(0, 0, 0, 255);
+                blackOpaque.SetPixels32(px);
+                blackOpaque.Apply();
+                blackOpaque.name = "bhv_black_opaque";
+            }
+            return blackOpaque;
+        }
+        catch (Exception e) { Append("inkTex make black FAIL " + e.Message); return null; }
+    }
+
+    static string TexName(Texture t)
+    {
+        if (t == null) return "null";
+        string n = "";
+        try { n = t.name; } catch { }
+        if (n == null) n = "";
+        return n.Length == 0 ? "<empty>" : n;
+    }
+
+    static byte ToB(float v)
+    {
+        int i = (int)(v * 255f + 0.5f);
+        if (i < 0) i = 0;
+        if (i > 255) i = 255;
+        return (byte)i;
+    }
+
+    static bool IsInkSlot(string slot)
+    {
+        if (string.IsNullOrEmpty(slot)) return false;
+        string s = slot.ToLowerInvariant();
+        if (s.StartsWith("unity_")) return false;
+        if (s.Contains("texcoord")) return false;
+        if (s.Contains("lightmap")) return false;
+        if (s.Contains("shadowmask")) return false;
+        return s.Contains("texture") || s.Contains("_tex");
+    }
+
+    // RGBA32 copy: ink RGB + the source's own alpha. Null when the source cannot be read.
+    static Texture2D InkCopy(Texture2D src, float ir, float ig, float ib, string role)
+    {
+        try
+        {
+            int w = src.width;
+            int h = src.height;
+            if (w < 1 || h < 1) { Append("inkcopy " + role + " zero size"); return null; }
+            long cnt = (long)w * h;
+            if (cnt > 4194304L) { Append("inkcopy " + role + " too big " + w + "x" + h + " -> skip"); return null; }
+            var px = src.GetPixels32();
+            if (px == null) { Append("inkcopy " + role + " GetPixels32 null"); return null; }
+            if (px.Length != cnt) { Append("inkcopy " + role + " count " + px.Length + " != " + cnt); return null; }
+            byte br = ToB(ir), bg = ToB(ig), bb = ToB(ib);
+            for (int i = 0; i < px.Length; i++) px[i] = new Color32(br, bg, bb, px[i].a);
+            var tex = new Texture2D(w, h, TextureFormat.RGBA32, false);
+            tex.SetPixels32(px);
+            tex.Apply();
+            tex.name = "bhv_ink_" + role;
+            inkMade.Add(tex);
+            return tex;
+        }
+        catch (Exception e) { Append("inkcopy " + role + " unreadable: " + e.Message); return null; }
+    }
+
+    static void SetInkProps(Material m, string tag, string[] props, float ir, float ig, float ib, ref int set, ref int miss)
+    {
+        for (int i = 0; i < props.Length; i++)
+        {
+            string p = props[i];
+            try
+            {
+                if (!m.HasProperty(p)) { miss++; continue; }
+                Color old = m.GetColor(p);
+                Color nw = Merge(old, ir, ig, ib);
+                m.SetColor(p, nw);
+                Append("inkprop " + tag + " " + p + " old=" + C(old) + " -> " + C(nw));
+                set++;
+            }
+            catch (Exception e) { Append("inkprop " + tag + " " + p + " FAIL " + e.Message); miss++; }
+        }
+    }
+
+    static void ApplyInkTex(HumanCustom hc, Cmd c)
+    {
+        try
+        {
+            bool wantInk = c.inkTex == 1;
+            bool wantBlack = c.inkTexBlack == 1;
+            if (!wantInk && !wantBlack) { Append("inkTex off src=" + c.outName); return; }
+            int released = inkMade.Count;
+            InkTrash();
+            Append("inkTex trash released=" + released);
+            var hu = hc.Human;
+            if (hu == null) { Append("inkTex no Human src=" + c.outName); return; }
+            var face = hu.face;
+            if (face == null) { Append("inkTex no face src=" + c.outName); return; }
+            float br = (c.inkR ?? 75f) / 255f;
+            float bg = (c.inkG ?? 60f) / 255f;
+            float bb = (c.inkB ?? 60f) / 255f;
+            float lr = (c.lashInkR ?? 40f) / 255f;
+            float lg = (c.lashInkG ?? 11f) / 255f;
+            float lb = (c.lashInkB ?? 21f) / 255f;
+            Append("inkTex start src=" + c.outName
+                + " browInk=(" + F3(br) + "," + F3(bg) + "," + F3(bb) + ") rgb8=(" + ToB(br) + "," + ToB(bg) + "," + ToB(bb) + ")"
+                + " lashInk=(" + F3(lr) + "," + F3(lg) + "," + F3(lb) + ") rgb8=(" + ToB(lr) + "," + ToB(lg) + "," + ToB(lb) + ")"
+                + " inkTex=" + (wantInk ? 1 : 0) + " inkTexBlack=" + (wantBlack ? 1 : 0));
+            Texture black = null;
+            if (wantBlack)
+            {
+                black = FindBlackTexture(face);
+                string src = black == null ? "made" : "bundle";
+                if (black == null) black = BlackOpaqueTex();
+                Append("inkTex black source=" + src + " tex=" + TexName(black));
+            }
+            InkOne(face.rendEyebrow, "rendEyebrow", "brow", br, bg, bb, wantInk, black, BrowInkProps);
+            InkOne(face.rendEyelineUp, "rendEyelineUp", "lash", lr, lg, lb, wantInk, black, LashInkProps);
+            InkOne(face.rendEyelineDown, "rendEyelineDown", "lash", lr, lg, lb, wantInk, black, LashInkProps);
+            Append("inkTex done src=" + c.outName);
+        }
+        catch (Exception e) { Append("inkTex FAIL " + e.Message); }
+    }
+
+    static void InkOne(Renderer r, string tag, string role, float ir, float ig, float ib, bool wantInk, Texture black, string[] props)
+    {
+        Material m = MatOf(r, tag, "ink");
+        if (m == null) return;
+        string mn = "?";
+        try { mn = m.name; } catch { }
+        Append("inktex " + tag + " mat=" + mn + " role=" + role);
+        var names = m.GetTexturePropertyNames();
+        if (wantInk && names != null)
+        {
+            int slots = 0, sub = 0, keep = 0;
+            for (int i = 0; i < names.Length; i++)
+            {
+                string slot = names[i];
+                if (!IsInkSlot(slot)) continue;
+                Texture t = null;
+                try { t = m.GetTexture(slot); } catch { }
+                if (t == null) continue;
+                slots++;
+                string old = TexName(t);
+                Texture2D t2 = null;
+                try { t2 = t.TryCast<Texture2D>(); } catch { }
+                if (t2 == null) { Append("inktex " + tag + " " + slot + " old=" + old + " notTexture2D (" + TexTypeName(t) + ") -> keep bound"); keep++; continue; }
+                Texture2D made = InkCopy(t2, ir, ig, ib, role);
+                if (made != null)
+                {
+                    try
+                    {
+                        m.SetTexture(slot, made);
+                        int mid = 0;
+                        try { mid = made.GetInstanceID(); } catch { }
+                        Append("inktex " + tag + " " + slot + " old=" + old + " alpha=read size=" + made.width + "x" + made.height
+                            + " -> name=" + TexName(made) + " id=" + mid + " slot=" + slot + " APPLIED");
+                        sub++;
+                    }
+                    catch (Exception e) { Append("inktex " + tag + " " + slot + " SetTexture FAIL " + e.Message); keep++; }
+                }
+                else
+                {
+                    int set = 0, miss = 0;
+                    SetInkProps(m, tag, props, ir, ig, ib, ref set, ref miss);
+                    Append("inktex " + tag + " " + slot + " old=" + old + " alpha=unreadable -> keep bound, setProps=" + set + "/" + props.Length);
+                    keep++;
+                }
+            }
+            Append("inktex " + tag + " slots=" + slots + " substituted=" + sub + " kept=" + keep);
+        }
+        if (black != null && names != null)
+        {
+            int nb = 0;
+            for (int i = 0; i < names.Length; i++)
+            {
+                string slot = names[i];
+                if (!IsInkSlot(slot)) continue;
+                Texture t = null;
+                try { t = m.GetTexture(slot); } catch { }
+                if (t == null) continue;
+                string old = TexName(t);
+                try
+                {
+                    m.SetTexture(slot, black);
+                    Append("inktexblack " + tag + " " + slot + " " + old + " -> " + TexName(black));
+                    nb++;
+                }
+                catch (Exception e) { Append("inktexblack " + tag + " " + slot + " FAIL " + e.Message); }
+            }
+            Append("inktexblack " + tag + " rebound=" + nb);
+        }
+    }
+
+    // ---- MaterialPropertyBlock: a per-renderer block overrides the material at draw time and would
+    //      explain why every material-side write reads back correctly yet never changes the picture.
+    //      A block has no enumerator, so the candidate set is the material shader's own property names
+    //      (plus the known ink/makeup lists) and membership is tested with HasProperty(name). ----
+    static string[] MpbCandidates(Renderer r)
+    {
+        var list = new List<string>();
+        Material m = null;
+        try { if (r != null) m = r.sharedMaterial; } catch { }
+        if (m != null)
+        {
+            try
+            {
+                var sh = m.shader;
+                if (sh != null)
+                {
+                    int cnt = sh.GetPropertyCount();
+                    for (int i = 0; i < cnt; i++)
+                    {
+                        string nm = sh.GetPropertyName(i);
+                        if (!string.IsNullOrEmpty(nm) && !list.Contains(nm)) list.Add(nm);
+                    }
+                }
+            }
+            catch (Exception e) { Append("mpb shader props FAIL " + e.Message); }
+        }
+        for (int i = 0; i < MatProps.Length; i++) if (!list.Contains(MatProps[i])) list.Add(MatProps[i]);
+        for (int i = 0; i < BrowInkProps.Length; i++) if (!list.Contains(BrowInkProps[i])) list.Add(BrowInkProps[i]);
+        for (int i = 0; i < LashInkProps.Length; i++) if (!list.Contains(LashInkProps[i])) list.Add(LashInkProps[i]);
+        return list.ToArray();
+    }
+
+    static string MpbValue(MaterialPropertyBlock b, string p)
+    {
+        if (b.HasColor(p)) return C(b.GetColor(p)) + " color";
+        if (b.HasVector(p))
+        {
+            var v = b.GetVector(p);
+            return "(" + F3(v.x) + "," + F3(v.y) + "," + F3(v.z) + "," + F3(v.w) + ") vector";
+        }
+        if (b.HasFloat(p)) return F3(b.GetFloat(p)) + " float";
+        if (b.HasTexture(p)) return TexName(b.GetTexture(p)) + " texture";
+        if (b.HasMatrix(p)) return "matrix";
+        if (b.HasInt(p)) return b.GetInt(p) + " int";
+        return "present(unknownType)";
+    }
+
+    static void MpbOne(Renderer r, string tag)
+    {
+        if (r == null) { Append("mpb " + tag + " =null"); return; }
+        MaterialPropertyBlock b = null;
+        bool has = false;
+        try { has = r.HasPropertyBlock(); } catch { }
+        try { b = new MaterialPropertyBlock(); r.GetPropertyBlock(b); }
+        catch (Exception e) { Append("mpb " + tag + " GetPropertyBlock FAIL " + e.Message); return; }
+        bool empty = false;
+        try { empty = b.isEmpty; } catch (Exception e) { Append("mpb " + tag + " isEmpty FAIL " + e.Message); }
+        string mn = "?";
+        try { mn = r.sharedMaterial == null ? "null" : r.sharedMaterial.name; } catch { }
+        string[] cands = MpbCandidates(r);
+        int n = 0;
+        string s = "";
+        for (int i = 0; i < cands.Length; i++)
+        {
+            string p = cands[i];
+            try
+            {
+                if (!b.HasProperty(p)) continue;
+                s += p + "=" + MpbValue(b, p) + " ";
+                n++;
+            }
+            catch (Exception e) { s += p + "=err(" + e.Message + ") "; n++; }
+        }
+        Append("mpb " + tag + " mat=" + mn + " hasBlock=" + has + " isEmpty=" + empty
+            + " cands=" + cands.Length + " props=" + n + " " + s.Trim());
+    }
+
+    static void LogMpb(HumanCustom hc)
+    {
+        try
+        {
+            var hu = hc.Human;
+            if (hu == null) { Append("mpb no Human"); return; }
+            var face = hu.face;
+            if (face == null) { Append("mpb no face"); return; }
+            MatWalk(face, "mpb", delegate (Renderer r, string tag) { MpbOne(r, tag); });
+        }
+        catch (Exception e) { Append("mpb FAIL " + e.Message); }
+    }
+
+    static void ApplyInkMpb(HumanCustom hc, Cmd c)
+    {
+        try
+        {
+            if (c.inkMpb != 1) { Append("inkMpb off src=" + c.outName); return; }
+            var hu = hc.Human;
+            if (hu == null) { Append("inkMpb no Human src=" + c.outName); return; }
+            var face = hu.face;
+            if (face == null) { Append("inkMpb no face src=" + c.outName); return; }
+            float br = (c.inkR ?? 75f) / 255f;
+            float bg = (c.inkG ?? 60f) / 255f;
+            float bb = (c.inkB ?? 60f) / 255f;
+            float lr = (c.lashInkR ?? 40f) / 255f;
+            float lg = (c.lashInkG ?? 11f) / 255f;
+            float lb = (c.lashInkB ?? 21f) / 255f;
+            Append("inkMpb start src=" + c.outName
+                + " browInk=(" + F3(br) + "," + F3(bg) + "," + F3(bb) + ")"
+                + " lashInk=(" + F3(lr) + "," + F3(lg) + "," + F3(lb) + ")");
+            MpbWrite(face.rendEyebrow, "rendEyebrow", br, bg, bb);
+            MpbWrite(face.rendEyelineUp, "rendEyelineUp", lr, lg, lb);
+            MpbWrite(face.rendEyelineDown, "rendEyelineDown", lr, lg, lb);
+            Append("inkMpb done src=" + c.outName);
+        }
+        catch (Exception e) { Append("inkMpb FAIL " + e.Message); }
+    }
+
+    static void MpbWrite(Renderer r, string tag, float ir, float ig, float ib)
+    {
+        if (r == null) { Append("mpbwrite " + tag + " =null"); return; }
+        MaterialPropertyBlock b = null;
+        bool has = false;
+        try { has = r.HasPropertyBlock(); } catch { }
+        try { b = new MaterialPropertyBlock(); r.GetPropertyBlock(b); }
+        catch (Exception e) { Append("mpbwrite " + tag + " GetPropertyBlock FAIL " + e.Message); return; }
+        bool empty = false;
+        try { empty = b.isEmpty; } catch { }
+        string[] cands = MpbCandidates(r);
+        int present = 0, wrote = 0, other = 0;
+        for (int i = 0; i < cands.Length; i++)
+        {
+            string p = cands[i];
+            try
+            {
+                if (!b.HasProperty(p)) continue;
+                present++;
+                if (!b.HasColor(p))
+                {
+                    if (b.HasVector(p))
+                    {
+                        var v = b.GetVector(p);
+                        Color oldv = new Color(v.x, v.y, v.z, v.w);
+                        Color nwv = Merge(oldv, ir, ig, ib);
+                        b.SetVector(p, new Vector4(nwv.r, nwv.g, nwv.b, nwv.a));
+                        Append("mpbwrite " + tag + " " + p + " old=(" + F3(v.x) + "," + F3(v.y) + "," + F3(v.z) + "," + F3(v.w)
+                            + ") vector -> (" + F3(nwv.r) + "," + F3(nwv.g) + "," + F3(nwv.b) + "," + F3(nwv.a) + ")");
+                        wrote++;
+                        continue;
+                    }
+                    other++;
+                    continue;
+                }
+                Color old = b.GetColor(p);
+                Color nw = Merge(old, ir, ig, ib);
+                b.SetColor(p, nw);
+                Append("mpbwrite " + tag + " " + p + " old=" + C(old) + " -> " + C(nw));
+                wrote++;
+            }
+            catch (Exception e) { Append("mpbwrite " + tag + " " + p + " FAIL " + e.Message); }
+        }
+        if (wrote > 0)
+        {
+            try { r.SetPropertyBlock(b); }
+            catch (Exception e) { Append("mpbwrite " + tag + " SetPropertyBlock FAIL " + e.Message); }
+        }
+        Append("mpbwrite " + tag + " hasBlock=" + has + " isEmpty=" + empty + " present=" + present
+            + " wrote=" + wrote + " nonColour=" + other + (wrote > 0 ? " applied" : " nothingWritten"));
+    }
+
+    // ---- float properties: brow width/length and light influence, lash shadow/cutoff. A float cannot
+    //      change a colour directly, but _Ligjht_influence decides how much scene light tints the
+    //      decal, which would explain a warm readout that survives white colours and a black texture. ----
+    static readonly string[] FloatProps = { "_Ligjht_influence", "_BrowWidth", "_BrowLength", "_Shadow_power",
+                                            "_Dither", "_AlphaCutoff", "_Pipil_size", "_piple_size" };
+
+    static bool KnownFloat(string p)
+    {
+        for (int i = 0; i < FloatProps.Length; i++) if (FloatProps[i] == p) return true;
+        return false;
+    }
+
+    static void ApplyMatFloats(HumanCustom hc, Cmd c)
+    {
+        try
+        {
+            var hu = hc.Human;
+            if (hu == null) { Append("matFloats no Human src=" + c.outName); return; }
+            var face = hu.face;
+            if (face == null) { Append("matFloats no face src=" + c.outName); return; }
+            if (c.matFloatSets == null || c.matFloatSets.Count == 0)
+            { Append("matFloats none src=" + c.outName + " (no matFloats key)"); return; }
+            Append("matFloats start src=" + c.outName + " entries=" + c.matFloatSets.Count + " bad=" + c.matFloatBad);
+            int applied = 0, absent = 0;
+            MatWalk(face, "floats", delegate (Renderer r, string tag) { FloatSet(r, tag, c, ref applied, ref absent); });
+            Append("matFloats applied=" + applied + " absent=" + absent + " src=" + c.outName);
+        }
+        catch (Exception e) { Append("matFloats FAIL " + e.Message); }
+    }
+
+    static void FloatSet(Renderer r, string tag, Cmd c, ref int applied, ref int absent)
+    {
+        Material m = MatOf(r, tag, "floats");
+        if (m == null) { absent += FloatsInScope(c, TagBit(tag)); return; }
+        string mn = "?";
+        try { mn = m.name; } catch { }
+        for (int i = 0; i < c.matFloatSets.Count; i++)
+        {
+            var f = c.matFloatSets[i];
+            if (f.scope != 0 && (f.scope & TagBit(tag)) == 0) continue;
+            try
+            {
+                if (!m.HasProperty(f.name))
+                {
+                    Append("matfloat " + tag + " " + f.name + " ABSENT mat=" + mn);
+                    absent++;
+                    continue;
+                }
+                float old = m.GetFloat(f.name);
+                m.SetFloat(f.name, f.v);
+                Append("matfloat " + tag + " " + f.name + " old=" + F3(old) + " -> " + F3(f.v) + " APPLIED mat=" + mn);
+                applied++;
+            }
+            catch (Exception e) { Append("matfloat " + tag + " " + f.name + " FAIL " + e.Message); absent++; }
+        }
+    }
+
+    static int PropsInScope(Cmd c, int bit)
+    {
+        int n = 0;
+        if (c.matSets == null) return 0;
+        for (int i = 0; i < c.matSets.Count; i++)
+        {
+            int s = c.matSets[i].scope;
+            if (s == 0 || (s & bit) != 0) n++;
+        }
+        return n;
+    }
+
+    static int FloatsInScope(Cmd c, int bit)
+    {
+        int n = 0;
+        if (c.matFloatSets == null) return 0;
+        for (int i = 0; i < c.matFloatSets.Count; i++)
+        {
+            int s = c.matFloatSets[i].scope;
+            if (s == 0 || (s & bit) != 0) n++;
+        }
+        return n;
+    }
+
+    // proves which material got what: one line per renderer with the resolved scope
+    static void LogMatScope(Cmd c)
+    {
+        try
+        {
+            int tmask = c.tintMaskTag != 0 ? c.tintMaskTag : (c.tintMaskValue != 0 ? c.tintMaskValue : MaskAll);
+            bool tint = c.matWhite == 1 || Has3(c.matR, c.matG, c.matB);
+            Append("matScope src=" + c.outName
+                + " props=" + (c.matSets == null ? 0 : c.matSets.Count)
+                + " floats=" + (c.matFloatSets == null ? 0 : c.matFloatSets.Count)
+                + " tint=" + (tint ? 1 : 0) + "@" + MaskText(tmask)
+                + " faceTexBlack=" + (c.faceTexBlack == 1 ? 1 : 0) + "@" + MaskText(c.faceBlackMask != 0 ? c.faceBlackMask : MaskAll));
+            string[] names = { "Face", "Eyebrow", "EyelashUp", "EyelashDown", "Eyelid", "Eye" };
+            int[] bits = { BitFace, BitBrow, BitLashUp, BitLashDown, BitEyelid, BitEye };
+            for (int i = 0; i < names.Length; i++)
+            {
+                int wh = (tint && (tmask & bits[i]) != 0) ? 1 : 0;
+                Append("matscope " + names[i] + " props=" + PropsInScope(c, bits[i])
+                    + " floats=" + FloatsInScope(c, bits[i]) + " white=" + wh);
+            }
+        }
+        catch (Exception e) { Append("matScope FAIL " + e.Message); }
+    }
+
+    // ---- faceslots: which material each submesh group of the face mesh actually draws with.
+    //      The game replaces rendFace.sharedMaterials at runtime, so the authored order
+    //      (cm_m_face/cm_m_tango/cm_m_tooth/cf_m_hitomi_acs) is NOT what renders. Read-only. ----
+    static readonly string[] ArtSlots = { "_Main_texture", "_Create_jm_main_skin_head", "_Main_color_mask",
+                                          "_eyebrow_texture", "_Eyelash_up_texture", "_expressionmap",
+                                          "_Nose_texture", "_Lip_texture", "_Cheek_texture" };
+
+    static Mesh MeshOfRenderer(Renderer r)
+    {
+        if (r == null) return null;
+        try { var sk = r.TryCast<SkinnedMeshRenderer>(); if (sk != null) return sk.sharedMesh; } catch { }
+        try { var mf = r.GetComponent<MeshFilter>(); if (mf != null) return mf.sharedMesh; } catch { }
+        return null;
+    }
+
+    static void LogFaceSlots(HumanCustom hc)
+    {
+        try
+        {
+            var hu = hc.Human;
+            if (hu == null) { Append("faceslot no Human"); return; }
+            var face = hu.face;
+            if (face == null) { Append("faceslot no face"); return; }
+            var r = face.rendFace;
+            if (r == null) { Append("faceslot rendFace=null"); return; }
+            string cls = "Renderer";
+            try { if (r.TryCast<SkinnedMeshRenderer>() != null) cls = "SkinnedMeshRenderer"; }
+            catch { }
+            if (cls == "Renderer") { try { if (r.GetComponent<MeshFilter>() != null) cls = "MeshRenderer+MeshFilter"; } catch { } }
+            Material[] mats = null;
+            try { mats = r.sharedMaterials; }
+            catch (Exception e) { Append("faceslot sharedMaterials FAIL " + e.Message); }
+            Mesh mesh = MeshOfRenderer(r);
+            int sub = -1;
+            if (mesh != null) { try { sub = mesh.subMeshCount; } catch { } }
+            int len = mats == null ? -1 : mats.Length;
+            Append("faceslot rendFace cls=" + cls + " materials=" + len + " subMeshes=" + sub);
+            for (int i = 0; i < (mats == null ? 0 : mats.Length); i++)
+            {
+                Material m = mats[i];
+                string mn = "null", shn = "-";
+                if (m != null)
+                {
+                    try { mn = m.name; } catch { }
+                    try { shn = m.shader != null ? m.shader.name : "null"; } catch { }
+                }
+                long tris = -1;
+                if (mesh != null && sub > 0 && i < sub)
+                {
+                    try { tris = (long)mesh.GetIndexCount(i) / 3L; }
+                    catch { try { tris = mesh.GetTriangles(i).Length / 3; } catch { } }
+                }
+                string s = "";
+                if (m != null)
+                {
+                    for (int k = 0; k < ArtSlots.Length; k++)
+                    {
+                        string slot = ArtSlots[k];
+                        bool has = false;
+                        try { has = m.HasProperty(slot); } catch { }
+                        if (!has) { s += slot + "=- "; continue; }
+                        Texture t = null;
+                        try { t = m.GetTexture(slot); } catch { }
+                        s += slot + "=" + TexName(t) + " ";
+                    }
+                }
+                Append("faceslot i=" + i + " mat=" + mn + " shader=" + shn
+                    + " tris=" + (tris < 0 ? "?" : tris.ToString(CultureInfo.InvariantCulture)) + " " + s.Trim());
+            }
+        }
+        catch (Exception e) { Append("faceslot FAIL " + e.Message); }
+    }
+
+    // ---- head-level reload: the last untouched call. Real interop overloads bound here:
+    //      Human.ReloadHead() -> Void ReloadHead(), HumanFace.Update() -> Void Update(),
+    //      Human.Reload() -> Void Reload() (there is also Reload(ref ReloadParameter)).
+    //      Before/after skin-texture summaries prove whether the runtime face texture was rebuilt. ----
+    static string ObjDesc(object o)
+    {
+        if (o == null) return "null";
+        string t = "?";
+        try { t = o.GetType().FullName; } catch { }
+        string id = "";
+        try
+        {
+            var uo = o as UnityEngine.Object;
+            if (uo != null) id = "#" + uo.GetInstanceID();
+        }
+        catch { }
+        return t + id;
+    }
+
+    static Texture SkinTex(HumanFace face)
+    {
+        Material m = MatOf(face.rendFace, "rendFace", "reloadtex");
+        if (m == null) return null;
+        try { return m.HasProperty("_Create_jm_main_skin_head") ? m.GetTexture("_Create_jm_main_skin_head") : null; }
+        catch { return null; }
+    }
+
+    static void ReloadTexLine(HumanFace face, string when)
+    {
+        try { TexSummary(SkinTex(face), when, "_Create_jm_main_skin_head", "reloadtex"); }
+        catch (Exception e) { Append("reloadtex " + when + " FAIL " + e.Message); }
+    }
+
+    // the three head-level calls, used by both orders; prefix keeps each order's log separable
+    static void HeadReloadBlock(Human hu, HumanFace face, string prefix, string src)
+    {
+        Append(prefix + " start src=" + src + " human=" + ObjDesc(hu) + " face=" + ObjDesc(face));
+        ReloadTexLine(face, "before");
+        try { hu.ReloadHead(); Append(prefix + " a Human.ReloadHead ok on " + ObjDesc(hu)); }
+        catch (Exception e) { Append(prefix + " a FAIL Human.ReloadHead " + e.Message); }
+        try { face.Update(); Append(prefix + " b HumanFace.Update ok on " + ObjDesc(face)); }
+        catch (Exception e) { Append(prefix + " b FAIL HumanFace.Update " + e.Message); }
+        try { hu.Reload(); Append(prefix + " c Human.Reload ok on " + ObjDesc(hu)); }
+        catch (Exception e) { Append(prefix + " c FAIL Human.Reload " + e.Message); }
+        ReloadTexLine(face, "after");
+    }
+
+    // reloadHead: rebuild AFTER our writes, which throws those writes away (v29 finding)
+    static void ApplyReloadHead(HumanCustom hc, Cmd c)
+    {
+        try
+        {
+            if (c.reloadHead != 1) { Append("reloadHead off src=" + c.outName); return; }
+            var hu = hc.Human;
+            if (hu == null) { Append("reloadHead no Human src=" + c.outName); return; }
+            var face = hu.face;
+            if (face == null) { Append("reloadHead no face src=" + c.outName); return; }
+            HeadReloadBlock(hu, face, "reloadHead", c.outName);
+            Append("reloadHead done src=" + c.outName);
+        }
+        catch (Exception e) { Append("reloadHead FAIL " + e.Message); }
+    }
+
+    // reloadFirst: rebuild BEFORE ApplyMakeup, so the data writes land on the rebuilt state
+    static void ApplyReloadFirst(HumanCustom hc, Cmd c)
+    {
+        try
+        {
+            if (c.reloadFirst != 1) { Append("reloadFirst off src=" + c.outName); return; }
+            var hu = hc.Human;
+            if (hu == null) { Append("reloadFirst no Human src=" + c.outName); return; }
+            var face = hu.face;
+            if (face == null) { Append("reloadFirst no face src=" + c.outName); return; }
+            HeadReloadBlock(hu, face, "reloadFirst", c.outName);
+            Append("reloadFirst done -> makeup will now write on the rebuilt state src=" + c.outName);
+        }
+        catch (Exception e) { Append("reloadFirst FAIL " + e.Message); }
+    }
+
+    // ---- hold: what the Human actually still holds at shot time, so "our write survived" is proven
+    //      instead of assumed (the rebuild discards in-memory writes, so this is the ground truth) ----
+    static void LogHold(HumanCustom hc, Cmd c)
+    {
+        try
+        {
+            var hu = hc.Human;
+            if (hu == null) { Append("holdeyebrow no Human src=" + c.outName); return; }
+            var f = hu.fileFace;
+            if (f == null) { Append("holdeyebrow no fileFace src=" + c.outName); return; }
+            Append("holdeyebrow src=" + c.outName
+                + " eyebrowId=" + f.eyebrowId + " w=" + F3(f.eyebrowWidth) + " h=" + F3(f.eyebrowHeight)
+                + " eyebrowColor=" + C(f.eyebrowColor) + " eyebrowColor2=" + C(f.eyebrowColor2)
+                + " eyelineUpId=" + f.eyelineUpId + " eyelineDownId=" + f.eyelineDownId
+                + " eyelineColor=" + C(f.eyelineColor) + " eyelineColor2=" + C(f.eyelineColor2) + " eyelineColor3=" + C(f.eyelineColor3)
+                + " eyelidColor=" + C(f.eyelidColor) + " detailColor=" + C(f.detailColor) + " detailPower=" + F3(f.detailPower)
+                + " whiteId=" + f.whiteId + " whiteBase=" + C(f.whiteBaseColor) + " whiteSub=" + C(f.whiteSubColor));
+            var pupils = f.pupil;
+            if (pupils == null) { Append("holdeyebrow pupil=null src=" + c.outName); return; }
+            for (int i = 0; i < pupils.Length; i++)
+            {
+                var p = pupils[i];
+                if (p == null) { Append("holdeyebrow pupil[" + i + "]=null src=" + c.outName); continue; }
+                Append("holdeyebrow pupil[" + i + "] src=" + c.outName
+                    + " id=" + p.id + " overId=" + p.overId
+                    + " base=" + C(p.baseColor) + " sub=" + C(p.subColor)
+                    + " eye01=" + C(p.eye01Color) + " eye02=" + C(p.eye02Color) + " eye03=" + C(p.eye03Color)
+                    + " pupil01=" + C(p.pupil01Color) + " pupil02=" + C(p.pupil02Color) + " pupil03=" + C(p.pupil03Color));
+            }
+        }
+        catch (Exception e) { Append("holdeyebrow FAIL " + e.Message); }
+    }
+
+    // ---- skinAlpha: the two face masks are bound as RenderTextures by the game (round91: TryCast to
+    //      Texture2D failed), so the write path is blit-based: RT -> temp Texture2D (RGBA32) -> edit
+    //      alpha -> blit temp back into the SAME RT object. A Texture2D, when it really is one, is
+    //      written in place without any readability pre-check. Grammar unchanged:
+    //      keep | 0 | 1 | 0|x0,y0,x1,y1 | 1:x0,y0,x1,y1 (rect in texture pixels, y=bottom). ----
+    static readonly string[] SkinAlphaSlots = { "_Create_jm_main_skin_head", "_expressionmap" };
+
+    static double MeanA(Color32[] px)
+    {
+        if (px == null || px.Length == 0) return -1;
+        long n = 0;
+        int stepn = px.Length > 65536 ? px.Length / 65536 : 1;
+        for (int i = 0; i < px.Length; i += stepn) { n += px[i].a; }
+        return (double)n / ((px.Length + stepn - 1) / stepn) / 255.0;
+    }
+
+    // real class probe: TryCast is an il2cpp type check, so this is a measured type, not a guess
+    static string TexTypeName(Texture t)
+    {
+        if (t == null) return "null";
+        string known = "Texture";
+        try { if (t.TryCast<RenderTexture>() != null) known = "RenderTexture"; } catch { }
+        if (known == "Texture") { try { if (t.TryCast<Texture2D>() != null) known = "Texture2D"; } catch { } }
+        if (known == "Texture") { try { if (t.TryCast<CustomRenderTexture>() != null) known = "CustomRenderTexture"; } catch { } }
+        return known;
+    }
+
+    // copy a RenderTexture into a CPU-side Texture2D so alpha can be edited (shared by sampling and writing)
+    // GPU readback of a RenderTexture into a CPU Texture2D. ReadPixels from the active RT is tried
+    // first because Graphics.CopyTexture silently produced stale pixels on round92 (it requires
+    // format-compatible pairs and does not throw when the pair is unusable).
+    // every RtRead allocates a READ-ONLY copy; they used to be leaked one per call, so a long run
+    // kept adding 4-16 MB native textures. All of them are freed at the end of each shot stage.
+    static readonly List<Texture2D> RtAlloc = new List<Texture2D>();
+
+    static void RtRelease()
+    {
+        int n = RtAlloc.Count;
+        if (n == 0) return;
+        int freed = 0;
+        for (int i = 0; i < n; i++)
+        {
+            try { if (RtAlloc[i] != null) { UnityEngine.Object.Destroy(RtAlloc[i]); freed++; } } catch { }
+        }
+        RtAlloc.Clear();
+        Append("rtfree allocs=" + n + " freed=" + freed);
+    }
+
+    static Texture2D RtRead(RenderTexture rt, out string err, out string how)
+    {
+        err = null;
+        how = "none";
+        int w = 0, h = 0;
+        try { w = rt.width; h = rt.height; } catch (Exception e) { err = "size: " + e.Message; return null; }
+        if (w < 1 || h < 1) { err = "zeroSize"; return null; }
+        Texture2D tmp = null;
+        try { tmp = new Texture2D(w, h, TextureFormat.RGBA32, false); }
+        catch (Exception e) { err = "new Texture2D: " + e.Message; return null; }
+        try { RtAlloc.Add(tmp); } catch { }
+        RenderTexture prev = null;
+        try { prev = RenderTexture.active; } catch { }
+        string e1 = null, e2 = null;
+        try
+        {
+            RenderTexture.active = rt;
+            tmp.ReadPixels(new Rect(0, 0, w, h), 0, 0);
+            tmp.Apply(false, false);
+            how = "readpixels";
+        }
+        catch (Exception e) { e1 = e.Message; }
+        try { RenderTexture.active = prev; } catch { }   // also restore to null, never leave ours bound
+        if (how == "none")
+        {
+            try { Graphics.CopyTexture(rt, 0, 0, tmp, 0, 0); how = "copytexture"; }
+            catch (Exception e) { e2 = e.Message; }
+        }
+        if (how == "none") { err = "ReadPixels: " + e1 + " / CopyTexture: " + e2; return null; }
+        return tmp;
+    }
+
+    static Texture2D RtRead(RenderTexture rt, out string err)
+    {
+        string how;
+        return RtRead(rt, out err, out how);
+    }
+
+    // skinRGB=r,g,b or r,g,b:x0,y0,x1,y1 (0..1 floats, rect in texture pixels)
+    static void ParseSkinRgb(Cmd c, string raw)
+    {
+        string v = Unquote(raw);
+        if (v == null) v = "";
+        v = v.Trim();
+        if (v.Length == 0 || string.Equals(v, "none", StringComparison.OrdinalIgnoreCase)) { c.skinR = null; return; }
+        int col = v.IndexOf(':');
+        string rgb = col < 0 ? v : v.Substring(0, col).Trim();
+        string[] parts = rgb.Split(',');
+        if (parts.Length != 3)
+        { Append("skinRGB bad value '" + v + "' (want r,g,b or r,g,b:x0,y0,x1,y1)"); c.skinR = null; return; }
+        float r, g, b;
+        if (!float.TryParse(parts[0].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out r)
+            || !float.TryParse(parts[1].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out g)
+            || !float.TryParse(parts[2].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out b))
+        { Append("skinRGB bad colour '" + v + "'"); c.skinR = null; return; }
+        c.skinR = r < 0f ? 0f : (r > 1f ? 1f : r);
+        c.skinG = g < 0f ? 0f : (g > 1f ? 1f : g);
+        c.skinB = b < 0f ? 0f : (b > 1f ? 1f : b);
+        if (col < 0) { c.skinRgbRect = null; return; }
+        string[] rc = v.Substring(col + 1).Split(',');
+        if (rc.Length != 4) { Append("skinRGB bad rect '" + v + "' (want r,g,b:x0,y0,x1,y1)"); c.skinR = null; return; }
+        int[] rr = new int[4];
+        for (int i = 0; i < 4; i++)
+        {
+            if (!int.TryParse(rc[i].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out rr[i]))
+            { Append("skinRGB bad rect number '" + rc[i] + "' in '" + v + "'"); c.skinR = null; return; }
+        }
+        c.skinRgbRect = rr;
+    }
+
+    static bool SkinAnyMode(Cmd c)
+    {
+        return c.skinAlpha >= 0 || c.skinR.HasValue || c.skinPaint == 1 || c.skinMulR.HasValue || c.skinGainR.HasValue;
+    }
+
+    static void ParseSkinAlpha(Cmd c, string raw)
+    {
+        string v = Unquote(raw);
+        if (v == null) v = "";
+        v = v.Trim();
+        if (v.Length == 0 || string.Equals(v, "keep", StringComparison.OrdinalIgnoreCase)) { c.skinAlpha = -1; return; }
+        int col = v.IndexOf(':');
+        string val = col < 0 ? v : v.Substring(0, col).Trim();
+        int n;
+        if (!int.TryParse(val, NumberStyles.Integer, CultureInfo.InvariantCulture, out n) || (n != 0 && n != 1))
+        { Append("skinAlpha bad value '" + v + "' (want keep|0|1|0:x0,y0,x1,y1|1:x0,y0,x1,y1)"); c.skinAlpha = -1; return; }
+        c.skinAlpha = n;
+        if (col < 0) { c.skinAlphaRect = null; return; }
+        string[] rc = v.Substring(col + 1).Split(',');
+        if (rc.Length != 4) { Append("skinAlpha bad rect '" + v + "' (want 0|1:x0,y0,x1,y1)"); c.skinAlpha = -1; return; }
+        int[] r = new int[4];
+        for (int i = 0; i < 4; i++)
+        {
+            if (!int.TryParse(rc[i].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out r[i]))
+            { Append("skinAlpha bad rect number '" + rc[i] + "' in '" + v + "'"); c.skinAlpha = -1; return; }
+        }
+        c.skinAlphaRect = r;
+    }
+
+    // write the alpha byte over a whole image or one rectangle; returns the region actually touched
+    // shares the region maths between the alpha, rgb and paint writers
+    static void RegionOf(int[] rect, int w, int h, out int x0, out int y0, out int x1, out int y1, out string text)
+    {
+        x0 = 0; y0 = 0; x1 = w; y1 = h;
+        if (rect == null) { text = "whole"; return; }
+        x0 = rect[0] < 0 ? 0 : (rect[0] > w ? w : rect[0]);
+        y0 = rect[1] < 0 ? 0 : (rect[1] > h ? h : rect[1]);
+        x1 = rect[2] < 0 ? 0 : (rect[2] > w ? w : rect[2]);
+        y1 = rect[3] < 0 ? 0 : (rect[3] > h ? h : rect[3]);
+        if (x1 < x0) x1 = x0;
+        if (y1 < y0) y1 = y0;
+        text = "rect=" + x0 + "," + y0 + "," + x1 + "," + y1;
+    }
+
+    static int WriteAlphaRegion(Color32[] px, int w, int[] rect, int value, out string region)
+    {
+        if (px == null || px.Length == 0 || w < 1) { region = "noPixels"; return 0; }
+        int h = px.Length / w;
+        int x0, y0, x1, y1;
+        RegionOf(rect, w, h, out x0, out y0, out x1, out y1, out region);
+        byte av = (byte)(value == 0 ? 0 : 255);
+        int written = 0;
+        for (int y = y0; y < y1; y++)
+        {
+            int rowBase = y * w;
+            for (int x = x0; x < x1; x++)
+            {
+                int i = rowBase + x;
+                if (i < 0 || i >= px.Length) continue;
+                Color32 cc = px[i];
+                cc.a = av;
+                px[i] = cc;
+                written++;
+            }
+        }
+        return written;
+    }
+
+    static byte ToByte(float v)
+    {
+        if (v <= 0f) return 0;
+        if (v >= 1f) return 255;
+        return (byte)(v * 255f + 0.5f);
+    }
+
+    static void MeanRGB(Color32[] px, int w, int x0, int y0, int x1, int y1, out double mr, out double mg, out double mb)
+    {
+        long n = 0;
+        double sr = 0, sg = 0, sb = 0;
+        mr = mg = mb = -1;
+        if (px == null || w < 1) return;
+        int h = px.Length / w;
+        x0 = x0 < 0 ? 0 : (x0 > w ? w : x0);
+        x1 = x1 < 0 ? 0 : (x1 > w ? w : x1);
+        y0 = y0 < 0 ? 0 : (y0 > h ? h : y0);
+        y1 = y1 < 0 ? 0 : (y1 > h ? h : y1);
+        for (int y = y0; y < y1; y++)
+        {
+            int rowBase = y * w;
+            for (int x = x0; x < x1; x++)
+            {
+                int i = rowBase + x;
+                if (i < 0 || i >= px.Length) continue;
+                Color32 c = px[i];
+                sr += c.r; sg += c.g; sb += c.b;
+                n++;
+            }
+        }
+        if (n == 0) return;
+        mr = sr / n / 255.0; mg = sg / n / 255.0; mb = sb / n / 255.0;
+    }
+
+    static string Px3(Color32 c) { return "(" + F3(c.r / 255.0) + "," + F3(c.g / 255.0) + "," + F3(c.b / 255.0) + "," + F3(c.a / 255.0) + ")"; }
+
+    // write a flat colour over the RT, keeping ALPHA intact (alpha carries the mask, RGB the art)
+    // GetTexture by name, by lower-case name, then by property id; logs which spelling resolved
+    static Texture ResolveTex(Material m, string slot, string phase, out string how)
+    {
+        how = "name";
+        Texture t = null;
+        try { t = m.GetTexture(slot); }
+        catch (Exception e) { Append("skinmodes " + phase + " slot=" + slot + " GetTexture(name) FAIL " + e.Message); }
+        if (t != null) return t;
+        string lower = slot.ToLowerInvariant();
+        if (lower != slot)
+        {
+            try { t = m.GetTexture(lower); } catch { }
+            if (t != null) { how = "lower=" + lower; return t; }
+        }
+        try
+        {
+            int pid = Shader.PropertyToID(slot);
+            if (pid != 0)
+            {
+                t = m.GetTexture(pid);
+                if (t != null) { how = "id=" + pid; return t; }
+            }
+        }
+        catch { }
+        how = "none";
+        return null;
+    }
+
+    static bool SkinWriteTex2D(Texture2D t, string slot, int value, int[] rect, string phase)
+    {
+        int id = 0, w = 0, h = 0;
+        try { id = t.GetInstanceID(); w = t.width; h = t.height; } catch { }
+        Color32[] px = null;
+        try { px = t.GetPixels32(); }
+        catch (Exception e)
+        { Append("skinalpha " + phase + " slot=" + slot + " id=" + id + " GetPixels32 FAIL " + e.Message); return false; }
+        if (px == null || px.Length == 0) { Append("skinalpha " + phase + " slot=" + slot + " noPixels"); return false; }
+        double beforeA = MeanA(px);
+        string region;
+        int written = WriteAlphaRegion(px, w, rect, value, out region);
+        try { t.SetPixels32(px); t.Apply(false, false); }
+        catch (Exception e)
+        { Append("skinalpha " + phase + " slot=" + slot + " SetPixels32/Apply FAIL " + e.Message); return false; }
+        double afterA = -1;
+        try { afterA = MeanA(t.GetPixels32()); } catch { afterA = MeanA(px); }
+        Append("skinalpha " + phase + " slot=" + slot + " id=" + id + " size=" + w + "x" + h
+            + " before=(meanA=" + F3(beforeA) + ") after=(meanA=" + F3(afterA) + ")"
+            + " value=" + value + " written=" + written + " " + region + " applied");
+        return true;
+    }
+
+    static bool SkinRgbRt(RenderTexture rt, string slot, Cmd c, string phase)
+    {
+        int id = 0, w = 0, h = 0;
+        string fmt = "?";
+        try { id = rt.GetInstanceID(); w = rt.width; h = rt.height; fmt = rt.format.ToString(); } catch { }
+        if (w < 1 || h < 1) { Append("skinrgb " + phase + " slot=" + slot + " rt zeroSize"); return false; }
+        string rerr, rhow;
+        Texture2D cur = RtRead(rt, out rerr, out rhow);
+        if (cur == null) { Append("skinrgb " + phase + " slot=" + slot + " rt readback FAIL " + rerr); return false; }
+        Color32[] px = null;
+        try { px = cur.GetPixels32(); }
+        catch (Exception e) { Append("skinrgb " + phase + " slot=" + slot + " GetPixels32 FAIL " + e.Message); return false; }
+        if (px == null || px.Length == 0) { Append("skinrgb " + phase + " slot=" + slot + " noPixels"); return false; }
+        h = px.Length / w;
+        int x0, y0, x1, y1;
+        string region;
+        RegionOf(c.skinRgbRect, w, h, out x0, out y0, out x1, out y1, out region);
+        double bmr, bmg, bmb;
+        MeanRGB(px, w, x0, y0, x1, y1, out bmr, out bmg, out bmb);
+        byte cr = ToByte(c.skinR.Value), cg = ToByte(c.skinG.Value), cb = ToByte(c.skinB.Value);
+        int vx = (x0 + x1) / 2, vy = (y0 + y1) / 2, vi = vy * w + vx;
+        Color32 vB = (vi >= 0 && vi < px.Length) ? px[vi] : new Color32();
+        int written = 0;
+        for (int y = y0; y < y1; y++)
+        {
+            int rowBase = y * w;
+            for (int x = x0; x < x1; x++)
+            {
+                int i = rowBase + x;
+                if (i < 0 || i >= px.Length) continue;
+                Color32 cc = px[i];
+                cc.r = cr; cc.g = cg; cc.b = cb;
+                px[i] = cc;
+                written++;
+            }
+        }
+        try { cur.SetPixels32(px); cur.Apply(false, false); }
+        catch (Exception e) { Append("skinrgb " + phase + " slot=" + slot + " SetPixels32 FAIL " + e.Message); return false; }
+        string whow = "none";
+        try { Graphics.CopyTexture(cur, 0, 0, rt, 0, 0); whow = "copytexture"; }
+        catch (Exception e1)
+        {
+            try { Graphics.Blit(cur, rt); whow = "blit"; }
+            catch (Exception e2) { Append("skinrgb " + phase + " slot=" + slot + " write BACK FAIL copytexture: " + e1.Message + " / blit: " + e2.Message); return false; }
+        }
+        double amr = -1, amg = -1, amb = -1;
+        Color32 vA = new Color32();
+        try
+        {
+            string cerr;
+            Texture2D chk = RtRead(rt, out cerr);
+            if (chk != null)
+            {
+                Color32[] cp = chk.GetPixels32();
+                MeanRGB(cp, w, x0, y0, x1, y1, out amr, out amg, out amb);
+                if (cp != null && vi >= 0 && vi < cp.Length) vA = cp[vi];
+            }
+        }
+        catch { }
+        bool stuck = Math.Abs(vA.r - cr) <= 2 && Math.Abs(vA.g - cg) <= 2 && Math.Abs(vA.b - cb) <= 2;
+        Append("skinrgb " + phase + " slot=" + slot + " id=" + id + " size=" + w + "x" + h + " fmt=RT:" + fmt
+            + " color=(" + F3(c.skinR.Value) + "," + F3(c.skinG.Value) + "," + F3(c.skinB.Value) + ")"
+            + " before=(" + F3(bmr) + "," + F3(bmg) + "," + F3(bmb) + ")"
+            + " after=(" + F3(amr) + "," + F3(amg) + "," + F3(amb) + ")"
+            + " verifyPx=(" + vx + "," + vy + ") bB=" + Px3(vB) + " aA=" + Px3(vA)
+            + " written=" + written + " " + region + " read=" + rhow + " write=" + whow
+            + " stuck=" + (stuck ? "1" : "0"));
+        return true;
+    }
+
+    // paint the source face art into the RT: blit the bundle texture into a temp RT at the target
+    // size (which also rescales it), read it back, restore the target alpha, then CopyTexture back
+    static int IdOf(Texture t)
+    {
+        int id = 0;
+        if (t == null) return 0;
+        try { id = t.GetInstanceID(); } catch { }
+        return id;
+    }
+
+    static Material[] MatsOf(Renderer r)
+    {
+        if (r == null) return new Material[0];
+        try { var ms = r.sharedMaterials; if (ms != null) return ms; } catch { }
+        return new Material[0];
+    }
+
+    // every face drawable, so a texture can be found on any of their materials
+    static Renderer[] FaceRenderers(HumanFace face)
+    {
+        var list = new List<Renderer>(12);
+        try { if (face.rendFace != null) list.Add(face.rendFace); } catch { }
+        try { if (face.rendEyebrow != null) list.Add(face.rendEyebrow); } catch { }
+        try { if (face.rendEyelineUp != null) list.Add(face.rendEyelineUp); } catch { }
+        try { if (face.rendEyelineDown != null) list.Add(face.rendEyelineDown); } catch { }
+        try { if (face.rendEyelid != null) list.Add(face.rendEyelid); } catch { }
+        try
+        {
+            var eye = face.rendEye;
+            if (eye != null) for (int i = 0; i < eye.Length; i++) if (eye[i] != null) list.Add(eye[i]);
+        }
+        catch { }
+        try { if (face.rendTongueFace != null) list.Add(face.rendTongueFace); } catch { }
+        try { if (face.rendTooth != null) list.Add(face.rendTooth); } catch { }
+        try { if (face.rendDoubleTooth != null) list.Add(face.rendDoubleTooth); } catch { }
+        return list.ToArray();
+    }
+
+    // first texture named exactly <name> among every loaded Texture2D; count is the scan size
+    static Texture FindTexByName(string name, out string how, out int count)
+    {
+        how = "none";
+        count = 0;
+        try
+        {
+            var arr = Resources.FindObjectsOfTypeAll(Il2CppInterop.Runtime.Il2CppType.Of<Texture2D>());
+            if (arr == null) return null;
+            count = arr.Length;
+            for (int i = 0; i < arr.Length; i++)
+            {
+                var o = arr[i];
+                if (o == null) continue;
+                var t2 = o.TryCast<Texture2D>();
+                if (t2 == null) continue;
+                string n = null;
+                try { n = t2.name; } catch { }
+                if (n == name) { how = "resources"; return t2; }
+            }
+        }
+        catch (Exception e) { Append("skinpaint Resources scan FAIL " + e.Message); }
+        return null;
+    }
+
+    // first material among the given renderers that declares <prop> and binds a non-identity texture
+    static Texture PickMatTex(Renderer[] rs, string prop, int dstId, string phase)
+    {
+        for (int i = 0; i < rs.Length; i++)
+        {
+            Material[] mats = MatsOf(rs[i]);
+            for (int j = 0; j < mats.Length; j++)
+            {
+                Material mm = mats[j];
+                if (mm == null) continue;
+                bool has = false;
+                try { has = mm.HasProperty(prop); } catch { }
+                if (!has) continue;
+                Texture t = null;
+                try { t = mm.GetTexture(prop); } catch { }
+                if (t == null) continue;
+                if (IdOf(t) == dstId)
+                { Append("skinpaint " + phase + " src==dst skipped by=" + prop + " renderer[" + i + "] slot[" + j + "] id=" + dstId); continue; }
+                return t;
+            }
+        }
+        return null;
+    }
+
+    // paint the source face art into the RT: blit the bundle texture into a temp RT at the target
+    // size (which also rescales it), read it back, restore the target alpha, then CopyTexture back.
+    // Source resolution order: forced skinPaintSrc, then _Main_texture on rendFace mat[0], then
+    // _Main_texture on any other face renderer material, then a Texture2D named cf_t_head.
+    static float ClampMul(float f)
+    {
+        if (f < 0f) return 0f;
+        if (f > 4f) return 4f;
+        return f;
+    }
+
+    // skinMul=r,g,b or r,g,b:x0,y0,x1,y1 (per-channel factors, 0..4)
+    // skinRestore=0|1|2 or capture|restore|none
+    static int ParseRestoreMode(string raw)
+    {
+        string v = (Unquote(raw) ?? "").Trim();
+        if (v.Length == 0) return 0;
+        if (string.Equals(v, "none", StringComparison.OrdinalIgnoreCase)) return 0;
+        if (string.Equals(v, "capture", StringComparison.OrdinalIgnoreCase)) return 1;
+        if (string.Equals(v, "restore", StringComparison.OrdinalIgnoreCase)) return 2;
+        int n;
+        if (int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out n)) return n < 0 ? 0 : (n > 2 ? 2 : n);
+        Append("skinRestore bad value '" + v + "' (want 0|1|2|capture|restore)");
+        return 0;
+    }
+
+    static void ParseSkinMul(Cmd c, string raw)
+    {
+        string v = Unquote(raw);
+        if (v == null) v = "";
+        v = v.Trim();
+        if (v.Length == 0 || string.Equals(v, "none", StringComparison.OrdinalIgnoreCase))
+        { c.skinMulR = null; c.skinMulRect = null; return; }
+        int col = v.IndexOf(':');
+        string rgb = col < 0 ? v : v.Substring(0, col).Trim();
+        string[] parts = rgb.Split(',');
+        if (parts.Length != 3)
+        { Append("skinMul bad value '" + v + "' (want r,g,b or r,g,b:x0,y0,x1,y1)"); c.skinMulR = null; return; }
+        float r, g, b;
+        if (!float.TryParse(parts[0].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out r)
+            || !float.TryParse(parts[1].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out g)
+            || !float.TryParse(parts[2].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out b))
+        { Append("skinMul bad factor '" + v + "'"); c.skinMulR = null; return; }
+        c.skinMulR = ClampMul(r);
+        c.skinMulG = ClampMul(g);
+        c.skinMulB = ClampMul(b);
+        if (col < 0) { c.skinMulRect = null; return; }
+        string[] rc = v.Substring(col + 1).Split(',');
+        if (rc.Length != 4) { Append("skinMul bad rect '" + v + "' (want r,g,b:x0,y0,x1,y1)"); c.skinMulR = null; return; }
+        int[] rr = new int[4];
+        for (int i = 0; i < 4; i++)
+        {
+            if (!int.TryParse(rc[i].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out rr[i]))
+            { Append("skinMul bad rect number '" + rc[i] + "' in '" + v + "'"); c.skinMulR = null; return; }
+        }
+        c.skinMulRect = rr;
+    }
+
+    // skinGain=r,g,b or r,g,b:x0,y0,x1,y1: pure per-pixel integer multiply, no shader, no blit
+    // ---- eyeCol: colour writes on the LIVE eye materials (the game clones them and swaps the
+    //      shader to lif_main_acs, so bundle-side colour edits never reach them) ----
+    // ---- colour/float property sets shared by eyeCol and lashCol ----
+    class EyeSet
+    {
+        public string prop;
+        public float r, g, b, a;
+        public bool hasA;
+    }
+
+    class TexSet
+    {
+        public string prop;
+        public string path;
+    }
+
+    class LashFloat
+    {
+        public string prop;
+        public float v;
+    }
+
+    static float Clamp01(float f)
+    {
+        if (f < 0f) return 0f;
+        if (f > 1f) return 1f;
+        return f;
+    }
+
+    // <tag>=_Prop=r,g,b[,a]  or  _P1=1,0,0,_P2=0,0,1 (also ; separated);
+    // repeated keys <tag>1/<tag>2/... all feed the same list
+    static void ParseColSets(List<EyeSet> list, string raw, string tag)
+    {
+        string v = Unquote(raw);
+        if (v == null) v = "";
+        v = v.Replace(';', ',').Trim();
+        if (v.Length == 0) return;
+        string[] tok = v.Split(',');
+        EyeSet curSet = null;
+        List<float> nums = null;
+        for (int i = 0; i < tok.Length; i++)
+        {
+            string t = tok[i].Trim();
+            if (t.Length == 0) continue;
+            int eq = t.IndexOf('=');
+            if (eq > 0)
+            {
+                if (curSet != null) AddColSet(list, curSet, nums, tag);
+                curSet = new EyeSet();
+                curSet.prop = t.Substring(0, eq).Trim();
+                curSet.a = 1f;
+                nums = new List<float>(4);
+                string first = t.Substring(eq + 1).Trim();
+                if (first.Length > 0)
+                {
+                    float f0;
+                    if (float.TryParse(first, NumberStyles.Float, CultureInfo.InvariantCulture, out f0)) nums.Add(f0);
+                    else Append(tag + " bad number '" + first + "'");
+                }
+                continue;
+            }
+            float fn;
+            if (float.TryParse(t, NumberStyles.Float, CultureInfo.InvariantCulture, out fn))
+            {
+                if (nums == null) nums = new List<float>(4);
+                nums.Add(fn);
+            }
+            else Append(tag + " bad token '" + t + "'");
+        }
+        if (curSet != null) AddColSet(list, curSet, nums, tag);
+    }
+
+    static void AddColSet(List<EyeSet> list, EyeSet s, List<float> nums, string tag)
+    {
+        if (s == null || s.prop == null || s.prop.Length == 0) { Append(tag + " bad value (empty property)"); return; }
+        if (nums == null || nums.Count < 3)
+        { Append(tag + " bad value prop=" + s.prop + " (want r,g,b[,a])"); return; }
+        s.r = Clamp01(nums[0]);
+        s.g = Clamp01(nums[1]);
+        s.b = Clamp01(nums[2]);
+        if (nums.Count >= 4) { s.a = Clamp01(nums[3]); s.hasA = true; }
+        else { s.a = 1f; s.hasA = false; }
+        list.Add(s);
+    }
+
+    // <tag>=_Prop=v  or  _P1=0.5;_P2=0.2 (also comma separated); repeated keys all accumulate
+    // lashTex=_Prop=<png>;_Prop2=<png2> (repeatable, ; separated only so paths keep their commas)
+    static void ParseTexSets(List<TexSet> list, string raw, string tag)
+    {
+        string v = Unquote(raw);
+        if (v == null) v = "";
+        v = v.Trim();
+        if (v.Length == 0) return;
+        string[] tok = v.Split(';');
+        for (int i = 0; i < tok.Length; i++)
+        {
+            string t = tok[i].Trim();
+            if (t.Length == 0) continue;
+            int eq = t.IndexOf('=');
+            if (eq <= 0) { Append(tag + " bad value '" + t + "' (want prop=<png>)"); continue; }
+            string pn = t.Substring(0, eq).Trim();
+            string ps = t.Substring(eq + 1).Trim().Trim('"');
+            if (pn.Length == 0 || ps.Length == 0) { Append(tag + " bad value '" + t + "' (want prop=<png>)"); continue; }
+            var ts = new TexSet();
+            ts.prop = pn;
+            ts.path = ps;
+            list.Add(ts);
+        }
+    }
+
+    static void ParseFloatSets(List<LashFloat> list, string raw, string tag)
+    {
+        string v = Unquote(raw);
+        if (v == null) v = "";
+        v = v.Replace(';', ',').Trim();
+        if (v.Length == 0) return;
+        string[] tok = v.Split(',');
+        for (int i = 0; i < tok.Length; i++)
+        {
+            string t = tok[i].Trim();
+            if (t.Length == 0) continue;
+            int eq = t.IndexOf('=');
+            if (eq <= 0) { Append(tag + " bad value '" + t + "' (want prop=v)"); continue; }
+            string pn = t.Substring(0, eq).Trim();
+            string vs = t.Substring(eq + 1).Trim();
+            float fv;
+            if (pn.Length == 0 || !float.TryParse(vs, NumberStyles.Float, CultureInfo.InvariantCulture, out fv))
+            { Append(tag + " bad value '" + t + "' (want prop=v)"); continue; }
+            var fs = new LashFloat();
+            fs.prop = pn;
+            fs.v = fv;
+            list.Add(fs);
+        }
+    }
+
+    // hair/body share the eye shader family: never let an eye colour land on them
+    static bool IsHairMat(Material m)
+    {
+        if (m == null) return false;
+        if (NameHas(MatName(m), "hair", "kami")) return true;
+        return NameHas(ShaderName(m), "hair", null);
+    }
+
+    static void ApplyEyeCol(HumanCustom hc, Cmd c, string phase)
+    {
+        try
+        {
+            if (c.eyeCols == null || c.eyeCols.Count == 0) return;
+            var hu = hc.Human;
+            if (hu == null) { Append("eyecol " + phase + " no Human"); return; }
+            var face = hu.face;
+            if (face == null) { Append("eyecol " + phase + " no face"); return; }
+            UnityEngine.Object[] objs = null;
+            try { objs = Resources.FindObjectsOfTypeAll(Il2CppInterop.Runtime.Il2CppType.Of<SkinnedMeshRenderer>()); }
+            catch (Exception e) { Append("eyecol " + phase + " scan FAIL " + e.Message); return; }
+            if (objs == null) { Append("eyecol " + phase + " scan null"); return; }
+            string scope = (c.eyeColScope == null || c.eyeColScope.Length == 0) ? "hitomi" : c.eyeColScope;
+            var seen = new HashSet<int>();
+            int sets = 0, matsHit = 0, miss = 0, rends = 0, targets = 0, skipped = 0;
+            for (int i = 0; i < objs.Length; i++)
+            {
+                var o = objs[i];
+                if (o == null) continue;
+                SkinnedMeshRenderer smr = null;
+                try { smr = o.TryCast<SkinnedMeshRenderer>(); } catch { }
+                if (smr == null) continue;
+                string rn = null;
+                try { rn = smr.name; } catch { }
+                bool nameOk;
+                if (scope == "all") nameOk = true;
+                else if (scope == "eyes") nameOk = NameHas(rn, "hitomi", "eye");
+                else nameOk = NameHas(rn, "hitomi", null);
+                if (!nameOk) { skipped++; continue; }
+                if (string.IsNullOrEmpty(rn)) rn = "<empty>";
+                Material[] ms = MatsOf(smr);
+                bool anyHere = false;
+                for (int j = 0; j < ms.Length; j++)
+                {
+                    Material mm = ms[j];
+                    if (mm == null) continue;
+                    if (IsHairMat(mm)) { skipped++; continue; }
+                    int mid = IdOfMat(mm);
+                    if (!seen.Add(mid)) continue;
+                    anyHere = true;
+                    matsHit++;
+                    targets++;
+                    Append("eyecol target rend=" + rn + " mat=" + MatName(mm) + " id=" + mid
+                        + " shader=" + ShaderName(mm) + " scope=" + scope);
+                    for (int k = 0; k < c.eyeCols.Count; k++)
+                    {
+                        EyeSet s = c.eyeCols[k];
+                        bool has = false;
+                        try { has = mm.HasProperty(s.prop); } catch { }
+                        if (!has) { Append("eyecol missing prop=" + s.prop + " mat=" + MatName(mm)); miss++; continue; }
+                        Color b4 = new Color(-1f, -1f, -1f, -1f);
+                        try { b4 = mm.GetColor(s.prop); } catch { }
+                        float av = s.hasA ? s.a : b4.a;
+                        Color na = new Color(s.r, s.g, s.b, av);
+                        try { mm.SetColor(s.prop, na); }
+                        catch (Exception e) { Append("eyecol set FAIL prop=" + s.prop + " id=" + mid + " " + e.Message); continue; }
+                        Color af = new Color(-1f, -1f, -1f, -1f);
+                        try { af = mm.GetColor(s.prop); } catch { }
+                        Append("eyecol prop=" + s.prop + " rend=" + rn
+                            + " before=(" + F3(b4.r) + "," + F3(b4.g) + "," + F3(b4.b) + "," + F3(b4.a) + ")"
+                            + " after=(" + F3(af.r) + "," + F3(af.g) + "," + F3(af.b) + "," + F3(af.a) + ")"
+                            + " id=" + mid + " mat=" + MatName(mm) + " phase=" + phase);
+                        sets++;
+                    }
+                }
+                if (anyHere) rends++;
+            }
+            Append("eyecol targets=" + targets + " skipped=" + skipped + " set=" + sets + " mats=" + matsHit
+                + " missing=" + miss + " rends=" + rends + " scope=" + scope
+                + " phase=" + phase + " src=" + c.outName);
+        }
+        catch (Exception e) { Append("eyecol " + phase + " FAIL " + e.Message); }
+    }
+
+    // ---- lashCol / lashFloat: writes on the LIVE lash materials. The live slots hold
+    //      cf_eyelash_up_02 / cf_eyelash_dw_06, which are not in our bundle, so bundle-side
+    //      recolouring never reaches them. Target: renderer names containing "eyeline". ----
+    // ---- PNG binding, shared by lashTex and faceTex ----
+    static readonly Dictionary<string, Texture2D> LashTexCache = new Dictionary<string, Texture2D>();
+    static readonly Dictionary<string, Texture2D> FaceTexCache = new Dictionary<string, Texture2D>();
+
+    // one texture per path, reused for the rest of the session; a command that no longer
+    // references a path destroys its texture so nothing accumulates across shots
+    static void PruneTexCache(Dictionary<string, Texture2D> cache, List<TexSet> sets, string tag)
+    {
+        var keep = new HashSet<string>();
+        for (int i = 0; i < sets.Count; i++) if (sets[i].path != null) keep.Add(sets[i].path);
+        var stale = new List<string>();
+        foreach (var kv in cache) if (!keep.Contains(kv.Key)) stale.Add(kv.Key);
+        for (int i = 0; i < stale.Count; i++)
+        {
+            Texture2D dead;
+            if (cache.TryGetValue(stale[i], out dead) && dead != null)
+            { try { UnityEngine.Object.Destroy(dead); } catch { } }
+            cache.Remove(stale[i]);
+            Append(tag + " prune png=" + stale[i]);
+        }
+    }
+
+    static Texture2D LoadPngTex(Dictionary<string, Texture2D> cache, string path, out string err)
+    {
+        err = null;
+        if (path == null || path.Length == 0) { err = "empty path"; return null; }
+        Texture2D cached;
+        if (cache.TryGetValue(path, out cached) && cached != null)
+        {
+            try { if (cached.width > 1 && cached.height > 1) return cached; } catch { }
+        }
+        try
+        {
+            if (!File.Exists(path)) { err = "no such file"; return null; }
+            byte[] raw = File.ReadAllBytes(path);
+            if (raw == null || raw.Length == 0) { err = "empty file"; return null; }
+            Texture2D tex = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+            bool ok = false;
+            try { ok = ImageConversion.LoadImage(tex, raw); }
+            catch (Exception e) { err = "LoadImage threw: " + e.Message; return null; }
+            if (!ok) { err = "LoadImage returned false bytes=" + raw.Length; return null; }
+            if (tex.width < 1 || tex.height < 1) { err = "decoded size " + tex.width + "x" + tex.height; return null; }
+            try { tex.wrapMode = TextureWrapMode.Clamp; } catch { }
+            try { tex.filterMode = FilterMode.Bilinear; } catch { }
+            try { tex.name = "png_" + Path.GetFileNameWithoutExtension(path); } catch { }
+            cache[path] = tex;
+            return tex;
+        }
+        catch (Exception e) { err = e.Message; return null; }
+    }
+
+    // the face patch lives in this RenderTexture; a texture bind is what can knock it out
+    const string RtSlot = "_Create_jm_main_skin_head";
+
+    static Texture PickRtSlot(Material mm)
+    {
+        try
+        {
+            if (mm == null) return null;
+            if (!mm.HasProperty(RtSlot)) return null;
+            return mm.GetTexture(RtSlot);
+        }
+        catch { return null; }
+    }
+
+    static void LogRtSlot(Material mm, string tag, string phase, string when)
+    {
+        string mn = MatName(mm);
+        int mid = IdOfMat(mm);
+        bool has = false;
+        try { has = mm.HasProperty(RtSlot); } catch { }
+        if (!has) { Append(tag + " rtcheck " + when + " prop=" + RtSlot + " absent mat=" + mn + " matId=" + mid + " phase=" + phase); return; }
+        Texture t = null;
+        try { t = mm.GetTexture(RtSlot); } catch { }
+        string on = "<null>";
+        string ty = "null";
+        int tid = 0, isRt = 0;
+        if (t != null)
+        {
+            try { on = t.name; if (string.IsNullOrEmpty(on)) on = "<empty>"; } catch { }
+            tid = IdOf(t);
+            try
+            {
+                if (t.TryCast<RenderTexture>() != null) { ty = "RenderTexture"; isRt = 1; }
+                else if (t.TryCast<Texture2D>() != null) ty = "Texture2D";
+                else ty = "Texture";
+            }
+            catch { }
+        }
+        Append(tag + " rtcheck " + when + " prop=" + RtSlot + " obj=" + on + " type=" + ty
+            + " id=" + tid + " isRT=" + isRt + " mat=" + mn + " matId=" + mid + " phase=" + phase);
+    }
+
+    // every shader property as a string, so a write can be diffed against the whole material
+    // state; reading it all is the only way to see what a SetColor/SetTexture disturbed
+    static void SnapMat(Material mm, Dictionary<string, string> snap)
+    {
+        try
+        {
+            Shader sh = mm.shader;
+            if (sh == null) return;
+            int cnt = sh.GetPropertyCount();
+            for (int i = 0; i < cnt; i++)
+            {
+                string pn = null;
+                UnityEngine.Rendering.ShaderPropertyType pt = UnityEngine.Rendering.ShaderPropertyType.Float;
+                try { pn = sh.GetPropertyName(i); pt = sh.GetPropertyType(i); } catch { continue; }
+                if (pn == null || pn.Length == 0) continue;
+                snap[pn] = PropText(mm, pn, pt);
+            }
+        }
+        catch (Exception e) { Append("matdiff snapshot FAIL " + e.Message); }
+    }
+
+    static string PropText(Material mm, string pn, UnityEngine.Rendering.ShaderPropertyType pt)
+    {
+        try
+        {
+            if (pt == UnityEngine.Rendering.ShaderPropertyType.Texture)
+            {
+                Texture t = mm.GetTexture(pn);
+                if (t == null) return "tex:<null>";
+                string tn = null;
+                try { tn = t.name; } catch { }
+                if (string.IsNullOrEmpty(tn)) tn = "<empty>";
+                return "tex:" + tn + "#" + IdOf(t);
+            }
+            if (pt == UnityEngine.Rendering.ShaderPropertyType.Color)
+            {
+                Color cc = mm.GetColor(pn);
+                return "rgba(" + F3(cc.r) + "," + F3(cc.g) + "," + F3(cc.b) + "," + F3(cc.a) + ")";
+            }
+            if (pt == UnityEngine.Rendering.ShaderPropertyType.Vector)
+            {
+                Vector4 vv = mm.GetVector(pn);
+                return "v(" + F3(vv.x) + "," + F3(vv.y) + "," + F3(vv.z) + "," + F3(vv.w) + ")";
+            }
+            return "f(" + F3(mm.GetFloat(pn)) + ")";
+        }
+        catch (Exception e) { return "err:" + e.Message; }
+    }
+
+    // logs EVERY property whose value moved, not just the ones we set: a SetColor that also
+    // rebinds a texture or flips a keyword shows up here
+    static void DiffMat(Material mm, Dictionary<string, string> snap, string tag)
+    {
+        try
+        {
+            if (snap == null || snap.Count == 0) return;
+            Shader sh = mm.shader;
+            string mn = MatName(mm);
+            int mid = IdOfMat(mm);
+            int changed = 0, total = 0;
+            for (int i = 0; i < sh.GetPropertyCount(); i++)
+            {
+                string pn = null;
+                UnityEngine.Rendering.ShaderPropertyType pt = UnityEngine.Rendering.ShaderPropertyType.Float;
+                try { pn = sh.GetPropertyName(i); pt = sh.GetPropertyType(i); } catch { continue; }
+                if (pn == null || pn.Length == 0) continue;
+                string before;
+                if (!snap.TryGetValue(pn, out before)) continue;
+                total++;
+                string after = PropText(mm, pn, pt);
+                if (after == before) continue;
+                changed++;
+                Append(tag + "diff prop=" + pn + " type=" + pt.ToString() + " before=" + before
+                    + " after=" + after + " mat=" + mn + " id=" + mid + " idx=" + i);
+            }
+            Append(tag + "diff changed=" + changed + " of=" + total + " mat=" + mn + " id=" + mid);
+        }
+        catch (Exception e) { Append(tag + "diff FAIL " + e.Message); }
+    }
+
+    // ---- the one implementation both lash* and face* go through ----
+    static void ApplyPropSets(string targetTag, List<Renderer> rends, Cmd c, string phase, string scopeNote,
+        string colTag, List<EyeSet> cols, string fltTag, List<LashFloat> flts,
+        string texTag, List<TexSet> texs, Dictionary<string, Texture2D> texCache)
+    {
+        bool wantCol = cols != null && cols.Count > 0;
+        bool wantFlt = flts != null && flts.Count > 0;
+        bool wantTex = texs != null && texs.Count > 0;
+        if (!wantCol && !wantFlt && !wantTex) return;
+        if (wantTex) PruneTexCache(texCache, texs, texTag);
+        try
+        {
+            var mats = new List<Material>(4);
+            var matRend = new List<string>(4);
+            var seen = new HashSet<int>();
+            for (int i = 0; i < rends.Count; i++)
+            {
+                if (rends[i] == null) continue;
+                string rn = null;
+                try { rn = rends[i].name; } catch { }
+                if (string.IsNullOrEmpty(rn)) rn = "<empty>";
+                Material[] ms = MatsOf(rends[i]);
+                for (int j = 0; j < ms.Length; j++)
+                {
+                    Material mm = ms[j];
+                    if (mm == null) continue;
+                    int mid = IdOfMat(mm);
+                    if (!seen.Add(mid)) continue;
+                    mats.Add(mm);
+                    matRend.Add(rn);
+                }
+            }
+            Append(targetTag + " target src=ref rends=" + rends.Count + " mats=" + mats.Count
+                + " scope=" + scopeNote + " phase=" + phase + " out=" + c.outName);
+
+            int cTargets = 0, cSets = 0, cMiss = 0, fTargets = 0, fSets = 0, fMiss = 0;
+            int tTargets = 0, tSets = 0, tMiss = 0, tFail = 0;
+            for (int mi = 0; mi < mats.Count; mi++)
+            {
+                Material mm = mats[mi];
+                string rn = matRend[mi];
+                int mid = IdOfMat(mm);
+                bool head = true;
+                var snap = new Dictionary<string, string>();
+                SnapMat(mm, snap);
+                Texture rtKeep = PickRtSlot(mm);
+                if (wantTex) LogRtSlot(mm, targetTag, phase, "before");
+                if (wantCol)
+                {
+                    cTargets++;
+                    head = false;
+                    Append(colTag + " target rend=" + rn + " mat=" + MatName(mm) + " id=" + mid
+                        + " shader=" + ShaderName(mm) + " phase=" + phase);
+                    for (int k = 0; k < cols.Count; k++)
+                    {
+                        EyeSet s = cols[k];
+                        bool has = false;
+                        try { has = mm.HasProperty(s.prop); } catch { }
+                        if (!has) { Append(colTag + " missing prop=" + s.prop + " mat=" + MatName(mm)); cMiss++; continue; }
+                        Color b4 = new Color(-1f, -1f, -1f, -1f);
+                        try { b4 = mm.GetColor(s.prop); } catch { }
+                        float av = s.hasA ? s.a : b4.a;
+                        Color na = new Color(s.r, s.g, s.b, av);
+                        try { mm.SetColor(s.prop, na); }
+                        catch (Exception e) { Append(colTag + " set FAIL prop=" + s.prop + " id=" + mid + " " + e.Message); continue; }
+                        Color af = new Color(-1f, -1f, -1f, -1f);
+                        try { af = mm.GetColor(s.prop); } catch { }
+                        Append(colTag + " prop=" + s.prop
+                            + " before=(" + F3(b4.r) + "," + F3(b4.g) + "," + F3(b4.b) + "," + F3(b4.a) + ")"
+                            + " after=(" + F3(af.r) + "," + F3(af.g) + "," + F3(af.b) + "," + F3(af.a) + ")"
+                            + " id=" + mid + " mat=" + MatName(mm) + " phase=" + phase);
+                        cSets++;
+                    }
+                }
+                if (wantFlt)
+                {
+                    fTargets++;
+                    if (head)
+                    {
+                        head = false;
+                        Append(fltTag + " target rend=" + rn + " mat=" + MatName(mm) + " id=" + mid
+                            + " shader=" + ShaderName(mm) + " phase=" + phase);
+                    }
+                    for (int k = 0; k < flts.Count; k++)
+                    {
+                        LashFloat s = flts[k];
+                        bool has = false;
+                        try { has = mm.HasProperty(s.prop); } catch { }
+                        if (!has) { Append(fltTag + " missing prop=" + s.prop + " mat=" + MatName(mm)); fMiss++; continue; }
+                        float b4 = 0f;
+                        try { b4 = mm.GetFloat(s.prop); } catch { }
+                        try { mm.SetFloat(s.prop, s.v); }
+                        catch (Exception e) { Append(fltTag + " set FAIL prop=" + s.prop + " id=" + mid + " " + e.Message); continue; }
+                        float af = 0f;
+                        try { af = mm.GetFloat(s.prop); } catch { }
+                        Append(fltTag + " prop=" + s.prop + " before=" + F3(b4) + " after=" + F3(af)
+                            + " id=" + mid + " mat=" + MatName(mm) + " phase=" + phase);
+                        fSets++;
+                    }
+                }
+                if (wantTex)
+                {
+                    tTargets++;
+                    if (head)
+                    {
+                        head = false;
+                        Append(texTag + " target rend=" + rn + " mat=" + MatName(mm) + " id=" + mid
+                            + " shader=" + ShaderName(mm) + " phase=" + phase);
+                    }
+                    for (int k = 0; k < texs.Count; k++)
+                    {
+                        TexSet s = texs[k];
+                        bool has = false;
+                        try { has = mm.HasProperty(s.prop); } catch { }
+                        if (!has) { Append(texTag + " missing prop=" + s.prop + " mat=" + MatName(mm)); tMiss++; continue; }
+                        string prevName = "<null>";
+                        try
+                        {
+                            Texture pv = mm.GetTexture(s.prop);
+                            if (pv != null) { prevName = pv.name; if (string.IsNullOrEmpty(prevName)) prevName = "<empty>"; }
+                        }
+                        catch { }
+                        string terr;
+                        Texture2D nt = LoadPngTex(texCache, s.path, out terr);
+                        if (nt == null)
+                        { Append(texTag + " FAIL prop=" + s.prop + " png=" + s.path + " " + terr); tFail++; continue; }
+                        bool ok = false;
+                        try { mm.SetTexture(s.prop, nt); ok = true; }
+                        catch (Exception e) { Append(texTag + " FAIL prop=" + s.prop + " png=" + s.path + " " + e.Message); tFail++; continue; }
+                        string afterName = "<null>";
+                        try
+                        {
+                            Texture av = mm.GetTexture(s.prop);
+                            if (av != null) { afterName = av.name; if (string.IsNullOrEmpty(afterName)) afterName = "<empty>"; }
+                        }
+                        catch { }
+                        int fw2 = 0, fh2 = 0;
+                        try
+                        {
+                            if (mm.HasProperty("_Main_texture"))
+                            {
+                                Texture ft2 = mm.GetTexture("_Main_texture");
+                                if (ft2 != null) { fw2 = ft2.width; fh2 = ft2.height; }
+                            }
+                        }
+                        catch { }
+                        if (fw2 > 0 && (nt.width != fw2 || nt.height != fh2))
+                            Append(texTag + " sizewarn prop=" + s.prop + " tex=" + nt.width + "x" + nt.height
+                                + " face=" + fw2 + "x" + fh2 + " -> overlay is stretched over the whole face UV"
+                                + " (neutral filler needed outside the target region) mat=" + MatName(mm));
+                        string objName = null;
+                        try { objName = nt.name; } catch { }
+                        if (string.IsNullOrEmpty(objName)) objName = "<empty>";
+                        Append(texTag + " prop=" + s.prop + " png=" + s.path + " size=" + nt.width + "x" + nt.height
+                            + " obj=" + objName + " id=" + IdOf(nt) + " mat=" + MatName(mm)
+                            + " before=" + prevName + " after=" + afterName + " ok=" + ok);
+                        tSets++;
+                    }
+                }
+                DiffMat(mm, snap, targetTag);
+                if (wantTex)
+                {
+                    LogRtSlot(mm, targetTag, phase, "after");
+                    Texture nowRt = PickRtSlot(mm);
+                    if (rtKeep != null && IdOf(nowRt) != IdOf(rtKeep))
+                    {
+                        bool back = false;
+                        try { mm.SetTexture(RtSlot, rtKeep); back = true; }
+                        catch (Exception e) { Append(targetTag + " rtrestore FAIL " + e.Message); }
+                        string kn = "<null>";
+                        try { kn = rtKeep.name; if (string.IsNullOrEmpty(kn)) kn = "<empty>"; } catch { }
+                        Append(targetTag + " rtrestore prop=" + RtSlot + " to=" + kn + " id=" + IdOf(rtKeep)
+                            + " ok=" + back + " mat=" + MatName(mm) + " matId=" + IdOfMat(mm) + " phase=" + phase);
+                        LogRtSlot(mm, targetTag, phase, "restored");
+                    }
+                }
+            }
+            if (wantCol)
+                Append(colTag + " targets=" + cTargets + " set=" + cSets + " missing=" + cMiss
+                    + " rends=" + rends.Count + " phase=" + phase + " src=" + c.outName);
+            if (wantFlt)
+                Append(fltTag + " targets=" + fTargets + " set=" + fSets + " missing=" + fMiss
+                    + " rends=" + rends.Count + " phase=" + phase + " src=" + c.outName);
+            if (wantTex)
+                Append(texTag + " set=" + tSets + " mats=" + tTargets + " missing=" + tMiss + " failed=" + tFail
+                    + " rends=" + rends.Count + " phase=" + phase + " src=" + c.outName);
+        }
+        catch (Exception e) { Append(colTag + " " + phase + " FAIL " + e.Message); }
+    }
+
+    // lash: the live lash renderers the plugin already holds; a name scan only if those are null
+    static void ApplyLashProps(HumanCustom hc, Cmd c, string phase)
+    {
+        bool wantCol = c.lashCols != null && c.lashCols.Count > 0;
+        bool wantFlt = c.lashFloats != null && c.lashFloats.Count > 0;
+        bool wantTex = c.lashTexs != null && c.lashTexs.Count > 0;
+        if (!wantCol && !wantFlt && !wantTex) return;
+        try
+        {
+            var hu = hc.Human;
+            if (hu == null) { Append("lashcol " + phase + " no Human"); return; }
+            var face = hu.face;
+            if (face == null) { Append("lashcol " + phase + " no face"); return; }
+            var rends = new List<Renderer>(4);
+            try { if (face.rendEyelineUp != null) rends.Add(face.rendEyelineUp); } catch { }
+            try { if (face.rendEyelineDown != null) rends.Add(face.rendEyelineDown); } catch { }
+            string how = "ref";
+            if (rends.Count == 0)
+            {
+                how = "scan";
+                UnityEngine.Object[] objs = null;
+                try { objs = Resources.FindObjectsOfTypeAll(Il2CppInterop.Runtime.Il2CppType.Of<SkinnedMeshRenderer>()); }
+                catch (Exception e) { Append("lashcol " + phase + " scan FAIL " + e.Message); }
+                if (objs != null)
+                {
+                    for (int i = 0; i < objs.Length; i++)
+                    {
+                        var o = objs[i];
+                        if (o == null) continue;
+                        SkinnedMeshRenderer s2 = null;
+                        try { s2 = o.TryCast<SkinnedMeshRenderer>(); } catch { }
+                        if (s2 == null) continue;
+                        string n2 = null;
+                        try { n2 = s2.name; } catch { }
+                        if (!NameHas(n2, "eyeline", "lash")) continue;
+                        rends.Add(s2);
+                    }
+                }
+            }
+            ApplyPropSets("lash", rends, c, phase, how,
+                "lashcol", c.lashCols, "lashfloat", c.lashFloats, "lashtex", c.lashTexs, LashTexCache);
+        }
+        catch (Exception e) { Append("lashcol " + phase + " FAIL " + e.Message); }
+    }
+
+    // face: rendFace for scope=face, every face drawable for scope=all
+    static void ApplyFaceProps(HumanCustom hc, Cmd c, string phase)
+    {
+        bool wantCol = c.faceCols != null && c.faceCols.Count > 0;
+        bool wantFlt = c.faceFloats != null && c.faceFloats.Count > 0;
+        bool wantTex = c.faceTexs != null && c.faceTexs.Count > 0;
+        if (!wantCol && !wantFlt && !wantTex) return;
+        try
+        {
+            var hu = hc.Human;
+            if (hu == null) { Append("facecol " + phase + " no Human"); return; }
+            var face = hu.face;
+            if (face == null) { Append("facecol " + phase + " no face"); return; }
+            string scope = (c.faceColScope == null || c.faceColScope.Length == 0) ? "face" : c.faceColScope;
+            var rends = new List<Renderer>(12);
+            if (scope == "all")
+            {
+                Renderer[] all = FaceRenderers(face);
+                for (int i = 0; i < all.Length; i++) if (all[i] != null) rends.Add(all[i]);
+            }
+            else
+            {
+                try { if (face.rendFace != null) rends.Add(face.rendFace); } catch { }
+            }
+            ApplyPropSets("face", rends, c, phase, scope,
+                "facecol", c.faceCols, "facefloat", c.faceFloats, "facetex", c.faceTexs, FaceTexCache);
+        }
+        catch (Exception e) { Append("facecol " + phase + " FAIL " + e.Message); }
+    }
+
+    // ---- facedump: every property the face material exposes, with its type. Nothing filtered:
+    //      the point is to pick from the real list instead of guessing among hundreds.
+    static void DumpFaceProps(Material mm, string rendName, int slot)
+    {
+        string mn = MatName(mm), sn = ShaderName(mm);
+        int mid = IdOfMat(mm);
+        Shader sh = null;
+        int cnt = 0;
+        try { sh = mm.shader; if (sh != null) cnt = sh.GetPropertyCount(); } catch { }
+        Append("facedump mat=" + mn + " shader=" + sn + " rend=" + rendName + " slot=" + slot
+            + " id=" + mid + " props=" + cnt);
+        for (int i = 0; i < cnt; i++)
+        {
+            string pn = null;
+            UnityEngine.Rendering.ShaderPropertyType pt = UnityEngine.Rendering.ShaderPropertyType.Float;
+            try { pn = sh.GetPropertyName(i); pt = sh.GetPropertyType(i); } catch { continue; }
+            if (pn == null) continue;
+            string tn = pt.ToString();
+            if (pt == UnityEngine.Rendering.ShaderPropertyType.Texture)
+            {
+                Texture t = null;
+                try { t = mm.GetTexture(pn); } catch { }
+                if (t == null)
+                {
+                    Append("facedump prop=" + pn + " type=" + tn + " tex=<null> tid=0 size=0x0 fmt=- isRT=0"
+                        + " mat=" + mn + " id=" + mid + " idx=" + i);
+                    continue;
+                }
+                string on = null;
+                try { on = t.name; } catch { }
+                if (string.IsNullOrEmpty(on)) on = "<empty>";
+                int tw = 0, th = 0;
+                try { tw = t.width; th = t.height; } catch { }
+                string tf = "?";
+                int isRt = 0;
+                try
+                {
+                    RenderTexture rt = t.TryCast<RenderTexture>();
+                    if (rt != null) { isRt = 1; tf = rt.format.ToString(); }
+                    else
+                    {
+                        Texture2D t2 = t.TryCast<Texture2D>();
+                        if (t2 != null) tf = t2.format.ToString();
+                    }
+                }
+                catch { }
+                Append("facedump prop=" + pn + " type=" + tn + " tex=" + on + " tid=" + IdOf(t)
+                    + " size=" + tw + "x" + th + " fmt=" + tf + " isRT=" + isRt + " obj=" + TexTypeName(t)
+                    + " mat=" + mn + " id=" + mid + " idx=" + i);
+            }
+            else if (pt == UnityEngine.Rendering.ShaderPropertyType.Color)
+            {
+                Color cc;
+                try { cc = mm.GetColor(pn); } catch { continue; }
+                Append("facedump prop=" + pn + " type=" + tn + " rgba=(" + F3(cc.r) + "," + F3(cc.g) + "," + F3(cc.b) + "," + F3(cc.a) + ")"
+                    + " mat=" + mn + " id=" + mid + " idx=" + i);
+            }
+            else if (pt == UnityEngine.Rendering.ShaderPropertyType.Vector)
+            {
+                Vector4 vv;
+                try { vv = mm.GetVector(pn); } catch { continue; }
+                Append("facedump prop=" + pn + " type=" + tn + " v=(" + F3(vv.x) + "," + F3(vv.y) + "," + F3(vv.z) + "," + F3(vv.w) + ")"
+                    + " mat=" + mn + " id=" + mid + " idx=" + i);
+            }
+            else
+            {
+                float fv;
+                try { fv = mm.GetFloat(pn); } catch { continue; }
+                Append("facedump prop=" + pn + " type=" + tn + " v=" + F3(fv) + " mat=" + mn + " id=" + mid + " idx=" + i);
+            }
+        }
+        string ks = "";
+        try
+        {
+            var kws = mm.shaderKeywords;
+            if (kws != null) for (int i = 0; i < kws.Length; i++)
+                {
+                    string k = kws[i];
+                    if (string.IsNullOrEmpty(k)) continue;
+                    ks += (ks.Length == 0 ? "" : ",") + k;
+                }
+        }
+        catch { }
+        string ts = "absent";
+        try { if (mm.HasProperty("_TypeSelect")) ts = F3(mm.GetFloat("_TypeSelect")); } catch { }
+        Append("facedump keywords keystring=" + (ks.Length == 0 ? "<none>" : ks) + " _TypeSelect=" + ts
+            + " mat=" + mn + " id=" + mid);
+    }
+
+    static void FaceDump(HumanCustom hc, Cmd c)
+    {
+        try
+        {
+            var hu = hc.Human;
+            if (hu == null) { Append("facedump no Human"); return; }
+            var face = hu.face;
+            if (face == null) { Append("facedump no face"); return; }
+            string scope = (c.faceDumpScope == null || c.faceDumpScope.Length == 0) ? "face" : c.faceDumpScope;
+            var rends = new List<Renderer>(12);
+            if (scope == "all")
+            {
+                Renderer[] all = FaceRenderers(face);
+                for (int i = 0; i < all.Length; i++) if (all[i] != null) rends.Add(all[i]);
+            }
+            else
+            {
+                try { if (face.rendFace != null) rends.Add(face.rendFace); } catch { }
+            }
+            Append("facedump scan scope=" + scope + " rends=" + rends.Count + " src=" + c.outName);
+            var seen = new HashSet<int>();
+            int mats = 0, capped = 0;
+            for (int i = 0; i < rends.Count; i++)
+            {
+                string rn = null;
+                try { rn = rends[i].name; } catch { }
+                if (string.IsNullOrEmpty(rn)) rn = "<empty>";
+                Material[] ms = MatsOf(rends[i]);
+                for (int j = 0; j < ms.Length; j++)
+                {
+                    Material mm = ms[j];
+                    if (mm == null) continue;
+                    int mid = IdOfMat(mm);
+                    if (!seen.Add(mid)) continue;
+                    if (mats >= 40) { capped++; continue; }
+                    mats++;
+                    DumpFaceProps(mm, rn, j);
+                }
+            }
+            Append("facedump done mats=" + mats + " capped=" + capped + " scope=" + scope + " src=" + c.outName);
+        }
+        catch (Exception e) { Append("facedump FAIL " + e.Message); }
+    }
+
+    // ---- facenoop: write every named property back to the value it already has. If this alone
+    //      destroys the patch, "any write breaks it"; if it does not, only real changes do. ----
+    static void FaceNoop(HumanCustom hc, Cmd c)
+    {
+        try
+        {
+            var hu = hc.Human;
+            if (hu == null) { Append("facenoop no Human"); return; }
+            var face = hu.face;
+            if (face == null) { Append("facenoop no face"); return; }
+            string scope = (c.faceColScope == null || c.faceColScope.Length == 0) ? "face" : c.faceColScope;
+            var rends = new List<Renderer>(12);
+            if (scope == "all")
+            {
+                Renderer[] all = FaceRenderers(face);
+                for (int i = 0; i < all.Length; i++) if (all[i] != null) rends.Add(all[i]);
+            }
+            else
+            {
+                try { if (face.rendFace != null) rends.Add(face.rendFace); } catch { }
+            }
+            Append("facenoop scan scope=" + scope + " rends=" + rends.Count + " src=" + c.outName);
+            var seen = new HashSet<int>();
+            int mats = 0, writes = 0;
+            for (int i = 0; i < rends.Count; i++)
+            {
+                Material[] ms = MatsOf(rends[i]);
+                for (int j = 0; j < ms.Length; j++)
+                {
+                    Material mm = ms[j];
+                    if (mm == null) continue;
+                    int mid = IdOfMat(mm);
+                    if (!seen.Add(mid)) continue;
+                    mats++;
+                    if (c.faceCols != null)
+                        for (int k = 0; k < c.faceCols.Count; k++)
+                        {
+                            EyeSet s = c.faceCols[k];
+                            bool has = false;
+                            try { has = mm.HasProperty(s.prop); } catch { }
+                            if (!has) { Append("facenoop missing prop=" + s.prop + " mat=" + MatName(mm)); continue; }
+                            Color cur;
+                            try { cur = mm.GetColor(s.prop); } catch { continue; }
+                            try { mm.SetColor(s.prop, cur); writes++; }
+                            catch (Exception e) { Append("facenoop FAIL prop=" + s.prop + " " + e.Message); continue; }
+                            Append("facenoop prop=" + s.prop + " kind=col v=(" + F3(cur.r) + "," + F3(cur.g) + "," + F3(cur.b) + "," + F3(cur.a) + ")"
+                                + " id=" + mid + " mat=" + MatName(mm));
+                        }
+                    if (c.faceFloats != null)
+                        for (int k = 0; k < c.faceFloats.Count; k++)
+                        {
+                            LashFloat s = c.faceFloats[k];
+                            bool has = false;
+                            try { has = mm.HasProperty(s.prop); } catch { }
+                            if (!has) { Append("facenoop missing prop=" + s.prop + " mat=" + MatName(mm)); continue; }
+                            float cur;
+                            try { cur = mm.GetFloat(s.prop); } catch { continue; }
+                            try { mm.SetFloat(s.prop, cur); writes++; }
+                            catch (Exception e) { Append("facenoop FAIL prop=" + s.prop + " " + e.Message); continue; }
+                            Append("facenoop prop=" + s.prop + " kind=flt v=" + F3(cur) + " id=" + mid + " mat=" + MatName(mm));
+                        }
+                    if (c.faceTexs != null)
+                        for (int k = 0; k < c.faceTexs.Count; k++)
+                        {
+                            TexSet s = c.faceTexs[k];
+                            bool has = false;
+                            try { has = mm.HasProperty(s.prop); } catch { }
+                            if (!has) { Append("facenoop missing prop=" + s.prop + " mat=" + MatName(mm)); continue; }
+                            Texture cur = null;
+                            try { cur = mm.GetTexture(s.prop); } catch { }
+                            string cn = "null";
+                            try { if (cur != null) { cn = cur.name; if (string.IsNullOrEmpty(cn)) cn = "<empty>"; } } catch { }
+                            try { mm.SetTexture(s.prop, cur); writes++; }
+                            catch (Exception e) { Append("facenoop FAIL prop=" + s.prop + " " + e.Message); continue; }
+                            Append("facenoop prop=" + s.prop + " kind=tex tex=" + cn + " id=" + mid + " mat=" + MatName(mm));
+                        }
+                }
+            }
+            Append("facenoop done mats=" + mats + " writes=" + writes + " scope=" + scope + " src=" + c.outName);
+        }
+        catch (Exception e) { Append("facenoop FAIL " + e.Message); }
+    }
+
+    // ---- facerepaint: the material writes happen last in our order, so if touching the face
+    //      material makes the game re-bake the skin RT, the paint has to be laid down again
+    //      after them. Restores from the cached baseline first, so this never compounds. ----
+    static void FaceRepaint(HumanCustom hc, Cmd c, string tag)
+    {
+        try
+        {
+            Append(tag + " start restore=" + c.skinRestore + " paint=" + c.skinPaint + " src=" + c.outName);
+            if (!SkinAnyMode(c)) { Append(tag + " skip (no skin mode active)"); return; }
+            if (c.skinRestore != 2)
+                Append(tag + " warn restore=" + c.skinRestore
+                    + " -> no cached baseline; absolute paint/mul applies to the already painted RT");
+            ApplySkinAlpha(hc, c, "repaint");
+            Append(tag + " done src=" + c.outName);
+        }
+        catch (Exception e) { Append(tag + " FAIL " + e.Message); }
+    }
+
+    // only meaningful for a faceTex shot: the texture bind is the step that disturbs the material
+    static void FaceTexRepaint(HumanCustom hc, Cmd c)
+    {
+        if (c.faceTexs == null || c.faceTexs.Count == 0)
+        { Append("facetexrepaint skip (no faceTex in this cmd)"); return; }
+        FaceRepaint(hc, c, "facetexrepaint");
+    }
+
+    static void ParseSkinGain(Cmd c, string raw)
+    {
+        string v = Unquote(raw);
+        if (v == null) v = "";
+        v = v.Trim();
+        if (v.Length == 0 || string.Equals(v, "none", StringComparison.OrdinalIgnoreCase))
+        { c.skinGainR = null; c.skinGainRect = null; return; }
+        int col = v.IndexOf(':');
+        string rgb = col < 0 ? v : v.Substring(0, col).Trim();
+        string[] parts = rgb.Split(',');
+        if (parts.Length != 3)
+        { Append("skinGain bad value '" + v + "' (want r,g,b or r,g,b:x0,y0,x1,y1)"); c.skinGainR = null; return; }
+        float r, g, b;
+        if (!float.TryParse(parts[0].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out r)
+            || !float.TryParse(parts[1].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out g)
+            || !float.TryParse(parts[2].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out b))
+        { Append("skinGain bad factor '" + v + "'"); c.skinGainR = null; return; }
+        c.skinGainR = ClampMul(r);
+        c.skinGainG = ClampMul(g);
+        c.skinGainB = ClampMul(b);
+        if (col < 0) { c.skinGainRect = null; return; }
+        string[] rc = v.Substring(col + 1).Split(',');
+        if (rc.Length != 4) { Append("skinGain bad rect '" + v + "' (want r,g,b:x0,y0,x1,y1)"); c.skinGainR = null; return; }
+        int[] rr = new int[4];
+        for (int i = 0; i < 4; i++)
+        {
+            if (!int.TryParse(rc[i].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out rr[i]))
+            { Append("skinGain bad rect number '" + rc[i] + "' in '" + v + "'"); c.skinGainR = null; return; }
+        }
+        c.skinGainRect = rr;
+    }
+
+    // 16x16 mid-tone patch inside the region, clamped to the region
+    static void PatchOf(int w, int h, int x0, int y0, int x1, int y1, out int px0, out int py0, out int px1, out int py1)
+    {
+        px0 = x0; py0 = y0; px1 = x1; py1 = y1;
+        if (w < 1 || h < 1) return;
+        int cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+        int a = cx - 8, b = cx + 8, c2 = cy - 8, d = cy + 8;
+        if (a < x0) { a = x0; b = x0 + 16; }
+        if (c2 < y0) { c2 = y0; d = y0 + 16; }
+        if (b > x1) { b = x1; a = x1 - 16; }
+        if (d > y1) { d = y1; c2 = y1 - 16; }
+        if (a < x0) a = x0;
+        if (c2 < y0) c2 = y0;
+        if (b > x1) b = x1;
+        if (d > y1) d = y1;
+        px0 = a; py0 = c2; px1 = b; py1 = d;
+    }
+
+    // integer per-channel gain: value * milli / 1000, clamped, alpha untouched
+    static bool SkinGainRt(RenderTexture rt, string slot, Cmd c, string phase)
+    {
+        int id = 0, w = 0, h = 0;
+        string fmt = "?";
+        try { id = rt.GetInstanceID(); w = rt.width; h = rt.height; fmt = rt.format.ToString(); } catch { }
+        if (w < 1 || h < 1) { Append("skingain " + phase + " slot=" + slot + " rt zeroSize"); return false; }
+        string rerr, rhow;
+        Texture2D cur = RtRead(rt, out rerr, out rhow);
+        if (cur == null) { Append("skingain " + phase + " slot=" + slot + " rt readback FAIL " + rerr); return false; }
+        Color32[] px = null;
+        try { px = cur.GetPixels32(); }
+        catch (Exception e) { Append("skingain " + phase + " slot=" + slot + " GetPixels32 FAIL " + e.Message); return false; }
+        if (px == null || px.Length == 0) { Append("skingain " + phase + " slot=" + slot + " noPixels"); return false; }
+        h = px.Length / w;
+        int x0, y0, x1, y1;
+        string region;
+        RegionOf(c.skinGainRect, w, h, out x0, out y0, out x1, out y1, out region);
+        int mr = (int)(c.skinGainR.Value * 1000f + 0.5f);
+        int mg = (int)(c.skinGainG.Value * 1000f + 0.5f);
+        int mb = (int)(c.skinGainB.Value * 1000f + 0.5f);
+        double bmr, bmg, bmb;
+        MeanRGB(px, w, x0, y0, x1, y1, out bmr, out bmg, out bmb);
+        int qx0, qy0, qx1, qy1;
+        PatchOf(w, h, x0, y0, x1, y1, out qx0, out qy0, out qx1, out qy1);
+        double pmr, pmg, pmb;
+        MeanRGB(px, w, qx0, qy0, qx1, qy1, out pmr, out pmg, out pmb);
+        int vx = (x0 + x1) / 2, vy = (y0 + y1) / 2, vi = vy * w + vx;
+        Color32 vB = (vi >= 0 && vi < px.Length) ? px[vi] : new Color32();
+        int touched = 0;
+        for (int y = y0; y < y1; y++)
+        {
+            int rowBase = y * w;
+            for (int x = x0; x < x1; x++)
+            {
+                int i = rowBase + x;
+                if (i < 0 || i >= px.Length) continue;
+                Color32 cc = px[i];
+                int nr = (cc.r * mr) / 1000;
+                int ng = (cc.g * mg) / 1000;
+                int nb = (cc.b * mb) / 1000;
+                cc.r = (byte)(nr < 0 ? 0 : (nr > 255 ? 255 : nr));
+                cc.g = (byte)(ng < 0 ? 0 : (ng > 255 ? 255 : ng));
+                cc.b = (byte)(nb < 0 ? 0 : (nb > 255 ? 255 : nb));
+                px[i] = cc;
+                touched++;
+            }
+        }
+        double wmr = pmr * mr / 1000.0, wmg = pmg * mg / 1000.0, wmb = pmb * mb / 1000.0;
+        try { cur.SetPixels32(px); cur.Apply(false, false); }
+        catch (Exception e) { Append("skingain " + phase + " slot=" + slot + " SetPixels32 FAIL " + e.Message); return false; }
+        string whow = "none";
+        try { Graphics.CopyTexture(cur, 0, 0, rt, 0, 0); whow = "copytexture"; }
+        catch (Exception e1)
+        {
+            try { Graphics.Blit(cur, rt); whow = "blit"; }
+            catch (Exception e2) { Append("skingain " + phase + " slot=" + slot + " write BACK FAIL copytexture: " + e1.Message + " / blit: " + e2.Message); return false; }
+        }
+        double amr = -1, amg = -1, amb = -1;
+        Color32 vA = new Color32();
+        double qmr = -1, qmg = -1, qmb = -1;
+        try
+        {
+            string cerr;
+            Texture2D chk = RtRead(rt, out cerr);
+            if (chk != null)
+            {
+                Color32[] cp = chk.GetPixels32();
+                MeanRGB(cp, w, x0, y0, x1, y1, out amr, out amg, out amb);
+                MeanRGB(cp, w, qx0, qy0, qx1, qy1, out qmr, out qmg, out qmb);
+                if (cp != null && vi >= 0 && vi < cp.Length) vA = cp[vi];
+            }
+        }
+        catch { }
+        int er = (int)(vB.r * mr / 1000), eg = (int)(vB.g * mg / 1000), eb = (int)(vB.b * mb / 1000);
+        er = er < 0 ? 0 : (er > 255 ? 255 : er);
+        eg = eg < 0 ? 0 : (eg > 255 ? 255 : eg);
+        eb = eb < 0 ? 0 : (eb > 255 ? 255 : eb);
+        bool stuck = Math.Abs(vA.r - er) <= 1 && Math.Abs(vA.g - eg) <= 1 && Math.Abs(vA.b - eb) <= 1;
+        Append("skingain " + phase + " slot=" + slot + " id=" + id + " size=" + w + "x" + h + " fmt=RT:" + fmt
+            + " gain=(" + F3(mr / 1000.0) + "," + F3(mg / 1000.0) + "," + F3(mb / 1000.0) + ") " + region
+            + " before=(" + F3(bmr) + "," + F3(bmg) + "," + F3(bmb) + ")"
+            + " after=(" + F3(amr) + "," + F3(amg) + "," + F3(amb) + ")"
+            + " verifyPx=(" + vx + "," + vy + ") bB=" + Px3(vB) + " aA=" + Px3(vA)
+            + " touched=" + touched + " read=" + rhow + " write=" + whow + " stuck=" + (stuck ? "1" : "0"));
+        Append("skinmuldbg tag=skingain rect=" + qx0 + "," + qy0 + "," + qx1 + "," + qy1
+            + " before=(" + F3(pmr) + "," + F3(pmg) + "," + F3(pmb) + ")"
+            + " want=(" + F3(wmr) + "," + F3(wmg) + "," + F3(wmb) + ")"
+            + " after=(" + F3(qmr) + "," + F3(qmg) + "," + F3(qmb) + ")");
+        return true;
+    }
+
+    static Texture2D MirrorX(Color32[] px, int w, int h)
+    {
+        Color32[] outPx = new Color32[px.Length];
+        for (int y = 0; y < h; y++)
+        {
+            int row = y * w;
+            for (int x = 0; x < w; x++) outPx[row + x] = px[row + (w - 1 - x)];
+        }
+        Texture2D t = new Texture2D(w, h, TextureFormat.RGBA32, false);
+        t.SetPixels32(outPx);
+        t.Apply(false, false);
+        try { RtAlloc.Add(t); } catch { }
+        return t;
+    }
+
+    // multiply the RT RGB by fixed per-channel factors, preserving alpha
+    static bool SkinMulRt(RenderTexture rt, string slot, Cmd c, string phase)
+    {
+        int id = 0, w = 0, h = 0;
+        string fmt = "?";
+        try { id = rt.GetInstanceID(); w = rt.width; h = rt.height; fmt = rt.format.ToString(); } catch { }
+        if (w < 1 || h < 1) { Append("skinmul " + phase + " slot=" + slot + " rt zeroSize"); return false; }
+        string rerr, rhow;
+        Texture2D cur = RtRead(rt, out rerr, out rhow);
+        if (cur == null) { Append("skinmul " + phase + " slot=" + slot + " rt readback FAIL " + rerr); return false; }
+        Color32[] px = null;
+        try { px = cur.GetPixels32(); }
+        catch (Exception e) { Append("skinmul " + phase + " slot=" + slot + " GetPixels32 FAIL " + e.Message); return false; }
+        if (px == null || px.Length == 0) { Append("skinmul " + phase + " slot=" + slot + " noPixels"); return false; }
+        h = px.Length / w;
+        int x0, y0, x1, y1;
+        string region;
+        RegionOf(c.skinMulRect, w, h, out x0, out y0, out x1, out y1, out region);
+        double bmr, bmg, bmb;
+        MeanRGB(px, w, x0, y0, x1, y1, out bmr, out bmg, out bmb);
+        float fr = c.skinMulR.Value, fg = c.skinMulG.Value, fb = c.skinMulB.Value;
+        int qx0, qy0, qx1, qy1;
+        PatchOf(w, h, x0, y0, x1, y1, out qx0, out qy0, out qx1, out qy1);
+        double pmr, pmg, pmb;
+        MeanRGB(px, w, qx0, qy0, qx1, qy1, out pmr, out pmg, out pmb);
+        double wmr = pmr * fr, wmg = pmg * fg, wmb = pmb * fb;
+        int vx = (x0 + x1) / 2, vy = (y0 + y1) / 2, vi = vy * w + vx;
+        Color32 vB = (vi >= 0 && vi < px.Length) ? px[vi] : new Color32();
+        int touched = 0;
+        for (int y = y0; y < y1; y++)
+        {
+            int rowBase = y * w;
+            for (int x = x0; x < x1; x++)
+            {
+                int i = rowBase + x;
+                if (i < 0 || i >= px.Length) continue;
+                Color32 cc = px[i];
+                int nr = (int)(cc.r * fr + 0.5f);
+                int ng = (int)(cc.g * fg + 0.5f);
+                int nb = (int)(cc.b * fb + 0.5f);
+                cc.r = (byte)(nr < 0 ? 0 : (nr > 255 ? 255 : nr));
+                cc.g = (byte)(ng < 0 ? 0 : (ng > 255 ? 255 : ng));
+                cc.b = (byte)(nb < 0 ? 0 : (nb > 255 ? 255 : nb));
+                px[i] = cc;
+                touched++;
+            }
+        }
+        try { cur.SetPixels32(px); cur.Apply(false, false); }
+        catch (Exception e) { Append("skinmul " + phase + " slot=" + slot + " SetPixels32 FAIL " + e.Message); return false; }
+        string whow = "none";
+        try { Graphics.CopyTexture(cur, 0, 0, rt, 0, 0); whow = "copytexture"; }
+        catch (Exception e1)
+        {
+            try { Graphics.Blit(cur, rt); whow = "blit"; }
+            catch (Exception e2) { Append("skinmul " + phase + " slot=" + slot + " write BACK FAIL copytexture: " + e1.Message + " / blit: " + e2.Message); return false; }
+        }
+        double amr = -1, amg = -1, amb = -1;
+        Color32 vA = new Color32();
+        double qmr = -1, qmg = -1, qmb = -1;
+        try
+        {
+            string cerr;
+            Texture2D chk = RtRead(rt, out cerr);
+            if (chk != null)
+            {
+                Color32[] cp = chk.GetPixels32();
+                MeanRGB(cp, w, x0, y0, x1, y1, out amr, out amg, out amb);
+                MeanRGB(cp, w, qx0, qy0, qx1, qy1, out qmr, out qmg, out qmb);
+                if (cp != null && vi >= 0 && vi < cp.Length) vA = cp[vi];
+            }
+        }
+        catch { }
+        Append("skinmuldbg tag=skinmul rect=" + qx0 + "," + qy0 + "," + qx1 + "," + qy1
+            + " before=(" + F3(pmr) + "," + F3(pmg) + "," + F3(pmb) + ")"
+            + " want=(" + F3(wmr) + "," + F3(wmg) + "," + F3(wmb) + ")"
+            + " after=(" + F3(qmr) + "," + F3(qmg) + "," + F3(qmb) + ")");
+        int er = (int)(vB.r * fr + 0.5f), eg = (int)(vB.g * fg + 0.5f), eb = (int)(vB.b * fb + 0.5f);
+        er = er < 0 ? 0 : (er > 255 ? 255 : er);
+        eg = eg < 0 ? 0 : (eg > 255 ? 255 : eg);
+        eb = eb < 0 ? 0 : (eb > 255 ? 255 : eb);
+        bool stuck = Math.Abs(vA.r - er) <= 3 && Math.Abs(vA.g - eg) <= 3 && Math.Abs(vA.b - eb) <= 3;
+        Append("skinmul " + phase + " slot=" + slot + " id=" + id + " size=" + w + "x" + h + " fmt=RT:" + fmt
+            + " mul=(" + F3(fr) + "," + F3(fg) + "," + F3(fb) + ") " + region
+            + " before=(" + F3(bmr) + "," + F3(bmg) + "," + F3(bmb) + ")"
+            + " after=(" + F3(amr) + "," + F3(amg) + "," + F3(amb) + ")"
+            + " verifyPx=(" + vx + "," + vy + ") bB=" + Px3(vB) + " aA=" + Px3(vA)
+            + " touched=" + touched + " read=" + rhow + " write=" + whow + " stuck=" + (stuck ? "1" : "0"));
+        return true;
+    }
+
+    // ---- PNG paint source: decoded once per path and reused for the rest of the session ----
+    static string SkinFileKey;
+    static Texture2D SkinFileTex;
+
+    static Texture2D LoadPaintFile(string path, out string err, out int w, out int h, out bool cached)
+    {
+        err = null; w = 0; h = 0; cached = false;
+        if (path == null || path.Length == 0) { err = "empty path"; return null; }
+        if (SkinFileTex != null && SkinFileKey == path)
+        {
+            try
+            {
+                if (SkinFileTex.width > 1 && SkinFileTex.height > 1)
+                { w = SkinFileTex.width; h = SkinFileTex.height; cached = true; return SkinFileTex; }
+            }
+            catch { }
+        }
+        try
+        {
+            if (!File.Exists(path)) { err = "no such file"; return null; }
+            byte[] raw = File.ReadAllBytes(path);
+            if (raw == null || raw.Length == 0) { err = "empty file"; return null; }
+            Texture2D tex = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+            bool ok = false;
+            try { ok = ImageConversion.LoadImage(tex, raw); }
+            catch (Exception e) { err = "LoadImage threw: " + e.Message; return null; }
+            if (!ok) { err = "LoadImage returned false bytes=" + raw.Length; return null; }
+            w = tex.width; h = tex.height;
+            if (w < 2 || h < 2) { err = "decoded size " + w + "x" + h; return null; }
+            SkinFileKey = path;
+            SkinFileTex = tex;
+            return tex;
+        }
+        catch (Exception e) { err = e.Message; return null; }
+    }
+
+    static bool SkinPaintRt(HumanFace face, Material m, RenderTexture rt, string slot, Cmd c, string phase)
+    {
+        int id = 0, w = 0, h = 0;
+        string fmt = "?";
+        try { id = rt.GetInstanceID(); w = rt.width; h = rt.height; fmt = rt.format.ToString(); } catch { }
+        if (w < 1 || h < 1) { Append("skinpaint " + phase + " slot=" + slot + " rt zeroSize"); return false; }
+        int dstId = id;
+        Renderer[] rs = FaceRenderers(face);
+        Texture src = null;
+        string srcBy = "none";
+        bool forced = c.skinPaintSrc != null && c.skinPaintSrc.Length > 0;
+        bool haveFile = c.skinPaintFile != null && c.skinPaintFile.Length > 0;
+        if (haveFile)
+        {
+            string ferr; int fw = 0, fh = 0; bool fcache = false;
+            Texture2D ft = LoadPaintFile(c.skinPaintFile, out ferr, out fw, out fh, out fcache);
+            if (ft != null)
+            {
+                Append("skinpaintfile path=" + c.skinPaintFile + " ok size=" + fw + "x" + fh + " cached=" + (fcache ? "1" : "0"));
+                if (IdOf(ft) == dstId) Append("skinpaint " + phase + " src==dst skipped by=file id=" + dstId);
+                else { src = ft; srcBy = "file"; }
+            }
+            else
+            {
+                Append("skinpaintfile FAIL path=" + c.skinPaintFile + " " + ferr);
+                Append("skinpaint fallback reason=paintFile path=" + c.skinPaintFile + " -> " + (forced ? "paintSrc=" + c.skinPaintSrc : "material/resources chain"));
+            }
+        }
+        if (src == null && forced)
+        {
+            string want = c.skinPaintSrc.Trim();
+            src = PickMatTex(rs, want, dstId, phase);
+            if (src != null) srcBy = "forcedProp=" + want;
+            else
+            {
+                string how; int cnt;
+                src = FindTexByName(want, out how, out cnt);
+                if (src != null)
+                {
+                    if (IdOf(src) == dstId)
+                    { Append("skinpaint " + phase + " src==dst skipped by=resources:" + want + " id=" + dstId); src = null; }
+                    else srcBy = "forcedResources=" + want + " candidates=" + cnt;
+                }
+                else Append("skinpaint " + phase + " forced src '" + want + "' not found (resourcesCandidates=" + cnt + ")");
+            }
+            if (src != null) Append("skinpaint " + phase + " forcedBy=" + srcBy + " srcId=" + IdOf(src));
+        }
+        if (src == null && !forced)
+        {
+            Texture t = null;
+            bool has = false;
+            try { has = m != null && m.HasProperty("_Main_texture"); } catch { }
+            if (has) { try { t = m.GetTexture("_Main_texture"); } catch { } }
+            if (t != null && IdOf(t) == dstId)
+            { Append("skinpaint " + phase + " src==dst skipped by=_Main_texture@mat0 id=" + dstId); t = null; }
+            if (t != null) { src = t; srcBy = "_Main_texture@mat0"; }
+        }
+        if (src == null && !forced)
+        {
+            Texture t = PickMatTex(rs, "_Main_texture", dstId, phase);
+            if (t != null) { src = t; srcBy = "_Main_texture@otherRenderer"; }
+        }
+        if (src == null && !forced)
+        {
+            string how; int cnt;
+            Texture t = FindTexByName("cf_t_head", out how, out cnt);
+            if (t != null)
+            {
+                if (IdOf(t) == dstId) { Append("skinpaint " + phase + " src==dst skipped by=resources:cf_t_head id=" + dstId); }
+                else { src = t; srcBy = "resources:cf_t_head candidates=" + cnt; }
+            }
+        }
+        if (src == null) { Append("skinpaint " + phase + " slot=" + slot + " src=none"); return false; }
+        int srcId = IdOf(src);
+        string srcName = "?";
+        int sw = 0, sh = 0;
+        try { srcName = src.name; if (srcName == null || srcName.Length == 0) srcName = "<empty>"; } catch { }
+        try { sw = src.width; sh = src.height; } catch { }
+        string rerr, rhow;
+        Texture2D cur = RtRead(rt, out rerr, out rhow);
+        if (cur == null) { Append("skinpaint " + phase + " slot=" + slot + " target readback FAIL " + rerr); return false; }
+        Color32[] target = null;
+        try { target = cur.GetPixels32(); }
+        catch (Exception e) { Append("skinpaint " + phase + " slot=" + slot + " target GetPixels32 FAIL " + e.Message); return false; }
+        if (target == null || target.Length == 0) { Append("skinpaint " + phase + " slot=" + slot + " target noPixels"); return false; }
+        RenderTexture tmpRt = null;
+        try { tmpRt = RenderTexture.GetTemporary(w, h, 0); }
+        catch (Exception e) { Append("skinpaint " + phase + " slot=" + slot + " GetTemporary FAIL " + e.Message); return false; }
+        int flip = c.skinFlip == 0 ? 0 : 1;
+        bool blitted = false;
+        try { Graphics.Blit(src, tmpRt); blitted = true; }
+        catch (Exception e) { Append("skinpaint " + phase + " slot=" + slot + " Blit(src,tmp) FAIL " + e.Message); }
+        Texture2D painted = null;
+        string perr = null, phow = "none";
+        if (blitted) painted = RtRead(tmpRt, out perr, out phow);
+        // horizontal mirror: a blit scale/offset is only trusted when it visibly changes pixels (some
+        // stacks ignore it), otherwise the columns are mirrored on the CPU, which cannot be ignored
+        string flipBy = "none";
+        if (blitted && flip == 1)
+        {
+            Color32[] plain = null;
+            try { plain = painted != null ? painted.GetPixels32() : null; } catch { }
+            Texture2D flipped = null;
+            try
+            {
+                Graphics.Blit(src, tmpRt, new Vector2(-1f, 1f), new Vector2(1f, 0f));
+                flipped = RtRead(tmpRt, out perr, out phow);
+            }
+            catch (Exception e) { Append("skinpaint " + phase + " blitFlip FAIL " + e.Message); }
+            if (flipped != null && plain != null)
+            {
+                Color32[] fp = null;
+                try { fp = flipped.GetPixels32(); } catch { }
+                if (fp != null && fp.Length == plain.Length)
+                {
+                    int step = plain.Length > 4096 ? plain.Length / 4096 : 1;
+                    bool differs = false;
+                    for (int i = 0; i < plain.Length; i += step)
+                    {
+                        Color32 a = plain[i], b2 = fp[i];
+                        if (a.r != b2.r || a.g != b2.g || a.b != b2.b) { differs = true; break; }
+                    }
+                    if (differs) { painted = flipped; flipBy = "blit"; }
+                }
+            }
+            if (flipBy == "none" && plain != null) { painted = MirrorX(plain, w, h); flipBy = "cpu"; }
+        }
+        try { RenderTexture.ReleaseTemporary(tmpRt); } catch { }
+        if (painted == null) { Append("skinpaint " + phase + " slot=" + slot + " tmp readback FAIL " + perr); return false; }
+        Color32[] pp = null;
+        try { pp = painted.GetPixels32(); }
+        catch (Exception e) { Append("skinpaint " + phase + " slot=" + slot + " painted GetPixels32 FAIL " + e.Message); return false; }
+        if (pp == null || pp.Length != target.Length)
+        {
+            Append("skinpaint " + phase + " slot=" + slot + " size mismatch painted=" + (pp == null ? -1 : pp.Length) + " target=" + target.Length);
+            return false;
+        }
+        double bmr, bmg, bmb;
+        MeanRGB(target, w, 0, 0, w, h, out bmr, out bmg, out bmb);
+        int vi = (h / 2) * w + (w / 2);
+        Color32 vB = (vi >= 0 && vi < target.Length) ? target[vi] : new Color32();
+        int painted2 = 0;
+        for (int i = 0; i < pp.Length; i++)
+        {
+            Color32 s = pp[i];
+            s.a = target[i].a;
+            pp[i] = s;
+            painted2++;
+        }
+        try { painted.SetPixels32(pp); painted.Apply(false, false); }
+        catch (Exception e) { Append("skinpaint " + phase + " slot=" + slot + " SetPixels32 FAIL " + e.Message); return false; }
+        string whow = "none";
+        try { Graphics.CopyTexture(painted, 0, 0, rt, 0, 0); whow = "copytexture"; }
+        catch (Exception e1)
+        {
+            try { Graphics.Blit(painted, rt); whow = "blit"; }
+            catch (Exception e2) { Append("skinpaint " + phase + " slot=" + slot + " write BACK FAIL copytexture: " + e1.Message + " / blit: " + e2.Message); return false; }
+        }
+        double amr = -1, amg = -1, amb = -1;
+        Color32 vA = new Color32();
+        int alphaPreserved = 0;
+        try
+        {
+            string cerr;
+            Texture2D chk = RtRead(rt, out cerr);
+            if (chk != null)
+            {
+                Color32[] cp = chk.GetPixels32();
+                MeanRGB(cp, w, 0, 0, w, h, out amr, out amg, out amb);
+                if (cp != null && vi >= 0 && vi < cp.Length)
+                {
+                    vA = cp[vi];
+                    if (vA.a == target[vi].a) alphaPreserved = 1;
+                }
+            }
+        }
+        catch { }
+        bool changed = vA.r != vB.r || vA.g != vB.g || vA.b != vB.b;
+        Append("skinpaint " + phase + " slot=" + slot + " id=" + id + " size=" + w + "x" + h + " fmt=RT:" + fmt
+            + " src=" + srcName + " srcBy=" + srcBy + " srcId=" + srcId + " srcSize=" + sw + "x" + sh
+            + " forced=" + (forced ? "1" : "0")
+            + " before=(" + F3(bmr) + "," + F3(bmg) + "," + F3(bmb) + ")"
+            + " after=(" + F3(amr) + "," + F3(amg) + "," + F3(amb) + ")"
+            + " verifyPx=(" + (w / 2) + "," + (h / 2) + ") bB=" + Px3(vB) + " aA=" + Px3(vA)
+            + " skinflip=" + flip + " flipBy=" + flipBy + " pixels=" + painted2 + " read=" + rhow + "/" + phow + " write=" + whow
+            + " alphaPreserved=" + alphaPreserved + " changed=" + (changed ? "1" : "0") + " stuck=" + (changed ? "1" : "0"));
+        return true;
+    }
+
+    static bool SkinWriteRt(RenderTexture rt, string slot, int value, int[] rect, string phase)
+    {
+        int id = 0, w = 0, h = 0;
+        string fmt = "?";
+        try { id = rt.GetInstanceID(); w = rt.width; h = rt.height; fmt = rt.format.ToString(); } catch { }
+        if (w < 1 || h < 1) { Append("skinalpha " + phase + " slot=" + slot + " rt zeroSize"); return false; }
+        string rerr, rhow;
+        Texture2D tmp = RtRead(rt, out rerr, out rhow);
+        if (tmp == null)
+        { Append("skinalpha " + phase + " slot=" + slot + " rt readback FAIL " + rerr); return false; }
+        Color32[] px = null;
+        try { px = tmp.GetPixels32(); }
+        catch (Exception e) { Append("skinalpha " + phase + " slot=" + slot + " rt GetPixels32 FAIL " + e.Message); return false; }
+        if (px == null || px.Length == 0) { Append("skinalpha " + phase + " slot=" + slot + " rt noPixels"); return false; }
+        double beforeA = MeanA(px);
+        int vx = w / 2, vy = h / 2, vi = vy * w + vx;
+        int valphaBefore = (vi >= 0 && vi < px.Length) ? px[vi].a : -1;
+        string region;
+        int written = WriteAlphaRegion(px, w, rect, value, out region);
+        try { tmp.SetPixels32(px); tmp.Apply(false, false); }
+        catch (Exception e) { Append("skinalpha " + phase + " slot=" + slot + " rt SetPixels32 FAIL " + e.Message); return false; }
+        string whow = "none";
+        try { Graphics.CopyTexture(tmp, 0, 0, rt, 0, 0); whow = "copytexture"; }
+        catch (Exception e1)
+        {
+            try { Graphics.Blit(tmp, rt); whow = "blit"; }
+            catch (Exception e2) { Append("skinalpha " + phase + " slot=" + slot + " rt write BACK FAIL copytexture: " + e1.Message + " / blit: " + e2.Message); return false; }
+        }
+        double afterA = -1;
+        int valphaAfter = -1;
+        try
+        {
+            string cerr;
+            Texture2D chk = RtRead(rt, out cerr);
+            if (chk != null)
+            {
+                Color32[] cp = chk.GetPixels32();
+                afterA = MeanA(cp);
+                if (cp != null && vi >= 0 && vi < cp.Length) valphaAfter = cp[vi].a;
+            }
+            else afterA = MeanA(px);
+        }
+        catch { afterA = MeanA(px); }
+        Append("skinalpha " + phase + " slot=" + slot + " id=" + id + " size=" + w + "x" + h + " fmt=RT:" + fmt
+            + " before=(meanA=" + F3(beforeA) + ") after=(meanA=" + F3(afterA) + ")"
+            + " value=" + value + " written=" + written + " " + region
+            + " read=" + rhow + " write=" + whow
+            + " verifyPx=(" + vx + "," + vy + ") aB=" + valphaBefore + " aA=" + valphaAfter + " applied");
+        Append("skinalpha RT path blitted=2 slot=" + slot + " phase=" + phase + " id=" + id
+            + " read=" + rhow + " write=" + whow + " stuck=" + (valphaAfter == value * 255 ? "1" : "0"));
+        return true;
+    }
+
+    static bool SkinAlphaOne(HumanFace face, Material m, string slot, Cmd c, string phase)
+    {
+        if (m == null) { Append("skinalpha " + phase + " slot=" + slot + " mat=null"); return false; }
+        bool has = false;
+        try { has = m.HasProperty(slot); } catch { }
+        if (!has) { Append("skinalpha " + phase + " slot=" + slot + " absent"); return false; }
+        string how;
+        Texture tex = ResolveTex(m, slot, phase, out how);
+        bool isT2 = false, isRt = false;
+        try { isT2 = tex != null && tex.TryCast<Texture2D>() != null; } catch { }
+        try { isRt = tex != null && tex.TryCast<RenderTexture>() != null; } catch { }
+        int id = 0;
+        try { id = tex != null ? tex.GetInstanceID() : 0; } catch { }
+        string objType = "?";
+        try { objType = tex != null ? (tex.GetType().FullName ?? "?") : "null"; } catch { }
+        Append("skindbg slot=" + slot + " phase=" + phase + " objType=" + objType + " probe=" + TexTypeName(tex)
+            + " isTex2D=" + (isT2 ? "true" : "false") + " isRT=" + (isRt ? "true" : "false")
+            + " id=" + id + " resolvedBy=" + how);
+        if (tex == null)
+        {
+            Append("skinmodes " + phase + " slot=" + slot + " noTexture (name/lower/id all null)");
+            return false;
+        }
+        bool did = false;
+        if (c.skinAlpha >= 0)
+        {
+            if (isT2) did |= SkinWriteTex2D(tex.TryCast<Texture2D>(), slot, c.skinAlpha, c.skinAlphaRect, phase);
+            else if (isRt) did |= SkinWriteRt(tex.TryCast<RenderTexture>(), slot, c.skinAlpha, c.skinAlphaRect, phase);
+            else Append("skinalpha " + phase + " slot=" + slot + " unsupportedType probe=" + TexTypeName(tex));
+        }
+        if (c.skinR.HasValue)
+        {
+            if (isRt) did |= SkinRgbRt(tex.TryCast<RenderTexture>(), slot, c, phase);
+            else Append("skinrgb " + phase + " slot=" + slot + " skipped type=" + TexTypeName(tex) + " (RT only)");
+        }
+        if (c.skinPaint == 1)
+        {
+            if (isRt) did |= SkinPaintRt(face, m, tex.TryCast<RenderTexture>(), slot, c, phase);
+            else Append("skinpaint " + phase + " slot=" + slot + " skipped type=" + TexTypeName(tex) + " (RT only)");
+        }
+        if (c.skinMulR.HasValue)
+        {
+            if (isRt) did |= SkinMulRt(tex.TryCast<RenderTexture>(), slot, c, phase);
+            else Append("skinmul " + phase + " slot=" + slot + " skipped type=" + TexTypeName(tex) + " (RT only)");
+        }
+        if (c.skinGainR.HasValue)
+        {
+            if (isRt) did |= SkinGainRt(tex.TryCast<RenderTexture>(), slot, c, phase);
+            else Append("skingain " + phase + " slot=" + slot + " skipped type=" + TexTypeName(tex) + " (RT only)");
+        }
+        return did;
+    }
+
+    static Material FaceMat0(HumanFace face)
+    {
+        try
+        {
+            var r = face.rendFace;
+            if (r == null) return null;
+            var mats = r.sharedMaterials;
+            if (mats != null && mats.Length > 0) return mats[0];
+        }
+        catch { }
+        return null;
+    }
+
+    static void SkinAlphaPass(HumanCustom hc, Cmd c, string phase)
+    {
+        try
+        {
+            var hu = hc.Human;
+            if (hu == null) { Append("skinalpha " + phase + " no Human"); return; }
+            var face = hu.face;
+            if (face == null) { Append("skinalpha " + phase + " no face"); return; }
+            Material m = FaceMat0(face);
+            if (m == null) { Append("skinalpha " + phase + " no rendFace material[0]"); return; }
+            int ok = 0;
+            for (int i = 0; i < SkinAlphaSlots.Length; i++)
+                if (SkinAlphaOne(face, m, SkinAlphaSlots[i], c, phase)) ok++;
+            Append("skinmodes " + phase + " done applied=" + ok + "/" + SkinAlphaSlots.Length + " alpha=" + (c.skinAlpha >= 0 ? c.skinAlpha.ToString() : "keep") + " rgb=" + (c.skinR.HasValue ? "set" : "none") + " paint=" + (c.skinPaint == 1 ? "1" : "0") + " src=" + c.outName);
+        }
+        catch (Exception e) { Append("skinalpha " + phase + " FAIL " + e.Message); }
+    }
+
+    static void ApplySkinAlpha(HumanCustom hc, Cmd c, string phase)
+    {
+        try
+        {
+            Append("skinparams src=" + c.outName + " restore=" + c.skinRestore + " paint=" + c.skinPaint
+                + " flip=" + (c.skinFlip < 0 ? 1 : c.skinFlip)
+                + " mul=" + (c.skinMulR.HasValue ? "(" + F3(c.skinMulR.Value) + "," + F3(c.skinMulG.Value) + "," + F3(c.skinMulB.Value) + ")" : "none")
+                + " gain=" + (c.skinGainR.HasValue ? "(" + F3(c.skinGainR.Value) + "," + F3(c.skinGainG.Value) + "," + F3(c.skinGainB.Value) + ")" : "none")
+                + " alpha=" + (c.skinAlpha >= 0 ? c.skinAlpha.ToString() : "keep")
+                + " rgb=" + (c.skinR.HasValue ? "(" + F3(c.skinR.Value) + "," + F3(c.skinG.Value) + "," + F3(c.skinB.Value) + ")" : "none")
+                + " paintSrc=" + (c.skinPaintSrc == null ? "none" : c.skinPaintSrc)
+                + " paintFile=" + (c.skinPaintFile == null ? "none" : c.skinPaintFile)
+                + " shot=" + c.skinAlphaShot);
+            if ((c.skinMulR.HasValue || c.skinGainR.HasValue) && c.skinRestore != 2)
+                Append("skinrel warn noRestore mul=" + (c.skinMulR.HasValue ? "1" : "0")
+                    + " gain=" + (c.skinGainR.HasValue ? "1" : "0")
+                    + " -> every shot compounds the previous shot's result (restore=2 for a stable baseline)");
+            SkinRestorePass(hc, c, phase);
+            if (c.skinFlip < 0) Append("skinflip default=1 src=" + c.outName);
+            if (!c.skinMulR.HasValue) Append("skinmul none src=" + c.outName);
+            if (!SkinAnyMode(c))
+            {
+                Append("skinAlpha keep src=" + c.outName);
+                Append("skinrgb none src=" + c.outName);
+                Append("skinpaint none src=" + c.outName);
+                return;
+            }
+            SkinAlphaPass(hc, c, phase);
+        }
+        catch (Exception e) { Append("skinAlpha FAIL " + e.Message); }
+    }
+
+    static void ApplySkinAlphaShot(HumanCustom hc, Cmd c)
+    {
+        try
+        {
+            if (c.skinAlphaShot != 1) return;
+            if (!SkinAnyMode(c)) { Append("skinmodes shot skipped src=" + c.outName + " (all modes off)"); return; }
+            SkinAlphaPass(hc, c, "shot");
+        }
+        catch (Exception e) { Append("skinAlphaShot FAIL " + e.Message); }
+    }
+
+    static void ApplyMatTint(HumanCustom hc, Cmd c)
+    {
+        try
+        {
+            var hu = hc.Human;
+            if (hu == null) { Append("mat no Human src=" + c.outName); return; }
+            var face = hu.face;
+            if (face == null) { Append("mat no face src=" + c.outName); return; }
+            bool white = c.matWhite == 1;
+            bool paint = Has3(c.matR, c.matG, c.matB);
+            if (!white && !paint) { Append("mat none src=" + c.outName + " (no matWhite/matR..matB)"); return; }
+            int mask = c.tintMaskTag != 0 ? c.tintMaskTag : (c.tintMaskValue != 0 ? c.tintMaskValue : MaskAll);
+            if (c.tintMaskTag != 0 && c.tintMaskValue != 0 && c.tintMaskTag != c.tintMaskValue)
+                Append("matScope matWhiteTag=" + MaskText(c.tintMaskTag) + " wins over value scope=" + MaskText(c.tintMaskValue));
+            Append("mat apply white=" + (white ? 1 : 0) + " paint=" + (paint ? 1 : 0) + " scope=" + MaskText(mask) + " src=" + c.outName);
+            MatVisit(face, "pre", white, paint ? c.matR : null, paint ? c.matG : null, paint ? c.matB : null, mask);
+        }
+        catch (Exception e) { Append("mat FAIL " + e.Message); }
+    }
+
+    // ---- alltex: full texture fingerprint of the materials that actually draw the face, so
+    //      "which bound texture holds the brow/lip/blush art" is answered by data. Read-only:
+    //      nothing is substituted, every slot the shader declares is listed as bound by the game. ----
+    static bool SkipTexSlot(string slot)
+    {
+        if (string.IsNullOrEmpty(slot)) return true;
+        string s = slot.ToLowerInvariant();
+        if (s.StartsWith("unity_")) return true;
+        if (s.Contains("lightmap")) return true;
+        if (s.Contains("shadowmask")) return true;
+        return false;
+    }
+
+    static bool IsWhiteOrBlack(TexStat st)
+    {
+        bool white = st.mr >= 0.96 && st.mg >= 0.96 && st.mb >= 0.96;
+        bool black = st.mr <= 0.04 && st.mg <= 0.04 && st.mb <= 0.04;
+        return white || black;
+    }
+
+    static void AllTexMat(Material m, string tag)
+    {
+        if (m == null) { Append("alltex " + tag + " mat=null"); return; }
+        string mn = "?", sh = "?";
+        try { mn = m.name; } catch { }
+        try { sh = m.shader != null ? m.shader.name : "null"; } catch { }
+        string[] names = null;
+        try { names = m.GetTexturePropertyNames(); }
+        catch (Exception e) { Append("alltex " + tag + " GetTexturePropertyNames FAIL " + e.Message); return; }
+        Append("alltex " + tag + " mat=" + mn + " shader=" + sh + " slots=" + (names == null ? 0 : names.Length));
+        if (names == null) return;
+        int bound = 0, art = 0, skipped = 0;
+        string artSlots = "";
+        for (int i = 0; i < names.Length; i++)
+        {
+            string slot = names[i];
+            if (SkipTexSlot(slot)) { skipped++; continue; }
+            Texture t = null;
+            try { t = m.GetTexture(slot); } catch { }
+            var st = TexSample(t);
+            if (st == null) st = new TexStat();
+            bool none = st.note == "null";
+            string tex = none ? "null" : st.disp;
+            string size = none ? "-" : st.w + "x" + st.h;
+            string fmt = none ? "-" : st.fmt;
+            string mean = st.ok ? "(" + F3(st.mr) + "," + F3(st.mg) + "," + F3(st.mb) + "," + F3(st.ma) + ")" : "(-,-,-,-)";
+            string opa = st.ok ? F3((double)st.opaque / st.samples) : "-";
+            string sum = st.ok ? st.sum.ToString("0", CultureInfo.InvariantCulture) : "-";
+            string line = "alltex " + tag + " slot=" + slot + " texType=" + TexTypeName(t) + " tex=" + tex + " size=" + size + " fmt=" + fmt
+                + " id=" + st.id + " mean=" + mean + " opaque=" + opa + " sum=" + sum;
+            if (st.note != null) line += " pixel=" + st.note;
+            Append(line);
+            if (!none) bound++;
+            if (st.ok && !IsWhiteOrBlack(st)) { art++; artSlots += (artSlots.Length == 0 ? "" : ",") + slot; }
+        }
+        Append("alltex " + tag + " done bound=" + bound + " art=" + art + " skippedEnv=" + skipped
+            + " artSlots=" + (artSlots.Length == 0 ? "none" : artSlots));
+    }
+
+    static void LogAllTex(HumanCustom hc)
+    {
+        try
+        {
+            var hu = hc.Human;
+            if (hu == null) { Append("alltex no Human"); return; }
+            var face = hu.face;
+            if (face == null) { Append("alltex no face"); return; }
+            Material f0 = null;
+            try
+            {
+                var r = face.rendFace;
+                if (r != null) { var mats = r.sharedMaterials; if (mats != null && mats.Length > 0) f0 = mats[0]; }
+            }
+            catch (Exception e) { Append("alltex rendFace[0] materials FAIL " + e.Message); }
+            AllTexMat(f0, "rendFace[0]");
+            try
+            {
+                var eye = face.rendEye;
+                if (eye != null && eye.Length > 0) AllTexMat(MatOf(eye[0], "rendEye[0]", "alltex"), "rendEye[0]");
+                else Append("alltex rendEye[0] renderer=null");
+            }
+            catch (Exception e) { Append("alltex rendEye[0] FAIL " + e.Message); }
+            AllTexMat(MatOf(face.rendEyelid, "rendEyelid", "alltex"), "rendEyelid");
+            AllTexMat(MatOf(face.rendEyebrow, "rendEyebrow", "alltex"), "rendEyebrow");
+        }
+        catch (Exception e) { Append("alltex FAIL " + e.Message); }
+    }
+
+    // ---- skinregions: which parts of the readable face mask carry colour. A global mean cannot rule
+    //      out local art, so this reports the whole image, a 4x4 grid and five named boxes, plus a
+    //      1/16 colour quantisation to tell flat grey from painted content. Read-only. ----
+    static void RegLine(Color32[] px, int w, int h, string cl, int x0, int y0, int x1, int y1)
+    {
+        if (px == null || px.Length == 0 || w < 1 || h < 1) { Append("skinreg cl=" + cl + " noPixels"); return; }
+        x0 = x0 < 0 ? 0 : (x0 > w ? w : x0);
+        y0 = y0 < 0 ? 0 : (y0 > h ? h : y0);
+        x1 = x1 < 0 ? 0 : (x1 > w ? w : x1);
+        y1 = y1 < 0 ? 0 : (y1 > h ? h : y1);
+        if (x1 < x0) x1 = x0;
+        if (y1 < y0) y1 = y0;
+        long n = 0;
+        double sr = 0, sg = 0, sb = 0;
+        int mnr = 255, mng = 255, mnb = 255, mxr = 0, mxg = 0, mxb = 0;
+        for (int y = y0; y < y1; y++)
+        {
+            int rowBase = y * w;
+            for (int x = x0; x < x1; x++)
+            {
+                int i = rowBase + x;
+                if (i < 0 || i >= px.Length) continue;
+                Color32 c = px[i];
+                sr += c.r; sg += c.g; sb += c.b;
+                if (c.r < mnr) mnr = c.r;
+                if (c.g < mng) mng = c.g;
+                if (c.b < mnb) mnb = c.b;
+                if (c.r > mxr) mxr = c.r;
+                if (c.g > mxg) mxg = c.g;
+                if (c.b > mxb) mxb = c.b;
+                n++;
+            }
+        }
+        if (n == 0) { Append("skinreg cl=" + cl + " empty rect=" + x0 + "," + y0 + "," + x1 + "," + y1); return; }
+        double mr = sr / n / 255.0, mg = sg / n / 255.0, mb = sb / n / 255.0;
+        Append("skinreg cl=" + cl + " rect=" + x0 + "," + y0 + "," + x1 + "," + y1
+            + " mean=(" + F3(mr) + "," + F3(mg) + "," + F3(mb) + ")"
+            + " min=(" + F3(mnr / 255.0) + "," + F3(mng / 255.0) + "," + F3(mnb / 255.0) + ")"
+            + " max=(" + F3(mxr / 255.0) + "," + F3(mxg / 255.0) + "," + F3(mxb / 255.0) + ")"
+            + " redDominant=" + ((mr - mg) > 0.05 ? "true" : "false") + " px=" + n);
+    }
+
+    // Baseline of the skin RT, kept in MANAGED memory: a Texture2D field turns into a fake-null once
+    // the native texture is destroyed (Unity overloads ==), which is how round102 reported
+    // "cache=captured size=null" while every restore fell through to noCache.
+    class SkinBase
+    {
+        public int w, h;
+        public Color32[] px;
+        public Texture2D tex;
+    }
+
+    static readonly Dictionary<string, SkinBase> SkinCache = new Dictionary<string, SkinBase>();
+    static int SkinCaptureFails;
+
+    static string SkinDiskPath()
+    {
+        try { return Path.Combine(OutDir, "skin_baseline.raw"); } catch { return null; }
+    }
+
+    static string CacheState()
+    {
+        if (SkinCache.Count > 0)
+        {
+            string s = "captured";
+            foreach (var kv in SkinCache)
+            {
+                SkinBase b = kv.Value;
+                if (b == null || b.px == null) { s += " slot=" + kv.Key + " size=none"; continue; }
+                s += " slot=" + kv.Key + " size=" + b.w + "x" + b.h;
+            }
+            return s;
+        }
+        string p = SkinDiskPath();
+        try
+        {
+            if (p != null && File.Exists(p)) return "disk bytes=" + new FileInfo(p).Length;
+        }
+        catch { }
+        return "none";
+    }
+
+    static bool SkinDiskWrite(Color32[] px, int w, int h)
+    {
+        string p = SkinDiskPath();
+        if (p == null || px == null || w < 1 || h < 1 || px.Length != w * h)
+        { Append("skinrestore disk=write FAIL noPixels"); return false; }
+        try
+        {
+            byte[] raw = new byte[px.Length * 4];
+            for (int i = 0; i < px.Length; i++)
+            {
+                int o = i * 4;
+                raw[o] = px[i].r; raw[o + 1] = px[i].g; raw[o + 2] = px[i].b; raw[o + 3] = px[i].a;
+            }
+            using (var fs = new FileStream(p, FileMode.Create, FileAccess.Write, FileShare.None))
+            using (var bw2 = new BinaryWriter(fs))
+            {
+                bw2.Write(w);
+                bw2.Write(h);
+                bw2.Write(raw);
+                bw2.Flush();
+            }
+            long len = 0;
+            try { len = new FileInfo(p).Length; } catch { }
+            Append("skinrestore disk=write ok bytes=" + len + " size=" + w + "x" + h + " path=" + p);
+            return true;
+        }
+        catch (Exception e) { Append("skinrestore disk=write FAIL " + e.Message); return false; }
+    }
+
+    static Color32[] SkinDiskRead(out int w, out int h)
+    {
+        w = 0; h = 0;
+        string p = SkinDiskPath();
+        if (p == null || !File.Exists(p)) return null;
+        try
+        {
+            using (var fs = new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.Read))
+            using (var br = new BinaryReader(fs))
+            {
+                long len = fs.Length;
+                if (len < 9) { Append("skinrestore disk=read FAIL short file bytes=" + len); return null; }
+                w = br.ReadInt32();
+                h = br.ReadInt32();
+                long want = (long)w * h * 4;
+                if (w < 1 || h < 1 || len - 8 < want)
+                {
+                    Append("skinrestore disk=read FAIL header w=" + w + " h=" + h + " bytes=" + len);
+                    w = 0; h = 0;
+                    return null;
+                }
+                byte[] raw = br.ReadBytes((int)want);
+                if (raw == null || raw.Length != want) { Append("skinrestore disk=read FAIL truncated"); w = 0; h = 0; return null; }
+                Color32[] px = new Color32[w * h];
+                for (int i = 0; i < px.Length; i++)
+                {
+                    int o = i * 4;
+                    Color32 cc = new Color32();
+                    cc.r = raw[o]; cc.g = raw[o + 1]; cc.b = raw[o + 2]; cc.a = raw[o + 3];
+                    px[i] = cc;
+                }
+                    Append("skinrestore disk=read ok bytes=" + len + " size=" + w + "x" + h + " path=" + p);
+                return px;
+            }
+        }
+        catch (Exception e) { Append("skinrestore disk=read FAIL " + e.Message); w = 0; h = 0; return null; }
+    }
+
+    // 8x8 grid of cell centres must match exactly
+    static bool SkinGridMatch(Color32[] a, Color32[] b, int w, int h)
+    {
+        if (a == null || b == null || a.Length != b.Length || w < 8 || h < 8) return false;
+        for (int gy = 0; gy < 8; gy++)
+        {
+            int y = (int)(((long)gy * 2 + 1) * h / 16);
+            for (int gx = 0; gx < 8; gx++)
+            {
+                int x = (int)(((long)gx * 2 + 1) * w / 16);
+                int i = y * w + x;
+                if (i < 0 || i >= a.Length) return false;
+                Color32 ca = a[i], cb = b[i];
+                if (ca.r != cb.r || ca.g != cb.g || ca.b != cb.b || ca.a != cb.a) return false;
+            }
+        }
+        return true;
+    }
+
+    static Texture2D TexFromPixels(Color32[] px, int w, int h)
+    {
+        try
+        {
+            Texture2D t = new Texture2D(w, h, TextureFormat.RGBA32, false);
+            t.SetPixels32(px);
+            t.Apply(false, false);
+            return t;
+        }
+        catch (Exception e) { Append("skinrestore texFromPixels FAIL " + e.Message); return null; }
+    }
+
+    // unconditional snapshot of what the skin RT holds right now (start of every stage)
+    static void LogSkinInit(HumanCustom hc, Cmd c, string phase)
+    {
+        try
+        {
+            var hu = hc.Human;
+            if (hu == null) { Append("skininit phase=" + phase + " no Human"); return; }
+            var face = hu.face;
+            if (face == null) { Append("skininit phase=" + phase + " no face"); return; }
+            Material m = FaceMat0(face);
+            if (m == null) { Append("skininit phase=" + phase + " no rendFace material[0]"); return; }
+            for (int i = 0; i < SkinAlphaSlots.Length; i++)
+            {
+                string slot = SkinAlphaSlots[i];
+                string how;
+                Texture tex = ResolveTex(m, slot, phase, out how);
+                if (tex == null) { Append("skininit phase=" + phase + " slot=" + slot + " mean=none"); continue; }
+                RenderTexture rt = null;
+                try { rt = tex.TryCast<RenderTexture>(); } catch { }
+                int id = IdOf(tex);
+                if (rt == null)
+                { Append("skininit phase=" + phase + " slot=" + slot + " id=" + id + " mean=none type=" + TexTypeName(tex)); continue; }
+                string rerr, rhow;
+                Texture2D t2 = RtRead(rt, out rerr, out rhow);
+                if (t2 == null) { Append("skininit phase=" + phase + " slot=" + slot + " id=" + id + " mean=none readback FAIL " + rerr); continue; }
+                Color32[] px = null;
+                try { px = t2.GetPixels32(); } catch { }
+                if (px == null || px.Length == 0) { Append("skininit phase=" + phase + " slot=" + slot + " id=" + id + " mean=none noPixels"); continue; }
+                int w = 0;
+                try { w = t2.width; } catch { }
+                if (w < 1) w = 1;
+                double mr, mg, mb;
+                MeanRGB(px, w, 0, 0, w, px.Length / w, out mr, out mg, out mb);
+                Append("skininit phase=" + phase + " slot=" + slot + " id=" + id + " mean=(" + F3(mr) + "," + F3(mg) + "," + F3(mb) + ")");
+            }
+            if (SkinAlphaSlots.Length == 0) Append("skininit phase=" + phase + " no slots");
+            Append("skinrestore cache=" + CacheState());
+        }
+        catch (Exception e) { Append("skininit " + phase + " FAIL " + e.Message); }
+    }
+
+    // skinRestore=1 snapshots the current RT as the baseline; =2 writes that baseline back first
+    static void SkinRestorePass(HumanCustom hc, Cmd c, string phase)
+    {
+        try
+        {
+            if (c.skinRestore == 0) return;
+            var hu = hc.Human;
+            if (hu == null) { Append("skinrestore " + phase + " no Human"); return; }
+            var face = hu.face;
+            if (face == null) { Append("skinrestore " + phase + " no face"); return; }
+            Material m = FaceMat0(face);
+            if (m == null) { Append("skinrestore " + phase + " no rendFace material[0]"); return; }
+            for (int i = 0; i < SkinAlphaSlots.Length; i++)
+            {
+                string slot = SkinAlphaSlots[i];
+                string how;
+                Texture tex = ResolveTex(m, slot, phase, out how);
+                if (tex == null) { Append("skinrestore " + phase + " slot=" + slot + " noTexture"); continue; }
+                RenderTexture rt = null;
+                try { rt = tex.TryCast<RenderTexture>(); } catch { }
+                if (rt == null)
+                { Append("skinrestore " + phase + " slot=" + slot + " skipped type=" + TexTypeName(tex) + " (RT only)"); continue; }
+                int id = IdOf(tex);
+                int w = 0, h = 0;
+                string fmt = "?";
+                try { w = rt.width; h = rt.height; fmt = rt.format.ToString(); } catch { }
+                if (c.skinRestore == 1)
+                {
+                    string rerr, rhow;
+                    Texture2D cur = RtRead(rt, out rerr, out rhow);
+                    Append("skinrestore capinfo slot=" + slot + " type=" + rhow + " w=" + w + " h=" + h + " fmt=RT:" + fmt
+                        + " readback=" + (cur == null ? "null" : "ok"));
+                    if (cur == null)
+                    {
+                        SkinCaptureFails++;
+                        Append("skinrestore capture slot=" + slot + " id=" + id + " FAIL reason=null readback " + rerr);
+                        if (SkinCaptureFails >= 2) Append("skinrestore disk=write skipped noPixels");
+                        continue;
+                    }
+                    Color32[] px = null;
+                    try { px = cur.GetPixels32(); } catch (Exception e) { Append("skinrestore capture GetPixels32 FAIL " + e.Message); }
+                    if (px == null || px.Length == 0 || w < 1 || h < 1 || px.Length != w * h)
+                    {
+                        SkinCaptureFails++;
+                        Append("skinrestore capture slot=" + slot + " id=" + id + " FAIL reason=size 0 px=" + (px == null ? -1 : px.Length) + " want=" + (w * h));
+                        continue;
+                    }
+                    double mr, mg, mb;
+                    MeanRGB(px, w, 0, 0, w, h, out mr, out mg, out mb);
+                    Texture2D copy = TexFromPixels(px, w, h);
+                    Color32[] back = null;
+                    try { back = copy != null ? copy.GetPixels32() : null; } catch { }
+                    if (back == null || back.Length != px.Length)
+                    {
+                        SkinCaptureFails++;
+                        Append("skinrestore capture slot=" + slot + " id=" + id + " FAIL reason=null key copyPx=" + (back == null ? -1 : back.Length));
+                        if (SkinCaptureFails >= 2) SkinDiskWrite(px, w, h);
+                        continue;
+                    }
+                    if (!SkinGridMatch(px, back, w, h))
+                    {
+                        SkinCaptureFails++;
+                        Append("skinrestore capture slot=" + slot + " id=" + id + " FAIL reason=verify mismatch");
+                        if (SkinCaptureFails >= 2) SkinDiskWrite(px, w, h);
+                        continue;
+                    }
+                    SkinBase nb = new SkinBase();
+                    nb.w = w; nb.h = h; nb.px = px; nb.tex = copy;
+                    SkinCache[slot] = nb;
+                    SkinCaptureFails = 0;
+                    Append("skinrestore cache=captured slot=" + slot + " size=" + w + "x" + h
+                        + " mean=(" + F3(mr) + "," + F3(mg) + "," + F3(mb) + ") verify=match");
+                    continue;
+                }
+                // ---- restore ----
+                Color32[] bpx = null;
+                int bw = 0, bh = 0;
+                string src = "none";
+                SkinBase cb = null;
+                SkinCache.TryGetValue(slot, out cb);
+                if (cb != null && cb.px != null)
+                {
+                    bpx = cb.px; bw = cb.w; bh = cb.h;
+                    bool alive = false;
+                    try { alive = cb.tex != null && cb.tex.width == bw && cb.tex.height == bh; } catch { }
+                    src = alive ? "cacheTex" : "cachePixels";
+                }
+                if (bpx == null)
+                {
+                    int dw, dh;
+                    Color32[] dpx = SkinDiskRead(out dw, out dh);
+                    if (dpx != null) { bpx = dpx; bw = dw; bh = dh; src = "disk"; }
+                }
+                if (bpx == null)
+                { Append("skinrestore applied slot=" + slot + " id=" + id + " noCache (run skinRestore=1 first)"); continue; }
+                if (bw != w || bh != h)
+                { Append("skinrestore applied slot=" + slot + " id=" + id + " size mismatch cache=" + bw + "x" + bh + " rt=" + w + "x" + h + " src=" + src); continue; }
+                string brerr, brhow;
+                Texture2D now = RtRead(rt, out brerr, out brhow);
+                Color32[] bp = null;
+                try { bp = now != null ? now.GetPixels32() : null; } catch { }
+                double bmr, bmg, bmb;
+                MeanRGB(bp, w, 0, 0, w, h, out bmr, out bmg, out bmb);
+                Texture2D useTex = src == "cacheTex" ? cb.tex : TexFromPixels(bpx, bw, bh);
+                if (useTex == null) { Append("skinrestore applied slot=" + slot + " id=" + id + " rebuild FAIL src=" + src); continue; }
+                string whow = "none";
+                try { Graphics.CopyTexture(useTex, 0, 0, rt, 0, 0); whow = "copytexture"; }
+                catch (Exception e1)
+                {
+                    try { Graphics.Blit(useTex, rt); whow = "blit"; }
+                    catch (Exception e2) { Append("skinrestore applied slot=" + slot + " id=" + id + " write BACK FAIL copytexture: " + e1.Message + " / blit: " + e2.Message); continue; }
+                }
+                int mism = 0, cmp = 0;
+                Color32[] ap = null;
+                try
+                {
+                    string cerr;
+                    Texture2D chk = RtRead(rt, out cerr);
+                    if (chk != null)
+                    {
+                        ap = chk.GetPixels32();
+                        if (ap != null && ap.Length == bpx.Length)
+                        {
+                            int step = ap.Length > 4096 ? ap.Length / 4096 : 1;
+                            for (int k = 0; k < ap.Length; k += step)
+                            {
+                                cmp++;
+                                Color32 a = ap[k], b2 = bpx[k];
+                                if (a.r != b2.r || a.g != b2.g || a.b != b2.b || a.a != b2.a) mism++;
+                            }
+                        }
+                    }
+                }
+                catch { }
+                double amr, amg, amb;
+                MeanRGB(ap, w, 0, 0, w, h, out amr, out amg, out amb);
+                Append("skinrestore applied slot=" + slot + " id=" + id + " size=" + w + "x" + h
+                    + " before=(" + F3(bmr) + "," + F3(bmg) + "," + F3(bmb) + ")"
+                    + " after=(" + F3(amr) + "," + F3(amg) + "," + F3(amb) + ")"
+                    + " src=" + src + " write=" + whow + " cmp=" + cmp + " mismatch=" + mism
+                    + " stuck=" + (mism == 0 && cmp > 0 ? "1" : "0"));
+            }
+        }
+        catch (Exception e) { Append("skinrestore " + phase + " FAIL " + e.Message); }
+    }
+
+    // ---- live-object dumps: the point is to see what is actually attached at runtime, including
+    //      properties this plugin does not know about ----
+    static string MatName(Material m)
+    {
+        string s = null;
+        try { s = m.name; } catch { }
+        return string.IsNullOrEmpty(s) ? "<empty>" : s;
+    }
+
+    static string ShaderName(Material m)
+    {
+        string s = null;
+        try { var sh = m.shader; if (sh != null) s = sh.name; } catch { }
+        return string.IsNullOrEmpty(s) ? "<null>" : s;
+    }
+
+    static int IdOfMat(Material m)
+    {
+        int id = 0;
+        try { id = m.GetInstanceID(); } catch { }
+        return id;
+    }
+
+    static bool NameHas(string name, string a, string b)
+    {
+        if (name == null || name.Length == 0) return false;
+        string n = name.ToLowerInvariant();
+        if (n.Contains(a)) return true;
+        return b != null && n.Contains(b);
+    }
+
+    static void DumpMatProps(string tag, Material mat, string rendName, int slot, bool props)
+    {
+        string mn = MatName(mat);
+        string sn = ShaderName(mat);
+        int mid = IdOfMat(mat);
+        Append(tag + " rend=" + rendName + " mat=" + mn + " shader=" + sn + " id=" + mid + " slot=" + slot
+            + (props ? "" : " props=skipped"));
+        if (!props) return;
+        Shader sh = null;
+        int cnt = 0;
+        try { sh = mat.shader; if (sh != null) cnt = sh.GetPropertyCount(); } catch { }
+        Append(tag + " props mat=" + mn + " id=" + mid + " count=" + cnt);
+        for (int i = 0; i < cnt; i++)
+        {
+            string pn = null;
+            UnityEngine.Rendering.ShaderPropertyType pt = UnityEngine.Rendering.ShaderPropertyType.Float;
+            try { pn = sh.GetPropertyName(i); pt = sh.GetPropertyType(i); } catch { continue; }
+            if (pn == null) continue;
+            if (pt == UnityEngine.Rendering.ShaderPropertyType.Texture)
+            {
+                Texture t = null;
+                try { t = mat.GetTexture(pn); } catch { }
+                if (t == null)
+                { Append(tag + " tex prop=" + pn + " obj=<null> id=0 size=0x0 fmt=- type=<null> mat=" + mn + " id=" + mid); continue; }
+                string on = null;
+                int tw = 0, th = 0;
+                string tf = "?";
+                try { on = t.name; } catch { }
+                if (string.IsNullOrEmpty(on)) on = "<empty>";
+                try { tw = t.width; th = t.height; } catch { }
+                RenderTexture rt = null;
+                Texture2D t2 = null;
+                try { rt = t.TryCast<RenderTexture>(); } catch { }
+                try { t2 = t.TryCast<Texture2D>(); } catch { }
+                if (rt != null) { try { tf = rt.format.ToString(); } catch { } }
+                else if (t2 != null) { try { tf = t2.format.ToString(); } catch { } }
+                Append(tag + " tex prop=" + pn + " obj=" + on + " id=" + IdOf(t) + " size=" + tw + "x" + th
+                    + " fmt=" + tf + " type=" + TexTypeName(t) + " mat=" + mn + " id=" + mid);
+            }
+            else if (pt == UnityEngine.Rendering.ShaderPropertyType.Color)
+            {
+                Color cc;
+                try { cc = mat.GetColor(pn); } catch { continue; }
+                Append(tag + " col prop=" + pn + " rgba=(" + F3(cc.r) + "," + F3(cc.g) + "," + F3(cc.b) + "," + F3(cc.a) + ")"
+                    + " mat=" + mn + " id=" + mid);
+            }
+            else if (pt == UnityEngine.Rendering.ShaderPropertyType.Vector)
+            {
+                Vector4 vv;
+                try { vv = mat.GetVector(pn); } catch { continue; }
+                Append(tag + " vec prop=" + pn + " v=(" + F3(vv.x) + "," + F3(vv.y) + "," + F3(vv.z) + "," + F3(vv.w) + ")"
+                    + " mat=" + mn + " id=" + mid);
+            }
+            else
+            {
+                float fv;
+                try { fv = mat.GetFloat(pn); } catch { continue; }
+                Append(tag + " flt prop=" + pn + " v=" + F3(fv) + " mat=" + mn + " id=" + mid);
+            }
+        }
+        string ks = "";
+        try
+        {
+            var kws = mat.shaderKeywords;
+            if (kws != null)
+            {
+                for (int i = 0; i < kws.Length; i++)
+                {
+                    string k = kws[i];
+                    if (string.IsNullOrEmpty(k)) continue;
+                    ks += (ks.Length == 0 ? "" : ",") + k;
+                }
+            }
+        }
+        catch { }
+        string ts = "absent";
+        try { if (mat.HasProperty("_TypeSelect")) ts = F3(mat.GetFloat("_TypeSelect")); } catch { }
+        Append(tag + " keywords keystring=" + (ks.Length == 0 ? "<none>" : ks) + " _TypeSelect=" + ts
+            + " mat=" + mn + " id=" + mid);
+    }
+
+    // eye: every live skinned renderer named like hitomi/eye, and everything on its materials
+    static void EyeDump(HumanCustom hc, Cmd c)
+    {
+        try
+        {
+            var seen = new HashSet<int>();
+            int rends = 0, mats = 0, capped = 0;
+            UnityEngine.Object[] objs = null;
+            try { objs = Resources.FindObjectsOfTypeAll(Il2CppInterop.Runtime.Il2CppType.Of<SkinnedMeshRenderer>()); }
+            catch (Exception e) { Append("eyedump scan FAIL " + e.Message); return; }
+            if (objs == null) { Append("eyedump scan null"); return; }
+            Append("eyedump scan skinned=" + objs.Length);
+            for (int i = 0; i < objs.Length; i++)
+            {
+                var o = objs[i];
+                if (o == null) continue;
+                SkinnedMeshRenderer smr = null;
+                try { smr = o.TryCast<SkinnedMeshRenderer>(); } catch { }
+                if (smr == null) continue;
+                string rn = null;
+                try { rn = smr.name; } catch { }
+                if (!NameHas(rn, "hitomi", "eye")) continue;
+                if (string.IsNullOrEmpty(rn)) rn = "<empty>";
+                rends++;
+                Material[] ms = MatsOf(smr);
+                for (int j = 0; j < ms.Length; j++)
+                {
+                    Material mm = ms[j];
+                    if (mm == null) continue;
+                    int mid = IdOfMat(mm);
+                    bool first = seen.Add(mid);
+                    if (!first)
+                    { Append("eyedump repeat rend=" + rn + " mat=" + MatName(mm) + " id=" + mid + " slot=" + j + " (props already emitted)"); continue; }
+                    if (mats >= 20) { capped++; DumpMatProps("eyedump", mm, rn, j, false); continue; }
+                    mats++;
+                    DumpMatProps("eyedump", mm, rn, j, true);
+                }
+            }
+            Append("eyedump done rends=" + rends + " mats=" + mats + " capped=" + capped
+                + " src=" + c.outName);
+        }
+        catch (Exception e) { Append("eyedump FAIL " + e.Message); }
+    }
+
+    // skin: every live face drawable, and which material the skin shader actually runs
+    static void SkinDump(HumanCustom hc, Cmd c)
+    {
+        try
+        {
+            var hu = hc.Human;
+            if (hu == null) { Append("skindump no Human"); return; }
+            var face = hu.face;
+            if (face == null) { Append("skindump no face"); return; }
+            var seen = new HashSet<int>();
+            Renderer[] rs = FaceRenderers(face);
+            int rends = 0, mats = 0, capped = 0;
+            Append("skindump scan renderers=" + rs.Length);
+            for (int i = 0; i < rs.Length; i++)
+            {
+                Renderer r = rs[i];
+                if (r == null) continue;
+                string rn = null;
+                try { rn = r.name; } catch { }
+                if (string.IsNullOrEmpty(rn)) rn = "<empty>";
+                rends++;
+                Material[] ms = MatsOf(r);
+                for (int j = 0; j < ms.Length; j++)
+                {
+                    Material mm = ms[j];
+                    if (mm == null) continue;
+                    int mid = IdOfMat(mm);
+                    bool first = seen.Add(mid);
+                    if (!first)
+                    { Append("skindump repeat rend=" + rn + " mat=" + MatName(mm) + " id=" + mid + " slot=" + j + " (props already emitted)"); continue; }
+                    if (mats >= 24) { capped++; DumpMatProps("skindump", mm, rn, j, false); continue; }
+                    mats++;
+                    DumpMatProps("skindump", mm, rn, j, true);
+                    // is this the bundle material or the create-path material the game swaps in?
+                    string mn2 = MatName(mm);
+                    string sn2 = ShaderName(mm);
+                    string path = "other";
+                    if (NameHas(mn2, "cf_m_head_create", null) || NameHas(sn2, "jm_create_main_skin_head", null)) path = "create";
+                    else if (NameHas(mn2, "cm_m_face", null) || NameHas(sn2, "lif_main_skin_head", null)) path = "bundle";
+                    string mainCol = "absent";
+                    try
+                    {
+                        if (mm.HasProperty("_Main_color"))
+                        {
+                            Color mc = mm.GetColor("_Main_color");
+                            mainCol = "(" + F3(mc.r) + "," + F3(mc.g) + "," + F3(mc.b) + "," + F3(mc.a) + ")";
+                        }
+                    }
+                    catch { }
+                    Append("skindump live rend=" + rn + " slot=" + j + " mat=" + mn2 + " shader=" + sn2 + " id=" + mid
+                        + " path=" + path + " _Main_color=" + mainCol);
+                }
+            }
+            Append("skindump done rends=" + rends + " mats=" + mats + " capped=" + capped + " src=" + c.outName);
+        }
+        catch (Exception e) { Append("skindump FAIL " + e.Message); }
+    }
+
+    static void LogSkinRegions(HumanCustom hc, Cmd c)
+    {
+        try
+        {
+            var hu = hc.Human;
+            if (hu == null) { Append("skinreg no Human"); return; }
+            var face = hu.face;
+            if (face == null) { Append("skinreg no face"); return; }
+            Material m = FaceMat0(face);
+            if (m == null) { Append("skinreg no rendFace material[0]"); return; }
+            Texture tex = null;
+            try { tex = m.GetTexture("_Create_jm_main_skin_head"); } catch { }
+            if (tex == null) { Append("skinreg slot=_Create_jm_main_skin_head noTexture"); return; }
+            Texture2D t2 = null;
+            string how = "texture2d";
+            RenderTexture rt = null;
+            try { rt = tex.TryCast<RenderTexture>(); } catch { }
+            if (rt != null)
+            {
+                string rerr, rhow;
+                t2 = RtRead(rt, out rerr, out rhow);
+                how = "rt:" + rhow;
+                if (t2 == null) { Append("skinreg rt readback FAIL " + rerr); return; }
+            }
+            else
+            {
+                try { t2 = tex.TryCast<Texture2D>(); } catch { }
+                if (t2 == null) { Append("skinreg unsupported probe=" + TexTypeName(tex)); return; }
+            }
+            int w = 0, h = 0, id = 0;
+            try { w = t2.width; h = t2.height; id = tex.GetInstanceID(); } catch { }
+            Color32[] px = null;
+            try { px = t2.GetPixels32(); }
+            catch (Exception e) { Append("skinreg GetPixels32 FAIL " + e.Message); return; }
+            if (px == null || px.Length == 0 || w < 1) { Append("skinreg noPixels"); return; }
+            h = px.Length / w;
+            Append("skinreg slot=_Create_jm_main_skin_head type=" + TexTypeName(tex) + " read=" + how
+                + " id=" + id + " size=" + w + "x" + h + " pixels=" + px.Length);
+            RegLine(px, w, h, "whole", 0, 0, w, h);
+            for (int gy = 0; gy < 4; gy++)
+            {
+                int y0 = (int)((long)gy * h / 4);
+                int y1 = (int)((long)(gy + 1) * h / 4);
+                for (int gx = 0; gx < 4; gx++)
+                {
+                    int x0 = (int)((long)gx * w / 4);
+                    int x1 = (int)((long)(gx + 1) * w / 4);
+                    RegLine(px, w, h, "cell-" + gx + "-" + gy, x0, y0, x1, y1);
+                }
+            }
+            // five boxes as fractions of the texture (y measured from the bottom, Unity pixel order)
+            string[] names = { "forehead", "cheek-left", "cheek-right", "lip", "chin" };
+            double[] bx0 = { 0.30, 0.10, 0.65, 0.40, 0.35 };
+            double[] bx1 = { 0.70, 0.35, 0.90, 0.60, 0.65 };
+            double[] by0 = { 0.55, 0.40, 0.40, 0.20, 0.05 };
+            double[] by1 = { 0.85, 0.65, 0.65, 0.38, 0.20 };
+            for (int i = 0; i < names.Length; i++)
+            {
+                int x0 = (int)(bx0[i] * w), x1 = (int)(bx1[i] * w);
+                int y0 = (int)(by0[i] * h), y1 = (int)(by1[i] * h);
+                RegLine(px, w, h, names[i], x0, y0, x1, y1);
+            }
+            // flat grey or painted content: quantise each channel to 1/16 and count distinct colours
+            bool[] seen = new bool[4096];
+            bool[] seenA = new bool[256];
+            int nd = 0, na = 0;
+            for (int i = 0; i < px.Length; i++)
+            {
+                Color32 q = px[i];
+                int key = ((q.r >> 4) << 8) | ((q.g >> 4) << 4) | (q.b >> 4);
+                if (!seen[key]) { seen[key] = true; nd++; }
+                if (!seenA[q.a]) { seenA[q.a] = true; na++; }
+            }
+            Append("skinreg quant q=16 distinct=" + nd + "/4096 alphaDistinct=" + na + "/256"
+                + " src=" + c.outName);
+        }
+        catch (Exception e) { Append("skinreg FAIL " + e.Message); }
+    }
+
+    static void LogMatDiag(HumanCustom hc, Cmd c)
+    {
+        try
+        {
+            var hu = hc.Human;
+            if (hu == null) { Append("mat shot no Human"); return; }
+            var face = hu.face;
+            if (face == null) { Append("mat shot no face"); return; }
+            MatVisit(face, "shot", false, null, null, null, MaskAll);
+            LogFaceTex(face, "shot");
+            LogMatPropsShot(face, c);
+        }
+        catch (Exception e) { Append("mat shot FAIL " + e.Message); }
+    }
+
+    // ---- renderer scoping: every material pass can be narrowed to one drawable so an ablation cannot
+    //      destroy the rest of the face. Tags: Face, Eyebrow, EyelashUp, EyelashDown, Eyelid, Eye.
+    //      Scope 0 means "all six", which is the historical behaviour and stays byte-compatible. ----
+    const int BitFace = 1, BitBrow = 2, BitLashUp = 4, BitLashDown = 8, BitEyelid = 16, BitEye = 32;
+    const int MaskAll = 63;
+
+    static int ScopeTag(string s)
+    {
+        if (string.IsNullOrEmpty(s)) return 0;
+        string t = s.Trim();
+        if (string.Equals(t, "Face", StringComparison.OrdinalIgnoreCase)) return BitFace;
+        if (string.Equals(t, "Eyebrow", StringComparison.OrdinalIgnoreCase)) return BitBrow;
+        if (string.Equals(t, "EyelashUp", StringComparison.OrdinalIgnoreCase)) return BitLashUp;
+        if (string.Equals(t, "EyelashDown", StringComparison.OrdinalIgnoreCase)) return BitLashDown;
+        if (string.Equals(t, "Eyelid", StringComparison.OrdinalIgnoreCase)) return BitEyelid;
+        if (string.Equals(t, "Eye", StringComparison.OrdinalIgnoreCase)) return BitEye;
+        return 0;
+    }
+
+    static string ScopeName(int bit)
+    {
+        if (bit == BitFace) return "Face";
+        if (bit == BitBrow) return "Eyebrow";
+        if (bit == BitLashUp) return "EyelashUp";
+        if (bit == BitLashDown) return "EyelashDown";
+        if (bit == BitEyelid) return "Eyelid";
+        if (bit == BitEye) return "Eye";
+        return "?";
+    }
+
+    static string MaskText(int mask)
+    {
+        if (mask == 0) mask = MaskAll;
+        string s = "";
+        int[] bits = { BitFace, BitBrow, BitLashUp, BitLashDown, BitEyelid, BitEye };
+        for (int i = 0; i < bits.Length; i++) if ((mask & bits[i]) != 0) s += (s.Length == 0 ? "" : ",") + ScopeName(bits[i]);
+        return s.Length == 0 ? "none" : s;
+    }
+
+    static int TagBit(string tag)
+    {
+        if (tag == "rendFace") return BitFace;
+        if (tag == "rendEyebrow") return BitBrow;
+        if (tag == "rendEyelineUp") return BitLashUp;
+        if (tag == "rendEyelineDown") return BitLashDown;
+        if (tag == "rendEyelid") return BitEyelid;
+        return BitEye;
+    }
+
+    // "Tag:rest" -> scope + rest; returns false when the prefix is not a known tag
+    static bool SplitScope(string raw, out int scope, out string rest)
+    {
+        scope = 0;
+        rest = raw;
+        if (raw == null) return true;
+        int c = raw.IndexOf(':');
+        if (c <= 0) return true;
+        string pre = raw.Substring(0, c).Trim();
+        int b = ScopeTag(pre);
+        if (b == 0) return false;
+        scope = b;
+        rest = raw.Substring(c + 1).Trim();
+        return true;
+    }
+
+    // comma list of tags -> mask; unknown tokens are reported and dropped
+    static int ScopeMask(string spec, string key)
+    {
+        if (string.IsNullOrEmpty(spec)) return 0;
+        int mask = 0;
+        string[] ps = spec.Split(',');
+        for (int i = 0; i < ps.Length; i++)
+        {
+            string t = ps[i].Trim();
+            if (t.Length == 0) continue;
+            int b = ScopeTag(t);
+            if (b == 0) { Append("matScope unknown tag '" + t + "' in " + key + " ignored"); continue; }
+            mask |= b;
+        }
+        return mask;
+    }
+
+    static void MatVisit(HumanFace face, string phase, bool white, float? mr, float? mg, float? mb, int mask)
+    {
+        MatWalk(face, phase, mask, delegate (Renderer r, string tag, int bit) { MatOne(r, tag, phase, white, mr, mg, mb); });
+    }
+
+    // the drawables whose materials carry the face tint; rendFace holds skin + the injected
+    // cheek/nose/lip/lipline/eyeshadow makeup slots (rendEye[] holds one per eye)
+    static void MatWalk(HumanFace face, string phase, Action<Renderer, string> fn)
+    {
+        MatWalk(face, phase, MaskAll, delegate (Renderer r, string tag, int bit) { fn(r, tag); });
+    }
+
+    static void MatWalk(HumanFace face, string phase, int mask, Action<Renderer, string, int> fn)
+    {
+        if (mask == 0) mask = MaskAll;
+        VisitMat(face.rendFace, "rendFace", mask, fn);
+        VisitMat(face.rendEyebrow, "rendEyebrow", mask, fn);
+        VisitMat(face.rendEyelineUp, "rendEyelineUp", mask, fn);
+        VisitMat(face.rendEyelineDown, "rendEyelineDown", mask, fn);
+        VisitMat(face.rendEyelid, "rendEyelid", mask, fn);
+        if ((mask & BitEye) == 0) return;
+        try
+        {
+            var eye = face.rendEye;
+            if (eye == null || eye.Length == 0) Append("mat " + phase + " rendEye=null");
+            else for (int i = 0; i < eye.Length; i++) fn(eye[i], "rendEye[" + i + "]", BitEye);
+        }
+        catch (Exception e) { Append("mat " + phase + " rendEye FAIL " + e.Message); }
+    }
+
+    static void VisitMat(Renderer r, string tag, int mask, Action<Renderer, string, int> fn)
+    {
+        int b = TagBit(tag);
+        if ((mask & b) == 0) return;
+        fn(r, tag, b);
+    }
+
+    static Material MatOf(Renderer r, string tag, string phase)
+    {
+        if (r == null) { Append("mat " + phase + " " + tag + "=null"); return null; }
+        Material m = null;
+        try { m = r.sharedMaterial; }
+        catch (Exception e) { Append("mat " + phase + " " + tag + " sharedMaterial FAIL " + e.Message); }
+        if (m == null) { try { m = r.material; } catch { } }
+        if (m == null) { Append("mat " + phase + " " + tag + " no material"); return null; }
+        return m;
+    }
+
+    static void MatOne(Renderer r, string tag, string phase, bool white, float? mr, float? mg, float? mb)
+    {
+        Material m = MatOf(r, tag, phase);
+        if (m == null) return;
+        DumpMat(m, tag, phase);
+        if (white) WhitenMat(m, tag);
+        if (mr.HasValue || mg.HasValue || mb.HasValue) PaintMain(m, tag, mr, mg, mb);
+    }
+
+    static void DumpMat(Material m, string tag, string phase)
+    {
+        string sh = "?", nm = "?";
+        try { nm = m.name; } catch { }
+        try { sh = m.shader != null ? m.shader.name : "null"; } catch { }
+        string present = "", absent = "";
+        int np = 0;
+        for (int i = 0; i < MatProps.Length; i++)
+        {
+            string p = MatProps[i];
+            bool has = false;
+            try { has = m.HasProperty(p); } catch { }
+            if (!has) { absent += p + " "; continue; }
+            np++;
+            string v = "err";
+            try { v = C(m.GetColor(p)); } catch { }
+            present += p + "=" + v + " ";
+        }
+        Append("matdump " + phase + " " + tag + " mat=" + nm + " shader=" + sh + " present=" + np + "/" + MatProps.Length);
+        Append("matdump " + phase + " " + tag + " vals: " + (present.Length > 0 ? present.Trim() : "-"));
+        Append("matdump " + phase + " " + tag + " absent: " + (absent.Length > 0 ? absent.Trim() : "-"));
+        // colour properties the shader declares that this list does not name -> an unnamed tint source
+        string other = "";
+        try
+        {
+            var sh2 = m.shader;
+            if (sh2 == null) other = "no shader";
+            else
+            {
+                int cnt = sh2.GetPropertyCount();
+                for (int i = 0; i < cnt; i++)
+                {
+                    string pn;
+                    try { pn = sh2.GetPropertyName(i); } catch { continue; }
+                    bool isColor;
+                    try { isColor = sh2.GetPropertyType(i) == UnityEngine.Rendering.ShaderPropertyType.Color; } catch { continue; }
+                    if (!isColor || KnownProp(pn)) continue;
+                    string v = "err";
+                    try { v = C(m.GetColor(pn)); } catch { }
+                    other += pn + "=" + v + (SkipProp(pn) ? "[vec]" : "") + " ";
+                }
+            }
+        }
+        catch (Exception e) { other = "enum FAIL " + e.Message; }
+        Append("matdump " + phase + " " + tag + " otherColor: " + (other.Length > 0 ? other.Trim() : "-"));
+
+        // float-like properties as plain numbers: brow width/length, light influence, shadow/cutoff
+        string fl = "";
+        int nf = 0;
+        for (int i = 0; i < FloatProps.Length; i++)
+        {
+            string p = FloatProps[i];
+            bool has = false;
+            try { has = m.HasProperty(p); } catch { }
+            if (!has) { fl += p + "=absent "; continue; }
+            string v = "err";
+            try { v = F3(m.GetFloat(p)); } catch { }
+            fl += p + "=" + v + " ";
+            nf++;
+        }
+        try
+        {
+            var sh3 = m.shader;
+            if (sh3 != null)
+            {
+                int cnt = sh3.GetPropertyCount();
+                for (int i = 0; i < cnt; i++)
+                {
+                    string pn;
+                    try { pn = sh3.GetPropertyName(i); } catch { continue; }
+                    if (string.IsNullOrEmpty(pn) || KnownFloat(pn) || SkipProp(pn)) continue;
+                    bool isF;
+                    try
+                    {
+                        var pt = sh3.GetPropertyType(i);
+                        isF = pt == UnityEngine.Rendering.ShaderPropertyType.Float || pt == UnityEngine.Rendering.ShaderPropertyType.Range;
+                    }
+                    catch { continue; }
+                    if (!isF) continue;
+                    string v = "err";
+                    try { v = F3(m.GetFloat(pn)); } catch { }
+                    fl += pn + "=" + v + " ";
+                    nf++;
+                }
+            }
+        }
+        catch (Exception e) { fl += "enum FAIL " + e.Message + " "; }
+        Append("matdump " + phase + " " + tag + " floats(" + nf + "): " + (fl.Length > 0 ? fl.Trim() : "-"));
+    }
+
+    static void WhitenMat(Material m, string tag)
+    {
+        var names = new List<string>();
+        for (int i = 0; i < MatProps.Length; i++)
+            if (!names.Contains(MatProps[i])) names.Add(MatProps[i]);
+        int extra = AddShaderColors(m, names);       // shader-declared colour props not in the list
+        int changed = 0, seen = 0;
+        string list = "";
+        for (int i = 0; i < names.Count; i++)
+        {
+            string p = names[i];
+            try
+            {
+                if (!m.HasProperty(p)) continue;
+                seen++;
+                Color old = m.GetColor(p);
+                if (old.r >= 1f && old.g >= 1f && old.b >= 1f && old.a >= 1f) continue;
+                m.SetColor(p, new Color(1f, 1f, 1f, 1f));
+                Append("matwhite " + tag + " " + p + " " + C(old) + " -> (1,1,1,1)");
+                list += p + " ";
+                changed++;
+            }
+            catch (Exception e) { Append("matwhite " + tag + " " + p + " FAIL " + e.Message); }
+        }
+        string mn = "?";
+        try { mn = m.name; } catch { }
+        Append("matwhite " + tag + " mat=" + mn + " changed=" + changed + "/" + seen
+            + " shaderExtra=" + extra + " [" + list.Trim() + "]");
+    }
+
+    // catch-all: colour-typed properties the shader declares that the fixed list does not name
+    static int AddShaderColors(Material m, List<string> names)
+    {
+        int added = 0;
+        try
+        {
+            var sh = m.shader;
+            if (sh == null) return 0;
+            int cnt = sh.GetPropertyCount();
+            for (int i = 0; i < cnt; i++)
+            {
+                string pn;
+                try { pn = sh.GetPropertyName(i); } catch { continue; }
+                bool isColor;
+                try { isColor = sh.GetPropertyType(i) == UnityEngine.Rendering.ShaderPropertyType.Color; } catch { continue; }
+                if (!isColor || SkipProp(pn) || names.Contains(pn)) continue;
+                names.Add(pn);
+                added++;
+            }
+        }
+        catch { }
+        return added;
+    }
+
+    static void PaintMain(Material m, string tag, float? r, float? g, float? b)
+    {
+        try
+        {
+            if (!m.HasProperty("_Color")) { Append("mat paint " + tag + " no _Color"); return; }
+            Color old = m.GetColor("_Color");
+            Color nw = Merge(old, r, g, b);          // alpha untouched
+            m.SetColor("_Color", nw);
+            string mn = "?";
+            try { mn = m.name; } catch { }
+            Append("mat paint " + tag + " mat=" + mn + " _Color " + C(old) + " -> " + C(nw) + " (alpha kept)");
+        }
+        catch (Exception e) { Append("mat paint " + tag + " FAIL " + e.Message); }
     }
 
     // ---- hanabi head registration (unchanged, proven) ----
@@ -323,24 +5490,1914 @@ public class HeadBridgePlugin : BasePlugin
         catch (Exception e) { Append("register " + e.Message); return false; }
     }
 
-    static void DoHide()
+    // =====================================================================================
+    // v52: visibility (head / body), bone-anchored camera presets, expressions, poses, facts.
+    // Everything here is per-shot state derived from cmd.json; nothing is written to the game dir.
+    // =====================================================================================
+
+    static Dictionary<string, Transform> boneCache;
+    static List<Renderer> visRends;
+    static List<bool> visInit;
+
+    // body mode filters: genitals, condom prop, crotch/nipple decals. Names are HC's own renderer names
+    // (o_dankon / o_dan_f / o_gomu are the three the head-only mode already listed as "must hide").
+    static readonly string[] NsfwTokens =
     {
-        int keep = 0, hidden = 0, mask = 0;
-        var rends = human.gameObject.GetComponentsInChildren<Renderer>(true);
-        foreach (var r in rends)
-        {
-            if (r == null) continue;
-            string nm = r.name ?? "";
-            bool isHead = false;
-            foreach (var k in HeadKeep) if (nm.StartsWith(k, StringComparison.OrdinalIgnoreCase)) { isHead = true; break; }
-            r.enabled = isHead;
-            if (isHead) { keep++; mask |= (1 << r.gameObject.layer); } else hidden++;
-        }
-        if (mask != 0) headLayerMask = mask;
-        Append("hide keep=" + keep + " hidden=" + hidden + " headLayerMask=" + headLayerMask);
+        "o_dankon", "o_dan_f", "o_gomu", "cf_O_kokan", "o_kokan", "cf_O_ana", "cf_O_bnip",
+        "o_bnip", "cf_O_nip", "o_nip", "cf_t_okan", "o_okan"
+    };
+
+    static bool IsBody(Cmd c) { return c != null && (c.subject.Equals("body", StringComparison.OrdinalIgnoreCase) || c.subject.Equals("full", StringComparison.OrdinalIgnoreCase)); }
+
+    static bool IsHeadPiece(string nm)
+    {
+        foreach (var k in HeadKeep) if (nm.StartsWith(k, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
     }
 
-    static void Shoot(string fname)
+    // comma list of case-insensitive name substrings; "*" alone = everything
+    static bool MatchList(string nm, string list)
+    {
+        if (string.IsNullOrEmpty(list)) return false;
+        foreach (var raw in list.Split(','))
+        {
+            string t = raw.Trim();
+            if (t.Length == 0) continue;
+            if (t == "*") return true;
+            if (nm.IndexOf(t, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+        }
+        return false;
+    }
+
+    static string NsfwToken(string nm)
+    {
+        foreach (var t in NsfwTokens) if (nm.IndexOf(t, StringComparison.OrdinalIgnoreCase) >= 0) return t;
+        return null;
+    }
+
+    // Renderers are re-enabled from the state the game itself set, so nothing that the game disabled
+    // (inactive outfit slots, unused accessory points) can be resurrected by the bridge.
+    // The renderer set is NOT stable: loading a head or an outfit destroys the old pieces and creates
+    // new ones, and the cached list then holds 13 dead references (head renderers vanish -> no face
+    // renderers, no head pieces). Restore every known renderer to the state the game had put it in,
+    // then re-scan; pieces that appear for the first time keep their current (game-set) state.
+    static void RefreshVisCache()
+    {
+        try
+        {
+            if (human == null) return;
+            if (visRends != null)
+            {
+                for (int i = 0; i < visRends.Count; i++)
+                {
+                    var r = visRends[i];
+                    if (r == null) continue;
+                    try { if (r.enabled != visInit[i]) r.enabled = visInit[i]; } catch { }
+                }
+            }
+            var next = new List<Renderer>();
+            var init = new List<bool>();
+            foreach (var r in human.gameObject.GetComponentsInChildren<Renderer>(true))
+            {
+                if (r == null) continue;
+                next.Add(r); init.Add(r.enabled);
+            }
+            int before = visRends != null ? visRends.Count : 0;
+            visRends = next; visInit = init;
+            int face = 0, head = 0;
+            foreach (var r in visRends) { string nm = r.name ?? ""; if (nm.StartsWith("cf_O_face", StringComparison.OrdinalIgnoreCase)) face++; if (IsHeadPiece(nm)) head++; }
+            Append("renderer cache " + before + " -> " + visRends.Count + " (headpieces=" + head + " face=" + face + ")");
+        }
+        catch (Exception e) { Append("RefreshVisCache " + e.Message); }
+    }
+
+    static void ApplyVisibility(HumanCustom hc, Cmd c)
+    {
+        try
+        {
+            if (human == null) return;
+            if (visRends == null)
+            {
+                visRends = new List<Renderer>();
+                visInit = new List<bool>();
+                foreach (var r in human.gameObject.GetComponentsInChildren<Renderer>(true))
+                {
+                    if (r == null) continue;
+                    visRends.Add(r);
+                    visInit.Add(r.enabled);
+                }
+                Append("visibility cache " + visRends.Count + " renderers");
+            }
+            bool body = IsBody(c);
+            int keep = 0, hidden = 0; var nsfwHit = new List<string>();
+            for (int i = 0; i < visRends.Count; i++)
+            {
+                var r = visRends[i];
+                if (r == null) continue;
+                string nm = r.name ?? "";
+                bool want = body ? visInit[i] : IsHeadPiece(nm);
+                if (body && c != null && c.nsfw != 0)
+                {
+                    string tok = NsfwToken(nm);
+                    if (tok != null) { want = false; if (!nsfwHit.Contains(tok)) nsfwHit.Add(tok); }
+                }
+                if (c != null && MatchList(nm, c.show)) want = true;
+                if (c != null && MatchList(nm, c.hide)) want = false;
+                if (r.enabled != want)
+                {
+                    try { r.enabled = want; } catch { }
+                }
+                if (want) keep++; else hidden++;
+            }
+            Append("visibility mode=" + (body ? "body" : "head") + " keep=" + keep + " hidden=" + hidden
+                + (nsfwHit.Count > 0 ? " nsfwFiltered=" + string.Join("/", nsfwHit.ToArray()) : ""));
+        }
+        catch (Exception e) { Append("ApplyVisibility " + e.Message); }
+    }
+
+    static int LayerMaskOfKeptRenderers()
+    {
+        int mask = 0;
+        if (visRends == null) return headLayerMask;
+        foreach (var r in visRends)
+        {
+            if (r == null || !r.enabled) continue;
+            mask |= 1 << r.gameObject.layer;
+        }
+        if (mask != 0) headLayerMask = mask;
+        return mask;
+    }
+
+    static void RebuildBoneCache()
+    {
+        try
+        {
+            boneCache = new Dictionary<string, Transform>(StringComparer.OrdinalIgnoreCase);
+            if (human == null) return;
+            foreach (var t in human.gameObject.GetComponentsInChildren<Transform>(true))
+            {
+                if (t == null) continue;
+                string nm = t.name ?? "";
+                if (nm.Length == 0) continue;
+                if (!boneCache.ContainsKey(nm)) boneCache[nm] = t;
+            }
+            Append("bone cache " + boneCache.Count + " transforms");
+        }
+        catch (Exception e) { Append("RebuildBoneCache " + e.Message); }
+    }
+
+    static Transform Bone(string name)
+    {
+        if (string.IsNullOrEmpty(name)) return null;
+        if (boneCache == null) RebuildBoneCache();
+        Transform t;
+        if (boneCache != null && boneCache.TryGetValue(name, out t) && t != null) return t;
+        return null;
+    }
+
+    struct PartDef
+    {
+        public string bone;
+        public Vector3 off;     // world-space offset from the bone position
+        public Vector3 size;    // nominal box the camera must cover
+        public string label;
+    }
+
+    // Nominal boxes come from the HC skeleton (cf_j_* bones measured in the truth dumps):
+    // head->cf_j_head, chest->cf_j_spine03, pelvis->cf_j_waist02, knee->cf_j_leg01,
+    // ankle->cf_j_leg03, foot->cf_j_foot, elbow->cf_j_forearm01, wrist->cf_j_hand.
+    static PartDef ResolvePart(string part, string side)
+    {
+        string S = (side ?? "L").Trim().ToUpperInvariant() == "R" ? "R" : "L";
+        var p = new PartDef();
+        string k = (part ?? "").Trim().ToLowerInvariant();
+        switch (k)
+        {
+            case "": case "head": p.bone = "cf_j_head"; p.off = new Vector3(0f, 0.11f, 0f); p.size = new Vector3(0.20f, 0.30f, 0.22f); p.label = "head"; break;
+            case "face": p.bone = "cf_j_head"; p.off = new Vector3(0f, 0.06f, 0f); p.size = new Vector3(0.17f, 0.22f, 0.18f); p.label = "face"; break;
+            case "neck": p.bone = "cf_j_neck"; p.off = new Vector3(0f, 0.02f, 0f); p.size = new Vector3(0.16f, 0.20f, 0.16f); p.label = "neck"; break;
+            case "chest": case "bust": p.bone = "cf_j_spine03"; p.off = Vector3.zero; p.size = new Vector3(0.40f, 0.32f, 0.30f); p.label = "chest"; break;
+            case "waist": case "hip": case "hips": case "pelvis": p.bone = "cf_j_waist02"; p.off = Vector3.zero; p.size = new Vector3(0.38f, 0.28f, 0.30f); p.label = "waist"; break;
+            case "torso": case "body": p.bone = "cf_j_spine03"; p.off = new Vector3(0f, -0.17f, 0f); p.size = new Vector3(0.46f, 0.66f, 0.32f); p.label = "torso"; break;
+            case "arm": case "upperarm": case "shoulder": p.bone = "cf_j_arm00_" + S; p.off = new Vector3(0f, -0.14f, 0f); p.size = new Vector3(0.18f, 0.36f, 0.18f); p.label = "arm"; break;
+            case "forearm": case "elbow": p.bone = "cf_j_forearm01_" + S; p.off = new Vector3(0f, -0.12f, 0f); p.size = new Vector3(0.14f, 0.30f, 0.14f); p.label = "forearm"; break;
+            case "hand": case "wrist": case "palm": p.bone = "cf_j_hand_" + S; p.off = new Vector3(0f, -0.02f, 0.02f); p.size = new Vector3(0.11f, 0.12f, 0.16f); p.label = "hand"; break;
+            case "finger": case "fingers": p.bone = "cf_j_index01_" + S; p.off = new Vector3(0f, 0f, 0.02f); p.size = new Vector3(0.08f, 0.06f, 0.12f); p.label = "fingers"; break;
+            case "leg": case "thigh": p.bone = "cf_j_thigh00_" + S; p.off = new Vector3(0f, -0.20f, 0f); p.size = new Vector3(0.22f, 0.46f, 0.24f); p.label = "leg"; break;
+            case "knee": p.bone = "cf_j_leg01_" + S; p.off = Vector3.zero; p.size = new Vector3(0.18f, 0.26f, 0.20f); p.label = "knee"; break;
+            case "shin": case "calf": case "lowerleg": p.bone = "cf_j_leg01_" + S; p.off = new Vector3(0f, -0.18f, 0f); p.size = new Vector3(0.18f, 0.38f, 0.20f); p.label = "shin"; break;
+            case "foot": case "ankle": p.bone = "cf_j_foot_" + S; p.off = new Vector3(0f, 0.0f, 0.04f); p.size = new Vector3(0.11f, 0.10f, 0.27f); p.label = "foot"; break;
+            case "toes": case "toe": p.bone = "cf_j_toes_" + S; p.off = new Vector3(0f, 0f, 0.03f); p.size = new Vector3(0.10f, 0.06f, 0.13f); p.label = "toes"; break;
+            case "full": case "whole": case "all": p.bone = "cf_j_root"; p.off = new Vector3(0f, 0.85f, 0f); p.size = new Vector3(0.60f, 1.75f, 0.55f); p.label = "full"; break;
+            default: p.bone = "cf_j_head"; p.off = new Vector3(0f, 0.11f, 0f); p.size = new Vector3(0.20f, 0.30f, 0.22f); p.label = "head(fallback:" + k + ")"; break;
+        }
+        return p;
+    }
+
+    static void ResolveFraming(HumanCustom hc, Cmd c, out Vector3 target, out Vector3 size, out string boneUsed)
+    {
+        string part = c.part ?? "";
+        if (part.Length == 0) part = IsBody(c) ? "torso" : "head";
+        PartDef pd = ResolvePart(part, c.side);
+        if (!string.IsNullOrEmpty(c.anchor))
+        {
+            pd.bone = c.anchor.Trim();
+            pd.off = Vector3.zero;
+            pd.size = new Vector3(0.30f, 0.30f, 0.30f);
+            pd.label = "anchor:" + pd.bone;
+        }
+        if (c.box.x > 0f || c.box.y > 0f || c.box.z > 0f)
+        {
+            if (c.box.x > 0f) pd.size.x = c.box.x;
+            if (c.box.y > 0f) pd.size.y = c.box.y;
+            if (c.box.z > 0f) pd.size.z = c.box.z;
+            pd.label += "+box";
+        }
+
+        Vector3 basePos = new Vector3(0f, 1.4f, 0f);
+        boneUsed = pd.bone;
+        var t = Bone(pd.bone);
+        if (t != null) basePos = t.position;
+        else
+        {
+            Append("frame: bone '" + pd.bone + "' not found, using fallback anchor");
+            try { if (hc.Human != null) basePos = hc.Human.transform.position + new Vector3(0f, 1.4f, 0f); } catch { }
+            boneUsed = pd.bone + "(missing)";
+        }
+        target = basePos + pd.off + c.targetOff;
+        size = pd.size;
+        Append("part=" + pd.label);
+    }
+
+    // HC character faces +Z, so yaw 0 puts the camera in front of the face and yaw 180 behind it.
+    // left/right are the character's own sides (-X is her left when she faces +Z).
+    static bool DirAngles(string dir, out float yaw, out float pitch)
+    {
+        yaw = 0f; pitch = 0f;
+        string k = (dir ?? "").Trim().ToLowerInvariant();
+        switch (k)
+        {
+            case "front": case "f": pitch = 5f; return true;
+            case "back": case "b": yaw = 180f; pitch = 5f; return true;
+            case "left": case "l": yaw = -90f; return true;
+            case "right": case "r": yaw = 90f; return true;
+            case "up": case "top": pitch = 78f; return true;
+            case "down": case "bottom": pitch = -55f; return true;
+            case "three": case "threequarter": case "3q": case "quarter": yaw = 35f; pitch = 10f; return true;
+        }
+        float a;
+        if (float.TryParse(k, NumberStyles.Float, CultureInfo.InvariantCulture, out a)) { yaw = a; return true; }
+        return false;
+    }
+
+    // ---- expressions: the maker changes faces by pattern index, not by blendshape name ----
+    // HumanFace exposes ChangeEyebrowPtn / ChangeEyesPtn / ChangeMouthPtn (int ptn, bool blend) and
+    // ChangeMouthOpenMax; the meaning of each index lives in the game's own Pattern enum, which
+    // exprDump prints so a name can be resolved without guessing. Blendshape writes stay available as
+    // an escape hatch: "bs:<channel substring>=<weight>".
+
+    // Face pieces are not found by scanning the character root: the head is its own object and the
+    // cached renderer list goes stale the moment a head is reloaded. Ask HumanFace for the renderers
+    // it actually drives, then top up with a live name scan (cf_O_* = face / eye / lash / brow / tooth).
+    static List<Renderer> FaceRenderers()
+    {
+        var l = new List<Renderer>();
+        var seen = new HashSet<int>();
+        Action<Renderer> add = r =>
+        {
+            if (r == null) return;
+            int id = 0; try { id = r.GetInstanceID(); } catch { }
+            if (id != 0 && seen.Contains(id)) return;
+            if (id != 0) seen.Add(id);
+            l.Add(r);
+        };
+        try
+        {
+            if (human != null)
+            {
+                var face = human.face;
+                if (face != null)
+                {
+                    add(face.rendFace); add(face.rendEyebrow); add(face.rendEyelineUp);
+                    add(face.rendEyelineDown); add(face.rendEyelid); add(face.rendEyeline); add(face.rendTongueFace);
+                    try { var eye = face.rendEye; if (eye != null) for (int i = 0; i < eye.Length; i++) add(eye[i]); } catch { }
+                }
+            }
+        }
+        catch { }
+        try
+        {
+            if (human != null)
+            {
+                foreach (var r in human.gameObject.GetComponentsInChildren<Renderer>(true))
+                {
+                    if (r == null) continue;
+                    string nm = r.name ?? "";
+                    if (nm.StartsWith("cf_O_", StringComparison.OrdinalIgnoreCase)) add(r);
+                }
+            }
+        }
+        catch { }
+        return l;
+    }
+
+    static SkinnedMeshRenderer AsSMR(Renderer r)
+    {
+        if (r == null) return null;
+        try { return r.TryCast<SkinnedMeshRenderer>(); } catch { return null; }
+    }
+
+    static Type PatternEnumType()
+    {
+        try
+        {
+            var t = Type.GetType("Manager.Game+Expression, Assembly-CSharp");
+            if (t != null) { var p = t.GetProperty("Eyes", BindingFlags.Instance | BindingFlags.Public); if (p != null) return p.PropertyType; }
+        }
+        catch { }
+        try
+        {
+            foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                Type[] ts;
+                try { ts = asm.GetTypes(); } catch { continue; }
+                foreach (var t in ts)
+                    if (t.Name == "Pattern" && t.FullName.IndexOf("Game", StringComparison.OrdinalIgnoreCase) >= 0) return t;
+            }
+        }
+        catch { }
+        return null;
+    }
+
+    // "Pattern" is not necessarily a real enum: HC may model it as a pseudo-enum (static readonly ints
+    // or a struct). Enumerate whatever it actually is so exprDump can print the names, and so a name
+    // can be turned into the int the Change*Ptn signature wants.
+    static List<KeyValuePair<string, int>> PatternEntries(Type pt)
+    {
+        var l = new List<KeyValuePair<string, int>>();
+        if (pt == null) return l;
+        if (pt.IsEnum)
+        {
+            foreach (var nm in Enum.GetNames(pt))
+            {
+                int v = 0;
+                try { v = Convert.ToInt32(Enum.Parse(pt, nm)); } catch { continue; }
+                l.Add(new KeyValuePair<string, int>(nm, v));
+            }
+            return l;
+        }
+        const BindingFlags F = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+        foreach (var f in pt.GetFields(F))
+        {
+            if (f.FieldType != typeof(int) && f.FieldType != typeof(short) && f.FieldType != typeof(byte) && f.FieldType != typeof(long)) continue;
+            int v = 0;
+            try { v = Convert.ToInt32(f.GetValue(null)); } catch { continue; }
+            l.Add(new KeyValuePair<string, int>(f.Name, v));
+        }
+        foreach (var p in pt.GetProperties(F))
+        {
+            if (p.GetIndexParameters().Length != 0) continue;
+            if (p.PropertyType != typeof(int) && p.PropertyType != typeof(short) && p.PropertyType != typeof(byte)) continue;
+            int v = 0;
+            try { v = Convert.ToInt32(p.GetValue(null)); } catch { continue; }
+            l.Add(new KeyValuePair<string, int>(p.Name, v));
+        }
+        return l;
+    }
+
+    static void DumpExpr(HumanCustom hc)
+    {
+        try
+        {
+            var pt = PatternEnumType();
+            if (pt == null) Append("exprdump pattern type: not found");
+            else
+            {
+                Append("exprdump pattern type " + pt.FullName + " isEnum=" + pt.IsEnum + " base=" + (pt.BaseType != null ? pt.BaseType.Name : "-"));
+                var entries = PatternEntries(pt);
+                Append("exprdump pattern entries=" + entries.Count);
+                foreach (var kv in entries) Append("  ptn[" + kv.Value + "] " + kv.Key);
+                if (entries.Count == 0)
+                {
+                    const BindingFlags AF = BindingFlags.Static | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+                    foreach (var f in pt.GetFields(AF))
+                        Append("  fld " + (f.IsStatic ? "static " : "") + f.FieldType.Name + " " + f.Name);
+                    foreach (var p in pt.GetProperties(AF))
+                        Append("  prop " + p.PropertyType.Name + " " + p.Name);
+                }
+            }
+        }
+        catch (Exception e) { Append("exprdump enum " + e.Message); }
+        try
+        {
+            var face = human != null ? human.face : null;
+            if (face == null) Append("exprdump face=null");
+            else
+            {
+                Append("exprdump eyesPtn=" + SafeInt(() => face.GetEyesPtn()) + "/" + SafeInt(() => face.GetEyesPtnNum())
+                    + " browPtn=" + SafeInt(() => face.GetEyebrowPtn())
+                    + " mouthPtn=" + SafeInt(() => face.GetMouthPtn())
+                    + " mouthOpenMax=" + SafeFloat(() => face.GetMouthOpenMax()).ToString("0.###"));
+            }
+        }
+        catch (Exception e) { Append("exprdump face " + e.Message); }
+        foreach (var r in FaceRenderers())
+        {
+            var sk = AsSMR(r);
+            if (sk == null) { Append("exprdump " + r.name + " not skinned"); continue; }
+            Mesh m = null;
+            try { m = sk.sharedMesh; } catch { }
+            if (m == null) { Append("exprdump " + r.name + " no mesh"); continue; }
+            int n = 0;
+            try { n = m.blendShapeCount; } catch { }
+            Append("exprdump " + r.name + " blendShapes=" + n);
+            for (int i = 0; i < n; i++)
+            {
+                string nm = "";
+                float w = 0f;
+                try { nm = m.GetBlendShapeName(i); w = sk.GetBlendShapeWeight(i); } catch { }
+                Append("  bs[" + i + "] " + nm + " = " + w.ToString("0.###"));
+            }
+        }
+    }
+
+    // Which channels does a pattern index drive? Change*Ptn only takes an index and the name tables are
+    // not exposed, so walk the indices and read back the weights the face controller just wrote. One
+    // shot then gives a name<->index table for the presets.
+    static string WeightSnapshot()
+    {
+        var sb = new System.Text.StringBuilder();
+        foreach (var r in FaceRenderers())
+        {
+            var sk = AsSMR(r);
+            if (sk == null) continue;
+            Mesh m = null;
+            try { m = sk.sharedMesh; } catch { }
+            if (m == null) continue;
+            int n = 0;
+            try { n = m.blendShapeCount; } catch { }
+            for (int i = 0; i < n; i++)
+            {
+                float w = 0f;
+                try { w = sk.GetBlendShapeWeight(i); } catch { }
+                if (w > 0.5f) { try { sb.Append(r.name + ":" + m.GetBlendShapeName(i) + "=" + w.ToString("0.#") + " "); } catch { } }
+            }
+        }
+        return sb.Length == 0 ? "(none)" : sb.ToString();
+    }
+
+    static void ExprMap(HumanCustom hc)
+    {
+        try
+        {
+            var face = human != null ? human.face : null;
+            if (face == null) { Append("exprmap face=null"); return; }
+            int nEyes = SafeInt(() => face.GetEyesPtnNum());
+            Append("exprmap eyesPtnNum=" + nEyes);
+            for (int i = 0; i < nEyes && i < 64; i++)
+            {
+                try { face.ChangeEyesPtn(i, true); } catch (Exception e) { Append("exprmap eyes " + i + " fail " + e.Message); break; }
+                Append("exprmap eyes " + i + " -> " + WeightSnapshot());
+            }
+            for (int i = 0; i < 24; i++)
+            {
+                try { face.ChangeMouthPtn(i, true); } catch (Exception e) { Append("exprmap mouth " + i + " fail " + e.Message); break; }
+                Append("exprmap mouth " + i + " -> " + WeightSnapshot());
+            }
+            for (int i = 0; i < 16; i++)
+            {
+                try { face.ChangeEyebrowPtn(i, true); } catch (Exception e) { Append("exprmap brow " + i + " fail " + e.Message); break; }
+                Append("exprmap brow " + i + " -> " + WeightSnapshot());
+            }
+        }
+        catch (Exception e) { Append("ExprMap " + e.Message); }
+    }
+
+    // What can drive the face for real? fbsCtrl (FaceBlendShape) is the controller the game itself
+    // writes through, so its members are the sticky API; Change*Ptn is deferred to its next tick.
+    static void DumpFaceCtrl(HumanCustom hc)
+    {
+        try
+        {
+            var face = human != null ? human.face : null;
+            if (face == null) { Append("fbsdump face=null"); return; }
+            var fbs = face.fbsCtrl;
+            if (fbs == null) { Append("fbsdump fbsCtrl=null"); return; }
+            var t = fbs.GetType();
+            Append("fbsdump type " + t.FullName);
+            const BindingFlags F = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            foreach (var m in t.GetMethods(F))
+            {
+                if (m.DeclaringType != t) continue;
+                if (m.Name.StartsWith("get_") || m.Name.StartsWith("set_")) continue;
+                Append("  M " + m.Name + "(" + JoinParams(m) + ")");
+            }
+            foreach (var f in t.GetFields(F))
+            {
+                if (f.Name.StartsWith("Native") || f.Name == "isWrapped" || f.Name == "pooledPtr") continue;
+                Append("  F " + f.FieldType.Name + " " + f.Name);
+            }
+            foreach (var pr in t.GetProperties(F))
+                Append("  P " + pr.PropertyType.Name + " " + pr.Name + " canWrite=" + pr.CanWrite);
+        }
+        catch (Exception e) { Append("fbsdump " + e.Message); }
+    }
+
+    static void DumpAnimRoots(HumanCustom hc)
+    {
+        try
+        {
+            var roots = new List<GameObject>();
+            if (hc != null) roots.Add(hc.gameObject);
+            if (human != null && human.gameObject != null) roots.Add(human.gameObject);
+            foreach (var go in roots)
+            {
+                if (go == null) continue;
+                foreach (var c in go.GetComponentsInChildren<Component>(true))
+                {
+                    if (c == null) continue;
+                    string tn = "";
+                    try { tn = c.GetType().Name; } catch { }
+                    if (tn == "Animation" || tn == "Animator") Append("  anim " + tn + " on " + c.gameObject.name);
+                }
+            }
+        }
+        catch (Exception e) { Append("  anim scan " + e.Message); }
+    }
+
+    static int SafeInt(Func<int> f) { try { return f(); } catch { return -999; } }
+    static float SafeFloat(Func<float> f) { try { return f(); } catch { return -999f; } }
+
+    static int SetBlendshape(SkinnedMeshRenderer sk, string key, float val)
+    {
+        Mesh m = null;
+        try { m = sk.sharedMesh; } catch { }
+        if (m == null) return 0;
+        int n = 0, hits = 0;
+        try { n = m.blendShapeCount; } catch { }
+        string k = key.Trim().ToLowerInvariant();
+        for (int i = 0; i < n; i++)
+        {
+            string nm = "";
+            try { nm = m.GetBlendShapeName(i); } catch { continue; }
+            string low = (nm ?? "").ToLowerInvariant();
+            bool hit = low == k || low.EndsWith("_" + k) || low.StartsWith(k + "_") || low.IndexOf(k, StringComparison.Ordinal) >= 0;
+            if (!hit) continue;
+            try { sk.SetBlendShapeWeight(i, Mathf.Clamp(val, 0f, 100f)); hits++; } catch { }
+        }
+        return hits;
+    }
+
+    // Pattern enum member for one channel: the maker's names are channel-prefixed (Mouth_Smile etc.),
+    // so a candidate must contain the wanted token and is preferred when it also names the channel.
+    static int ResolvePattern(Type pt, string channel, string want, out string picked)
+    {
+        picked = null;
+        if (string.IsNullOrEmpty(want)) return -1;
+        var entries = PatternEntries(pt);
+        if (entries.Count == 0) return -1;
+        int asNum;
+        if (int.TryParse(want, NumberStyles.Integer, CultureInfo.InvariantCulture, out asNum))
+        {
+            foreach (var kv in entries) if (kv.Value == asNum) { picked = kv.Key; return asNum; }
+            return -1;
+        }
+        string w = want.Trim().ToLowerInvariant();
+        string[] chan = channel == "eyes" ? new[] { "eye", "me", "目" }
+                      : channel == "brow" ? new[] { "brow", "mayu", "眉" }
+                      : new[] { "mouth", "kuchi", "口", "lip" };
+        int best = -1, bestScore = -999;
+        foreach (var kv in entries)
+        {
+            string low = (kv.Key ?? "").ToLowerInvariant();
+            if (low.IndexOf(w, StringComparison.Ordinal) < 0) continue;
+            int score = 1;
+            foreach (var t in chan) if (low.IndexOf(t, StringComparison.Ordinal) >= 0) { score += 4; break; }
+            if (low.IndexOf(w, StringComparison.Ordinal) == 0) score += 1;
+            if (score > bestScore) { bestScore = score; best = kv.Value; picked = kv.Key; }
+        }
+        // a channel mismatch (only another channel has the word) is not a hit
+        return bestScore >= 5 ? best : -1;
+    }
+
+    static void ApplyExpr(HumanCustom hc, Cmd c)
+    {
+        try { ApplyExprInner(hc, c); }
+        catch (Exception e) { Append("ApplyExpr " + e.Message); }
+    }
+
+    // The face is driven by named blendshapes, not by opaque indices: cf_O_face carries 53 channels
+    // such as face.kuti_f00_egao_op (smile, mouth open) / face.eye_f00_def_cl (eyes closed). exprDump
+    // lists every channel, so presets below are just channel fragments; anything else can be written
+    // directly with exprSet "bs:<fragment>=<weight>".
+    static List<KeyValuePair<string, float>> ExprPreset(string preset)
+    {
+        var l = new List<KeyValuePair<string, float>>();
+        string p = (preset ?? "").Trim().ToLowerInvariant();
+        switch (p)
+        {
+            case "neutral": case "default": case "none": case "reset":
+                l.Add(new KeyValuePair<string, float>("", 0f));           // empty key = clear every channel
+                break;
+            case "smile": case "egao":
+                l.Add(new KeyValuePair<string, float>("kuti_f00_egao_op", 100f));
+                l.Add(new KeyValuePair<string, float>("eye_f00_egao_s_op", 100f));
+                break;
+            case "smile_cl": case "egao_cl":
+                l.Add(new KeyValuePair<string, float>("kuti_f00_egao_cl", 100f));
+                l.Add(new KeyValuePair<string, float>("eye_f00_egao_s_op", 100f));
+                break;
+            case "close": case "eye_close": case "eyes_close": case "blink": case "sleep":
+                l.Add(new KeyValuePair<string, float>("eye_f00_def_cl", 100f));
+                break;
+            case "open": case "mouth_open":
+                l.Add(new KeyValuePair<string, float>("kuti_f00_def_op", 100f));
+                break;
+            case "angry": case "ikari":
+                l.Add(new KeyValuePair<string, float>("kuti_f00_ikari_op", 100f));
+                break;
+            case "sad": case "sabisi": case "cry":
+                l.Add(new KeyValuePair<string, float>("kuti_f00_sabisi_op", 100f));
+                break;
+            case "heart": case "doki":
+                l.Add(new KeyValuePair<string, float>("kuti_f00_doki_op", 100f));
+                break;
+            case "serious": case "sinken":
+                l.Add(new KeyValuePair<string, float>("kuti_f00_sinken_op", 100f));
+                break;
+            case "pout": case "aseri":
+                l.Add(new KeyValuePair<string, float>("kuti_f00_aseri_op", 100f));
+                break;
+            case "kiss": case "kisu":
+                l.Add(new KeyValuePair<string, float>("kuti_f00_kisu", 100f));
+                break;
+        }
+        return l;
+    }
+
+    static List<KeyValuePair<string, float>> stickyExpr;
+    static List<SkinnedMeshRenderer> stickyFace;
+
+    static void ClearStickyExpr() { stickyExpr = null; stickyFace = null; }
+
+    static void ApplyStickyExpr()
+    {
+        var sets = stickyExpr;
+        if (sets == null || stickyFace == null) return;
+        for (int j = 0; j < stickyFace.Count; j++)
+        {
+            var sk = stickyFace[j];
+            if (sk == null) continue;
+            Mesh m = null;
+            try { m = sk.sharedMesh; } catch { }
+            if (m == null) continue;
+            int n = 0;
+            try { n = m.blendShapeCount; } catch { }
+            for (int k = 0; k < sets.Count; k++)
+            {
+                var kv = sets[k];
+                if (kv.Key.Length == 0) { for (int i = 0; i < n; i++) { try { sk.SetBlendShapeWeight(i, 0f); } catch { } } continue; }
+                SetBlendshape(sk, kv.Key, kv.Value);
+            }
+        }
+    }
+
+    static void ApplyExprInner(HumanCustom hc, Cmd c)
+    {
+        if (string.IsNullOrEmpty(c.expr) && string.IsNullOrEmpty(c.exprSet)) return;
+        var face = FaceRenderers();
+        if (face.Count == 0) { Append("expr: no face renderers"); return; }
+
+        string preset = (c.expr ?? "").Trim();
+        var sets = new List<KeyValuePair<string, float>>();
+        if (preset.Length > 0 && !preset.Equals("keep", StringComparison.OrdinalIgnoreCase)
+            && !preset.StartsWith("bs:", StringComparison.OrdinalIgnoreCase) && preset.IndexOf('=') < 0)
+        {
+            var got = ExprPreset(preset);
+            if (got.Count == 0) Append("expr: unknown preset '" + preset + "' (exprDump lists channels)");
+            else sets.AddRange(got);
+        }
+        else if (preset.IndexOf('=') > 0)
+        {
+            foreach (var one in preset.Split(';'))
+            {
+                int eq = one.IndexOf('=');
+                if (eq <= 0) continue;
+                string k = one.Substring(0, eq).Trim();
+                float w;
+                if (float.TryParse(one.Substring(eq + 1).Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out w))
+                    sets.Add(new KeyValuePair<string, float>(k.StartsWith("bs:") ? k.Substring(3) : k, w));
+            }
+        }
+        if (!string.IsNullOrEmpty(c.exprSet))
+            foreach (var one in c.exprSet.Split(';'))
+            {
+                string s = one.Trim();
+                if (s.Length == 0) continue;
+                int eq = s.IndexOf('=');
+                if (eq <= 0) { Append("exprSet bad entry '" + s + "'"); continue; }
+                string k = s.Substring(0, eq).Trim();
+                if (k.StartsWith("bs:", StringComparison.OrdinalIgnoreCase)) k = k.Substring(3);
+                float w;
+                if (!float.TryParse(s.Substring(eq + 1).Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out w)) { Append("exprSet bad weight '" + s + "'"); continue; }
+                sets.Add(new KeyValuePair<string, float>(k, w));
+            }
+        if (sets.Count == 0) return;
+
+        int touched = 0, cleared = 0;
+        foreach (var r in face)
+        {
+            var sk = AsSMR(r);
+            if (sk == null) continue;
+            Mesh m = null;
+            try { m = sk.sharedMesh; } catch { }
+            if (m == null) continue;
+            int n = 0;
+            try { n = m.blendShapeCount; } catch { }
+            foreach (var kv in sets)
+            {
+                if (kv.Key.Length == 0)
+                {
+                    for (int i = 0; i < n; i++) { try { sk.SetBlendShapeWeight(i, 0f); cleared++; } catch { } }
+                    continue;
+                }
+                int hit = SetBlendshape(sk, kv.Key, kv.Value);
+                touched += hit;
+                if (hit == 0) Append("expr: no channel '" + kv.Key + "' on " + r.name);
+            }
+        }
+        // keep it applied from now on: the face controller re-bakes every channel in LateUpdate
+        stickyExpr = sets;
+        stickyFace = new List<SkinnedMeshRenderer>();
+        foreach (var r in face) { var sk = AsSMR(r); if (sk != null) stickyFace.Add(sk); }
+        ApplyStickyExpr();
+        Append("expr preset=" + (preset.Length == 0 ? "-" : preset) + " wrote=" + touched + " cleared=" + cleared
+            + " sticky=" + (stickyExpr != null ? "on(" + stickyFace.Count + " meshes)" : "off"));
+    }
+
+    static string StrProp(Type t, object o, string n)
+    {
+        try
+        {
+            var p = t.GetProperty(n, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            if (p != null) { var v = p.GetValue(o); return v == null ? null : v.ToString(); }
+        }
+        catch { }
+        return null;
+    }
+
+    // The pose list holds pointers into animation bundles, not transforms: [110] is
+    // craft/anime/000_00.unity3d :: tpose :: tpose. NowPose only records the selection, so the pose has
+    // to be applied by sampling that clip (AnimationClip.SampleAnimation) onto the character.
+    static object PoseEntry(HumanCustom hc, int idx, out string bundle, out string asset, out string state)
+    {
+        bundle = asset = state = null;
+        foreach (var o in PoseOwners(hc))
+        {
+            var pl = o.GetType().GetProperty("PoseList", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            if (pl == null) continue;
+            object lst = null;
+            try { lst = pl.GetValue(o); } catch { }
+            if (lst == null) continue;
+            var gi = lst.GetType().GetMethod("get_Item", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            if (gi == null) continue;
+            object e = null;
+            try { e = gi.Invoke(lst, new object[] { idx }); } catch { continue; }
+            if (e == null) continue;
+            var t = e.GetType();
+            bundle = StrProp(t, e, "Bundle"); asset = StrProp(t, e, "Asset"); state = StrProp(t, e, "State");
+            return e;
+        }
+        return null;
+    }
+
+    // Unity hands back null if the same file is opened twice, and every shot re-applies the pose, so
+    // the handle has to be kept. Keyed by the bundle path relative to abdata.
+    static readonly Dictionary<string, AssetBundle> poseBundles = new Dictionary<string, AssetBundle>(StringComparer.OrdinalIgnoreCase);
+    static RuntimeAnimatorController poseOrigCtrl;   // the controller the character came in with
+    static IntPtr poseOrigPtr = IntPtr.Zero;         // native handle of the same controller
+    static int poseOrigState;                        // the state it was playing, as a name hash
+    static float poseOrigTime;                       // ... and how far into that state
+
+    // The maker's controller is not a dependable handle: between commands the game tears the native
+    // object down, and a new wrapper over the old pointer comes back "null" to Unity (verified in
+    // round 193: kept ptr=2097366522432, then kept=False on the very next command). The bones are the
+    // dependable record, so the incoming posture is snapshotted before the first switch.
+    static List<Transform> poseSnapT;
+    static List<Vector3> poseSnapP;
+    static List<Quaternion> poseSnapR;
+    static List<Vector3> poseSnapS;
+
+    static AssetBundle LoadPoseBundle(string rel)
+    {
+        if (string.IsNullOrEmpty(rel)) return null;
+        AssetBundle ab;
+        if (poseBundles.TryGetValue(rel, out ab) && ab != null) return ab;
+        string path = null;
+        try { path = Path.Combine(Paths.GameRootPath, "abdata", rel); } catch { }
+        if (path == null || !File.Exists(path)) { Append("pose: bundle missing " + rel); return null; }
+        try
+        {
+            ab = AssetBundle.LoadFromFile(path);
+            if (ab == null)
+            {
+                // Unity hands back null for a file the game already has open, and nothing loads the
+                // same content twice - not from a copy of the file, not from memory (both tried in
+                // rounds 200/201). Keeping the asset alive matters more than getting a second handle,
+                // which is what PinPoseController does.
+                Append("pose: bundle already held by the game " + rel);
+                return null;
+            }
+            poseBundles[rel] = ab;
+            return ab;
+        }
+        catch (Exception e) { Append("pose: bundle load " + e.Message); return null; }
+    }
+
+    static AnimationClip LoadPoseClip(string bundle, string asset)
+    {
+        // Human.LoadAsset<T> hands back null for these pose bundles, so open the file the pose entry
+        // names (relative to <game>/abdata) and take the clip straight out of it.
+        string rel = (bundle ?? "").Replace('/', Path.DirectorySeparatorChar);
+        if (rel.Length == 0) return null;
+        AssetBundle ab = LoadPoseBundle(rel);
+        if (ab == null) return null;
+        try
+        {
+            var ob = ab.LoadAsset(asset, Il2CppInterop.Runtime.Il2CppType.Of<AnimationClip>());
+            var clip = ob != null ? ob.Cast<AnimationClip>() : null;
+            if (clip == null)
+            {
+                // some bundles key the clip by file name with an extension
+                foreach (var n in ab.GetAllAssetNames())
+                {
+                    if (n == null) continue;
+                    string leaf = n.Substring(n.LastIndexOf('/') + 1);
+                    if (!leaf.StartsWith(asset, StringComparison.OrdinalIgnoreCase)) continue;
+                    ob = ab.LoadAsset(n, Il2CppInterop.Runtime.Il2CppType.Of<AnimationClip>());
+                    if (ob != null) { clip = ob.Cast<AnimationClip>(); if (clip != null) break; }
+                }
+            }
+            if (clip == null)
+            {
+                var names = ab.GetAllAssetNames();
+                string list = "";
+                if (names != null) for (int i = 0; i < names.Length && i < 12; i++) list += names[i] + " ";
+                Append("pose: clip '" + asset + "' not in " + rel + " assets(" + (names != null ? names.Length : 0) + ")=" + list);
+                return null;
+            }
+            return clip;
+        }
+        catch (Exception e) { Append("pose: bundle load " + e.Message); return null; }
+    }
+
+    // The pose bundle keeps its clips as unnamed sub-assets: GetAllAssetNames() lists only the four
+    // controllers, so LoadAsset("tpose") can never succeed. LoadAllAssets(type) is the only way to
+    // reach the 170-odd AnimationClips that sit in the same file.
+    static AnimationClip LoadPoseClipAll(string bundle, string asset)
+    {
+        string rel = (bundle ?? "").Replace('/', Path.DirectorySeparatorChar);
+        if (rel.Length == 0) return null;
+        try
+        {
+            var ab = LoadPoseBundle(rel);
+            if (ab == null) return null;
+            var arr = ab.LoadAllAssets(Il2CppInterop.Runtime.Il2CppType.Of<AnimationClip>());
+            int n = arr != null ? arr.Length : 0;
+            AnimationClip first = null;
+            for (int i = 0; i < n; i++)
+            {
+                var o = arr[i]; if (o == null) continue;
+                var cl = o.TryCast<AnimationClip>();
+                if (cl == null) continue;
+                if (first == null) first = cl;
+                if ((cl.name ?? "").Equals(asset, StringComparison.OrdinalIgnoreCase))
+                {
+                    Append("pose: clip '" + cl.name + "' among " + n);
+                    return cl;
+                }
+            }
+            Append("pose: clip '" + asset + "' not among " + n + " clips first=" + (first != null ? first.name : "-"));
+            return null;
+        }
+        catch (Exception e) { Append("pose: loadall " + e.Message); return null; }
+    }
+
+    // Same bundle, the other half of the pair: <asset>.controller is a named asset, and playing it on
+    // an Animator is how a Humanoid pose is actually applied (humanoid clips cannot be sampled onto a
+    // GameObject without an Avatar).
+    static RuntimeAnimatorController LoadPoseController(string bundle, string asset)
+    {
+        string rel = (bundle ?? "").Replace('/', Path.DirectorySeparatorChar);
+        if (rel.Length == 0) return null;
+        try
+        {
+            var ab = LoadPoseBundle(rel);
+            if (ab == null) return null;
+            var names = ab.GetAllAssetNames();
+            if (names == null) return null;
+            string want = (asset ?? "").ToLowerInvariant() + ".controller";
+            for (int i = 0; i < names.Length; i++)
+            {
+                var n = names[i]; if (n == null) continue;
+                string leaf = n.Substring(n.LastIndexOf('/') + 1).ToLowerInvariant();
+                if (leaf != want) continue;
+                var o = ab.LoadAsset(n, Il2CppInterop.Runtime.Il2CppType.Of<RuntimeAnimatorController>());
+                var c = o != null ? o.TryCast<RuntimeAnimatorController>() : null;
+                if (c != null) { Append("pose: controller " + n); return c; }
+            }
+            // not every bundle names the asset "<state>.controller": fall back to the type scan and
+            // take the first controller whose own name matches
+            try
+            {
+                var arr = ab.LoadAllAssets(Il2CppInterop.Runtime.Il2CppType.Of<RuntimeAnimatorController>());
+                int cn = arr != null ? arr.Length : 0;
+                var names2 = new List<string>();
+                for (int i = 0; i < cn; i++)
+                {
+                    var o = arr[i]; if (o == null) continue;
+                    var c = o.TryCast<RuntimeAnimatorController>();
+                    if (c == null) continue;
+                    string nm = ""; try { nm = c.name ?? ""; } catch { }
+                    if (names2.Count < 6) names2.Add(nm);
+                    if (string.Equals(nm, asset, StringComparison.OrdinalIgnoreCase)) { Append("pose: controller by name " + nm + " of " + cn); return c; }
+                }
+                Append("pose: controller '" + want + "' not in assets(" + names.Length + "), controllers(" + cn + ")=" + string.Join(",", names2.ToArray()));
+            }
+            catch (Exception e) { Append("pose: controller scan " + e.Message); }
+            return null;
+        }
+        catch (Exception e) { Append("pose: ctrl load " + e.Message); return null; }
+    }
+
+    static Animator FindAnimator(GameObject go)
+    {
+        if (go == null) return null;
+        try { var a = go.GetComponent<Animator>(); if (a != null) return a; } catch { }
+        try { var a = go.GetComponentInChildren<Animator>(true); if (a != null) return a; } catch { }
+        try { var a = go.GetComponentInParent<Animator>(); if (a != null) return a; } catch { }
+        return null;
+    }
+
+    // Reflection hands back plain object; Il2Cpp wrappers only expose TryCast on their base class.
+    static Avatar CastAvatar(object v)
+    {
+        if (v == null) return null;
+        var av = v as Avatar;
+        if (av != null) return av;
+        var ob = v as Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase;
+        if (ob == null) return null;
+        try { return ob.TryCast<Avatar>(); } catch { return null; }
+    }
+
+    // Humanoid controllers need an Avatar; the character's own model supplies one. Walk the few
+    // objects that could carry it and take the first Avatar-typed member.
+    static Avatar FindAvatar(HumanCustom hc)
+    {
+        var cands = new List<object>();
+        try { if (hc != null) cands.Add(hc); } catch { }
+        try { if (human != null) cands.Add(human); } catch { }
+        try { if (hc != null && hc.Human != null) cands.Add(hc.Human); } catch { }
+        foreach (var o in cands)
+        {
+            if (o == null) continue;
+            var t = o.GetType();
+            try
+            {
+                foreach (var f in t.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+                {
+                    string tn = ""; try { tn = f.FieldType.Name; } catch { }
+                    if (tn != "Avatar") continue;
+                    try { var v = f.GetValue(o); var av = CastAvatar(v); if (av != null) { Append("pose: avatar field " + t.Name + "." + f.Name); return av; } } catch { }
+                }
+            }
+            catch { }
+            try
+            {
+                foreach (var p in t.GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+                {
+                    string tn = ""; try { tn = p.PropertyType.Name; } catch { }
+                    if (tn != "Avatar" || !p.CanRead) continue;
+                    try { var v = p.GetValue(o); var av = CastAvatar(v); if (av != null) { Append("pose: avatar prop " + t.Name + "." + p.Name); return av; } } catch { }
+                }
+            }
+            catch { }
+        }
+        return null;
+    }
+
+    // The real thing: play the game's own controller state, so the T-pose comes out exactly as the
+    // maker shows it (fingers, wrists, cloth included) instead of an approximation rebuilt from the
+    // body's bind pose.
+    // The maker loads its own pose bundle before we arrive, and Unity refuses to open the same file a
+    // second time. The controller is already in memory, so ask for every loaded asset of that type.
+    static RuntimeAnimatorController FindLoadedController(string asset)
+    {
+        return FindLoadedOfType(Il2CppInterop.Runtime.Il2CppType.Of<RuntimeAnimatorController>(), asset);
+    }
+
+    static RuntimeAnimatorController FindLoadedOfType(Il2CppSystem.Type type, string asset)
+    {
+        try
+        {
+            var arr = Resources.FindObjectsOfTypeAll(type);
+            int n = arr != null ? arr.Length : 0;
+            List<string> seen = new List<string>();
+            for (int i = 0; i < n; i++)
+            {
+                var o = arr[i]; if (o == null) continue;
+                var c = o.TryCast<RuntimeAnimatorController>();
+                if (c == null) continue;
+                string nm = ""; try { nm = c.name ?? ""; } catch { }
+                if (seen.Count < 8) seen.Add(nm);
+                if (string.Equals(nm, asset, StringComparison.OrdinalIgnoreCase))
+                {
+                    Append("pose: controller from memory '" + nm + "' (of " + n + ")");
+                    return c;
+                }
+            }
+            Append("pose: '" + asset + "' not in " + type.Name + "(" + n + "): " + string.Join(",", seen.ToArray()));
+        }
+        catch (Exception e) { Append("pose: memory scan " + type.Name + " " + e.Message); }
+        return null;
+    }
+
+    static Transform PoseRoot(HumanCustom hc)
+    {
+        try { if (human != null && human.gameObject != null) return human.transform; } catch { }
+        try { if (hc != null && hc.gameObject != null) return hc.transform; } catch { }
+        return null;
+    }
+
+    // Every bone on the character. The hierarchy is the primary source: the transforms the animator
+    // actually drives, and the ones the camera probes resolve by name. Skinned-mesh bone arrays are
+    // merged in on top because they are what the skin follows - and because in this game they are a
+    // different set (round 195: 244 mesh bones, not one of them named cf_j_arm00_L).
+    static int CapturePoseSnapshot(HumanCustom hc)
+    {
+        if (poseSnapT != null && poseSnapT.Count > 0) return poseSnapT.Count;
+        var root = PoseRoot(hc);
+        if (root == null) return 0;
+        var seen = new Dictionary<int, bool>();
+        var list = new List<Transform>();
+        int fromHier = 0, fromMesh = 0, smrCount = 0;
+        var smrNames = new System.Text.StringBuilder();
+        try
+        {
+            foreach (var t in root.GetComponentsInChildren<Transform>(true))
+            {
+                if (t == null) continue;
+                string nm = "";
+                try { nm = t.name ?? ""; } catch { }
+                bool isBone = nm.StartsWith("cf_j", StringComparison.OrdinalIgnoreCase)
+                    || nm.StartsWith("cf_N_", StringComparison.OrdinalIgnoreCase)
+                    || nm.StartsWith("cf_l_", StringComparison.OrdinalIgnoreCase);
+                if (!isBone) continue;
+                int id = 0;
+                try { id = t.GetInstanceID(); } catch { }
+                if (id == 0 || seen.ContainsKey(id)) continue;
+                seen[id] = true;
+                list.Add(t);
+                fromHier++;
+            }
+            foreach (var smr in root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+            {
+                if (smr == null) continue;
+                var bs = smr.bones;
+                if (bs == null) continue;
+                smrCount++;
+                if (smrCount <= 8) { try { smrNames.Append((smr.name ?? "?") + "(" + bs.Length + ") "); } catch { } }
+                for (int i = 0; i < bs.Length; i++)
+                {
+                    var t = bs[i];
+                    if (t == null) continue;
+                    int id = 0;
+                    try { id = t.GetInstanceID(); } catch { }
+                    if (id == 0) continue;
+                    if (seen.ContainsKey(id)) continue;
+                    seen[id] = true;
+                    list.Add(t);
+                    fromMesh++;
+                }
+            }
+        }
+        catch (Exception e) { Append("pose: snapshot scan " + e.Message); }
+        poseSnapT = list;
+        poseSnapP = new List<Vector3>();
+        poseSnapR = new List<Quaternion>();
+        poseSnapS = new List<Vector3>();
+        foreach (var t in poseSnapT)
+        {
+            try
+            {
+                poseSnapP.Add(t.localPosition);
+                poseSnapR.Add(t.localRotation);
+                poseSnapS.Add(t.localScale);
+            }
+            catch
+            {
+                poseSnapP.Add(Vector3.zero);
+                poseSnapR.Add(Quaternion.identity);
+                poseSnapS.Add(Vector3.one);
+            }
+        }
+        Append("pose: snapshot bones=" + poseSnapT.Count + " hierarch=" + fromHier + " mesh=" + fromMesh
+            + " smr=" + smrCount);
+        return poseSnapT.Count;
+    }
+
+    static int RestorePoseSnapshot()
+    {
+        if (poseSnapT == null || poseSnapT.Count == 0) return 0;
+        int n = 0;
+        for (int i = 0; i < poseSnapT.Count; i++)
+        {
+            var t = poseSnapT[i];
+            if (t == null) continue;
+            try
+            {
+                t.localPosition = poseSnapP[i];
+                t.localRotation = poseSnapR[i];
+                t.localScale = poseSnapS[i];
+                n++;
+            }
+            catch { }
+        }
+        return n;
+    }
+
+    // A managed reference is not a reference as far as the engine is concerned: the maker drops its
+    // pose assets with UnloadUnusedAssets, which counts native references only, so the wrapper we
+    // kept went "null" while the bundle itself stayed loaded (round 194/201). One hidden Animator
+    // holding the controller is enough to make it count, and it costs nothing while disabled.
+    static GameObject posePinGo;
+    static Animator posePinAnim;
+
+    static void PinPoseController(RuntimeAnimatorController c)
+    {
+        if (c == null) return;
+        try
+        {
+            if (posePinGo == null)
+            {
+                posePinGo = new GameObject("HCHeadBridge_PosePin");
+                posePinGo.hideFlags = HideFlags.HideAndDontSave;
+                UnityEngine.Object.DontDestroyOnLoad(posePinGo);
+                posePinAnim = posePinGo.AddComponent<Animator>();
+            }
+            if (posePinAnim != null)
+            {
+                posePinAnim.runtimeAnimatorController = c;
+                posePinAnim.enabled = false;
+                Append("pose: controller pinned");
+            }
+        }
+        catch (Exception e) { Append("pose: pin " + e.Message); }
+    }
+
+    // One shot, taken before the first switch of the session: the posture plus the state the maker's
+    // animator was playing. Both are recorded because either one alone can go stale.
+    static void CapturePoseState(HumanCustom hc)
+    {
+        var root = PoseRoot(hc);
+        var anim = FindAnimator(root != null ? root.gameObject : (hc != null ? hc.gameObject : null));
+        if (anim != null)
+        {
+            try
+            {
+                var c0 = anim.runtimeAnimatorController;
+                if (c0 != null)
+                {
+                    string n0 = "";
+                    try { n0 = c0.name ?? ""; } catch { }
+                    if (!n0.ToLowerInvariant().Contains("tpose"))
+                    {
+                        poseOrigCtrl = c0;
+                        try { poseOrigPtr = c0.Pointer; } catch { }
+                        try
+                        {
+                            var st = anim.GetCurrentAnimatorStateInfo(0);
+                            poseOrigState = st.fullPathHash != 0 ? st.fullPathHash : st.shortNameHash;
+                            poseOrigTime = st.normalizedTime;
+                        }
+                        catch { }
+                        Append("pose: arrived with '" + n0 + "' ptr=" + poseOrigPtr + " state=" + poseOrigState.ToString("X8") + " t=" + poseOrigTime.ToString("0.###"));
+                        PinPoseController(poseOrigCtrl);
+                    }
+                }
+            }
+            catch (Exception e) { Append("pose: capture state " + e.Message); }
+        }
+        CapturePoseSnapshot(hc);
+    }
+
+    // Going back to the posture the character came in with. The controller is restored when the game
+    // still has it (then the animator replays the exact state), and the bones are written back either
+    // way - they are the part that cannot be destroyed behind our back.
+    static bool RestoreOriginalPose(HumanCustom hc)
+    {
+        var root = PoseRoot(hc);
+        var anim = FindAnimator(root != null ? root.gameObject : (hc != null ? hc.gameObject : null));
+        RuntimeAnimatorController orig = null;
+        if (poseOrigPtr != IntPtr.Zero)
+        {
+            try { orig = new RuntimeAnimatorController(poseOrigPtr); } catch { orig = null; }
+            if (orig == null) poseOrigPtr = IntPtr.Zero;
+        }
+        if (orig == null) orig = poseOrigCtrl;
+        bool ctrlBack = false;
+        if (anim != null && orig != null)
+        {
+            try
+            {
+                anim.applyRootMotion = false;
+                anim.runtimeAnimatorController = orig;
+                if (poseOrigState != 0) anim.Play(poseOrigState, 0, poseOrigTime);
+                anim.enabled = true;
+                anim.Update(0f);
+                ctrlBack = true;
+                Append("pose: original controller back state=" + poseOrigState.ToString("X8"));
+            }
+            catch (Exception e) { Append("pose: ctrl back " + e.Message); }
+        }
+        int n = RestorePoseSnapshot();
+        // Only a controller counts as a restore: writing the bones alone does not survive the frame.
+        // (Detaching the controller is worse - Unity then puts the animated properties back to the
+        // values they had before the controller arrived, which IS the bind pose / T-pose.)
+        Append("pose: restored bones=" + n + " ctrl=" + ctrlBack + " | " + PoseProbe());
+        return ctrlBack;
+    }
+
+    static bool ApplyPoseByAnimator(HumanCustom hc, string bundle, string asset, string state, bool wantOrig)
+    {
+        var go = human != null && human.gameObject != null ? human.gameObject : hc.gameObject;
+        var anim = FindAnimator(go);
+        string curName = "-";
+        try { if (anim != null && anim.runtimeAnimatorController != null) curName = anim.runtimeAnimatorController.name ?? "?"; } catch { }
+        Append("pose: origCheck kept=" + (poseOrigCtrl != null) + " ptr=" + poseOrigPtr + " snap=" + (poseSnapT != null ? poseSnapT.Count : 0) + " cur=" + curName + " wantOrig=" + wantOrig);
+        // The maker's own pose controller comes out of the same bundle we are asked to open, and
+        // Unity refuses to open a file twice: remember the live one so "default" can go back to it.
+        if (anim != null && poseOrigPtr == IntPtr.Zero)
+        {
+            try
+            {
+                if (anim.runtimeAnimatorController != null)
+                {
+                    // never keep our own T-pose controller as "the original"
+                    string n0 = ""; try { n0 = anim.runtimeAnimatorController.name ?? ""; } catch { }
+                    if (!n0.ToLowerInvariant().Contains("tpose"))
+                    {
+                        poseOrigCtrl = anim.runtimeAnimatorController;
+                        try { poseOrigPtr = poseOrigCtrl.Pointer; } catch { }
+                        Append("pose: original controller '" + n0 + "' kept ptr=" + poseOrigPtr);
+                    }
+                }
+            }
+            catch { }
+        }
+        RuntimeAnimatorController orig = null;
+        if (poseOrigPtr != IntPtr.Zero)
+        {
+            try { orig = new RuntimeAnimatorController(poseOrigPtr); } catch { orig = null; }
+            if (orig == null) poseOrigPtr = IntPtr.Zero;
+        }
+        if (orig == null) orig = poseOrigCtrl;
+        RuntimeAnimatorController ctrl;
+        if (wantOrig)
+        {
+            // going back to the pose the character came in with: prefer the live bundle, then the
+            // file (only if the game has not opened it), then whatever the animator carried
+            ctrl = FindLoadedController(asset);
+            if (ctrl == null) ctrl = LoadPoseController(bundle, asset);
+            if (ctrl == null) { ctrl = orig; if (ctrl != null) Append("pose: reusing kept controller"); }
+        }
+        else
+        {
+            ctrl = LoadPoseController(bundle, asset);
+            if (ctrl == null) ctrl = FindLoadedController(asset);
+        }
+        if (ctrl == null) return false;
+        bool added = false;
+        if (anim == null)
+        {
+            try { anim = go.AddComponent<Animator>(); added = true; }
+            catch (Exception e) { Append("pose: add animator " + e.Message); return false; }
+        }
+        bool hasAvatar = false;
+        try { hasAvatar = anim.avatar != null; } catch { }
+        Append("pose: animator go=" + anim.gameObject.name + " added=" + added + " avatar=" + hasAvatar + " ctrlBefore=" + (anim.runtimeAnimatorController != null));
+        if (!hasAvatar)
+        {
+            var av = FindAvatar(hc);
+            if (av != null) { try { anim.avatar = av; Append("pose: avatar set"); } catch (Exception e) { Append("pose: avatar assign " + e.Message); } }
+            else Append("pose: no avatar found");
+        }
+        try
+        {
+            anim.applyRootMotion = false;
+            anim.enabled = true;                      // RestoreOriginalPose may have frozen it
+            anim.runtimeAnimatorController = ctrl;
+            anim.Play(state, 0, 0f);
+            anim.Update(0f);
+            Append("pose: played " + state + " | " + PoseProbe());
+            return true;
+        }
+        catch (Exception e) { Append("pose: play " + e.Message); return false; }
+    }
+
+    static void DumpPoseDeep(HumanCustom hc)
+    {
+        Append("--- pose deep ---");
+        var go = human != null && human.gameObject != null ? human.gameObject : hc.gameObject;
+        Transform root = go != null ? go.transform : null;
+        int guard = 0;
+        try { while (root != null && root.parent != null && guard++ < 64) root = root.parent; } catch { }
+        Append("  go=" + (go != null ? go.name : "null") + " root=" + (root != null ? root.name : "null"));
+        if (root != null)
+        {
+            try
+            {
+                foreach (var a in root.GetComponentsInChildren<Animator>(true))
+                {
+                    if (a == null) continue;
+                    string av = "null", ct = "null";
+                    try { if (a.avatar != null) av = a.avatar.name; } catch { }
+                    try { if (a.runtimeAnimatorController != null) ct = a.runtimeAnimatorController.name; } catch { }
+                    Append("  animator on " + a.gameObject.name + " avatar=" + av + " ctrl=" + ct + " enabled=" + a.enabled);
+                }
+            }
+            catch (Exception e) { Append("  animator scan " + e.Message); }
+            try
+            {
+                foreach (var an in root.GetComponentsInChildren<Animation>(true))
+                {
+                    if (an == null) continue;
+                    string cn = "null";
+                    try { if (an.clip != null) cn = an.clip.name; } catch { }
+                    Append("  animation on " + an.gameObject.name + " clip=" + cn + " enabled=" + an.enabled);
+                }
+            }
+            catch (Exception e) { Append("  animation scan " + e.Message); }
+        }
+        foreach (var o in new object[] { hc, human, hc != null ? hc.Human : null })
+        {
+            if (o == null) continue;
+            var t = o.GetType();
+            Append("  type " + t.FullName);
+            try
+            {
+                foreach (var f in t.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+                {
+                    string tn = ""; try { tn = f.FieldType.Name; } catch { }
+                    if (tn.IndexOf("Anim", StringComparison.OrdinalIgnoreCase) < 0 && tn != "Avatar" && f.Name.IndexOf("anim", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                    Append("    F " + f.Name + " : " + tn);
+                }
+            }
+            catch { }
+        }
+    }
+
+    static int DepthOf(Transform t)
+    {
+        int d = 0;
+        try { while (t.parent != null && d < 64) { t = t.parent; d++; } } catch { }
+        return d;
+    }
+
+    // The pose list entries are AnimatorControllers (craft/anime/000_00.unity3d holds tpose.controller),
+    // and the character has no Animator to play one, so the T-pose is reproduced the only exact way
+    // left: put every bone back on the bind pose baked into the skinned meshes.
+    static int ApplyBindPose(HumanCustom hc)
+    {
+        // T-pose = the bind pose baked into the body mesh. Only o_body is allowed to drive it: the
+        // cloth/hair/accessory meshes bind against their own roots, and driving those bones stretches
+        // ribbons across the frame (verified: merged-mesh variant tears every garment).
+        int applied = 0;
+        try
+        {
+            var root = human != null && human.gameObject != null ? human.gameObject : hc.gameObject;
+            SkinnedMeshRenderer body = null;
+            int best = -1;
+            foreach (var smr in root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+            {
+                if (smr == null) continue;
+                var bs = smr.bones;
+                int n = bs != null ? bs.Length : 0;
+                if ((smr.name ?? "").Equals("o_body", StringComparison.OrdinalIgnoreCase)) { body = smr; break; }
+                if (n > best) { best = n; body = smr; }
+            }
+            if (body == null) { Append("bindpose no mesh"); return 0; }
+            Mesh m = null;
+            try { m = body.sharedMesh; } catch { }
+            if (m == null) { Append("bindpose mesh null"); return 0; }
+            var bones = body.bones;
+            Matrix4x4[] bps = null;
+            try { bps = m.bindposes; } catch { }
+            if (bones == null || bps == null || bps.Length != bones.Length) { Append("bindpose mismatch"); return 0; }
+            var list = new List<KeyValuePair<Transform, Matrix4x4>>();
+            for (int i = 0; i < bones.Length; i++)
+            {
+                var t = bones[i];
+                if (t == null) continue;
+                string nm = t.name ?? "";
+                if (nm.StartsWith("cf_J_hair", StringComparison.OrdinalIgnoreCase)
+                    || nm.StartsWith("cf_N_", StringComparison.OrdinalIgnoreCase)
+                    || nm.StartsWith("cf_l_", StringComparison.OrdinalIgnoreCase)) continue;
+                Matrix4x4 wp;
+                try { wp = body.transform.localToWorldMatrix * bps[i].inverse; } catch { continue; }
+                list.Add(new KeyValuePair<Transform, Matrix4x4>(t, wp));
+            }
+            list.Sort((a, b) => DepthOf(a.Key).CompareTo(DepthOf(b.Key)));
+            foreach (var kv in list)
+            {
+                try
+                {
+                    var mm = kv.Value;
+                    kv.Key.position = new Vector3(mm.m03, mm.m13, mm.m23);
+                    kv.Key.rotation = mm.rotation;
+                    applied++;
+                }
+                catch { }
+            }
+            Append("bindpose mesh=" + body.name + " bones=" + applied + "/" + bones.Length);
+        }
+        catch (Exception e) { Append("bindpose " + e.Message); }
+        return applied;
+    }
+
+    static bool SamplePose(HumanCustom hc, string bundle, string asset, string state)
+    {
+        var clip = LoadPoseClip(bundle, asset);
+        if (clip == null) clip = LoadPoseClipAll(bundle, asset);
+        if (clip == null) { Append("pose: clip not loaded " + bundle + " :: " + asset); return false; }
+        Append("pose: clip " + (string.IsNullOrEmpty(clip.name) ? "-" : clip.name) + " len=" + clip.length.ToString("0.###"));
+        foreach (var go in new[] { hc.gameObject, human != null ? human.gameObject : null })
+        {
+            if (go == null) continue;
+            try
+            {
+                clip.SampleAnimation(go, 0f);
+                Append("pose: sampled on " + go.name + " state=" + state + " | " + PoseProbe());
+                return true;
+            }
+            catch (Exception e) { Append("pose: sample on " + go.name + " " + e.Message); }
+        }
+        return false;
+    }
+
+    // Bone read-out that proves a pose switch actually moved the skeleton (the setter may only store
+    // the index; if these numbers stay identical to the default pose, the pose is not applied).
+    static string PoseProbe()
+    {
+        try
+        {
+            var a = Bone("cf_j_arm00_L"); var h = Bone("cf_j_hand_L"); var f = Bone("cf_j_foot_L");
+            string s = "";
+            if (a != null) s += "armL=" + a.position.ToString("0.###") + " rot=" + a.localRotation.eulerAngles.ToString("0.#");
+            if (h != null) s += " handL=" + h.position.ToString("0.###");
+            if (f != null) s += " footL=" + f.position.ToString("0.###");
+            return s.Length == 0 ? "probe: no bones" : s;
+        }
+        catch (Exception e) { return "probe " + e.Message; }
+    }
+
+    // ---- poses: the maker's pose list (its last entry is the T-pose) ----
+    static object FindMemberOwner(HumanCustom hc, string member)
+    {
+        var chain = new List<object>();
+        try { chain.Add(hc); } catch { }
+        try { if (human != null) chain.Add(human); } catch { }
+        try { if (hc.Human != null) chain.Add(hc.Human); } catch { }
+        try { if (hc.Human != null && hc.Human.face != null) chain.Add(hc.Human.face); } catch { }
+        foreach (var o in chain)
+        {
+            if (o == null) continue;
+            try
+            {
+                var t = o.GetType();
+                if (t.GetProperty(member, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic) != null) return o;
+                if (t.GetField(member, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic) != null) return o;
+            }
+            catch { }
+        }
+        return null;
+    }
+    // The pose list is not on Human: it sits on some controller that owns the character. Rather than
+    // guessing the type name, walk the character's own components and take the first owner of a
+    // "PoseList"/"NowPose" member. Type names are logged so a later round can bind them directly.
+    static List<object> PoseOwners(HumanCustom hc)
+    {
+        var owners = new List<object>();
+        foreach (var member in new[] { "PoseList", "NowPose" })
+        {
+            var o = FindMemberOwner(hc, member);
+            if (o != null && !owners.Contains(o)) owners.Add(o);
+        }
+        var extra = new List<object>();
+        try
+        {
+            if (human != null)
+            {
+                foreach (var comp in human.gameObject.GetComponentsInChildren<MonoBehaviour>(true)) if (comp != null) extra.Add(comp);
+                foreach (var comp in human.gameObject.GetComponentsInParent<MonoBehaviour>(true)) if (comp != null) extra.Add(comp);
+            }
+        }
+        catch { }
+        foreach (var o in extra)
+        {
+            if (owners.Contains(o)) continue;
+            try { if (o.GetType().GetProperty("PoseList") != null) owners.Add(o); } catch { }
+        }
+        return owners;
+    }
+
+    // Il2Cpp returns interface-typed wrappers (GetType().Name == "IReadOnlyList`1") whose Count is an
+    // explicit interface implementation, so the plain property lookup misses it. Enumerating is the
+    // most portable count: every Il2Cpp array/list wrapper implements IEnumerable.
+    static int CountOf(object o)
+    {
+        if (o == null) return -1;
+        try { var col = o as System.Collections.ICollection; if (col != null) return col.Count; } catch { }
+        try
+        {
+            var t = o.GetType();
+            foreach (var p in t.GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+            {
+                if (p.Name != "Count" && p.Name != "Length") continue;
+                try { object v = p.GetValue(o); if (v is int) return (int)v; } catch { }
+            }
+            foreach (var m in t.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+            {
+                if (m.Name != "get_Count" && m.Name != "get_Length") continue;
+                if (m.GetParameters().Length != 0) continue;
+                try { object v = m.Invoke(o, null); if (v is int) return (int)v; } catch { }
+            }
+        }
+        catch { }
+        try
+        {
+            var en = o as System.Collections.IEnumerable;
+            if (en != null) { int n = 0; foreach (var _ in en) n++; return n; }
+        }
+        catch { }
+        // Il2Cpp interface wrappers expose neither Count nor IEnumerable: walk the indexer instead.
+        try
+        {
+            var m = o.GetType().GetMethod("get_Item", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            if (m != null)
+            {
+                int n = 0;
+                for (int i = 0; i < 512; i++)
+                {
+                    try { m.Invoke(o, new object[] { i }); n = i + 1; } catch { break; }
+                }
+                if (n > 0) return n;
+            }
+        }
+        catch { }
+        return -1;
+    }
+
+    static string DescribeObject(object o)
+    {
+        if (o == null) return "null";
+        var t = o.GetType();
+        var sb = new System.Text.StringBuilder(t.Name);
+        sb.Append("{");
+        try
+        {
+            foreach (var p in t.GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+            {
+                if (p.GetIndexParameters().Length != 0 || !p.CanRead) continue;
+                try { var v = p.GetValue(o); sb.Append(p.Name + "=" + (v == null ? "null" : v.ToString()) + "; "); } catch { }
+            }
+        }
+        catch { }
+        sb.Append("}");
+        return sb.ToString();
+    }
+
+    // Where does a pose come from, and what applies it? PoseInfoData is only a pointer
+    // {Bundle, Asset, State, Name, ID}; NowPose is inert (setting it moves nothing), so the applier
+    // has to be found. This prints the pose entries plus every pose-ish type's non-accessor methods.
+    static void DumpPoseRuntime(HumanCustom hc)
+    {
+        Append("--- pose runtime ---");
+        try { foreach (var c in hc.gameObject.GetComponents<Component>()) if (c != null) Append("  hcComp " + c.GetType().FullName); } catch { }
+        try
+        {
+            if (human != null)
+            {
+                foreach (var c in human.gameObject.GetComponents<Component>()) if (c != null) Append("  humanComp " + c.GetType().FullName);
+                bool hasAnim = false, hasAnimator = false;
+                foreach (var c in human.gameObject.GetComponents<Component>())
+                {
+                    if (c == null) continue;
+                    string tn = c.GetType().Name;
+                    if (tn == "Animation") hasAnim = true;
+                    if (tn == "Animator") hasAnimator = true;
+                }
+                Append("  hasAnimation=" + hasAnim + " hasAnimator=" + hasAnimator);
+            }
+        }
+        catch (Exception e) { Append("  comp dump " + e.Message); }
+        foreach (var o in PoseOwners(hc))
+        {
+            var pl = o.GetType().GetProperty("PoseList", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            if (pl == null) continue;
+            object lst = null;
+            try { lst = pl.GetValue(o); } catch { }
+            int n = CountOf(lst);
+            Append("  poseList " + o.GetType().Name + " count=" + n);
+            var gi = lst != null ? lst.GetType().GetMethod("get_Item", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic) : null;
+            if (gi == null) { Append("   no get_Item"); continue; }
+            foreach (var i in new[] { 0, 1, n - 1 })
+            {
+                if (i < 0 || i >= n) continue;
+                try { Append("   [" + i + "] " + DescribeObject(gi.Invoke(lst, new object[] { i }))); }
+                catch (Exception ex) { Append("   [" + i + "] read fail " + ex.Message); }
+            }
+        }
+        try
+        {
+            foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                Type[] ts;
+                try { ts = asm.GetTypes(); } catch { continue; }
+                foreach (var t in ts)
+                {
+                    if (t.Name.IndexOf("Pose", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                    var ms = new List<string>();
+                    try
+                    {
+                        foreach (var m in t.GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic))
+                        {
+                            if (m.DeclaringType != t) continue;
+                            if (m.Name.StartsWith("get_") || m.Name.StartsWith("set_") || m.Name.StartsWith("__")) continue;
+                            ms.Add(m.Name + "(" + JoinParams(m) + ")");
+                        }
+                    }
+                    catch { }
+                    if (ms.Count == 0) continue;
+                    Append("  type " + t.FullName + " : " + string.Join(", ", ms.ToArray()));
+                }
+            }
+        }
+        catch (Exception e) { Append("  type scan " + e.Message); }
+    }
+
+    static void DumpPoseCandidates(HumanCustom hc)
+    {
+        Append("--- pose candidates ---");
+        var owners = PoseOwners(hc);
+        if (owners.Count == 0) Append("pose: no owner found for PoseList/NowPose");
+        foreach (var o in owners)
+        {
+            var t = o.GetType();
+            Append("owner " + t.FullName);
+            try { foreach (var p in t.GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)) { if (p.Name.ToLowerInvariant().Contains("pose")) Append("  P " + p.Name + " : " + p.PropertyType.Name + " rw=" + p.CanRead + "/" + p.CanWrite); } } catch { }
+            try { foreach (var mm in t.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)) { if (mm.Name.ToLowerInvariant().Contains("pose")) Append("  M " + mm.Name + "(" + JoinParams(mm) + ")"); } } catch { }
+            try
+            {
+                var pl = t.GetProperty("PoseList", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                if (pl != null)
+                {
+                    object lst = pl.GetValue(o);
+                    Append("  PoseList type=" + (lst != null ? lst.GetType().Name : "null") + " count=" + CountOf(lst));
+                    var idx = t.GetProperty("NowPose", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                    Append("  NowPose=" + (idx != null ? (idx.GetValue(o) ?? "null").ToString() : "n/a"));
+                }
+            }
+            catch (Exception e) { Append("  poseList read fail " + e.Message); }
+        }
+    }
+
+    // The maker does have a pose UI. The question a plugin has to answer is whether that UI reaches the
+    // skeleton through a method anything outside can call, or only through the animator - so print
+    // every pose-named member on the character and its components, plus the pose state it keeps.
+    static void DumpPoseApi(HumanCustom hc)
+    {
+        Append("--- pose api ---");
+        var seen = new Dictionary<string, bool>();
+        var targets = new List<object>();
+        targets.Add(hc);
+        try
+        {
+            var go = hc.gameObject;
+            if (go != null) foreach (var mb in go.GetComponentsInChildren<MonoBehaviour>(true)) if (mb != null) targets.Add(mb);
+        }
+        catch { }
+        foreach (var o in targets)
+        {
+            Type t = null;
+            try { t = o.GetType(); } catch { }
+            if (t == null) continue;
+            string fn = ""; try { fn = t.FullName; } catch { }
+            if (string.IsNullOrEmpty(fn) || seen.ContainsKey(fn)) continue;
+            seen[fn] = true;
+            MethodInfo[] ms = null;
+            try { ms = t.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic); } catch { }
+            if (ms == null) continue;
+            var hits = new List<string>();
+            for (int i = 0; i < ms.Length; i++)
+            {
+                var m = ms[i]; if (m == null) continue;
+                string n = m.Name;
+                if (n.StartsWith("get_") || n.StartsWith("set_")) continue;
+                if (n.ToLowerInvariant().IndexOf("pose") < 0) continue;
+                hits.Add(n + "(" + JoinParams(m) + ") : " + m.ReturnType.Name);
+            }
+            if (hits.Count == 0) continue;
+            Append("T " + fn + " -> " + hits.Count + " pose member(s)");
+            foreach (var h in hits) Append("   M " + h);
+        }
+        // the chosen pose has to be kept somewhere: an int index and a state hash are the usual pair
+        try
+        {
+            var t = hc.GetType();
+            var fs = t.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            for (int i = 0; i < fs.Length; i++)
+            {
+                var f = fs[i]; if (f == null) continue;
+                string ln = f.Name.ToLowerInvariant();
+                if (ln.IndexOf("pose") < 0 && ln.IndexOf("anim") < 0) continue;
+                string v = "?";
+                try { var x = f.GetValue(hc); v = x == null ? "null" : x.ToString(); } catch { }
+                string ty = "?"; try { ty = f.FieldType.Name; } catch { }
+                Append("   F " + f.Name + " : " + ty + " = " + v);
+            }
+        }
+        catch (Exception e) { Append("pose api fields " + e.Message); }
+    }
+
+    static string JoinParams(MethodInfo m)
+    {
+        var ps = m.GetParameters();
+        var s = new string[ps.Length];
+        for (int i = 0; i < ps.Length; i++) s[i] = ps[i].ParameterType.Name + " " + ps[i].Name;
+        return string.Join(", ", s);
+    }
+
+    static void ApplyPose(HumanCustom hc, Cmd c)
+    {
+        if (string.IsNullOrEmpty(c.pose)) return;
+        string want = c.pose.Trim().ToLowerInvariant();
+        if (want == "list") { DumpPoseCandidates(hc); return; }
+        try
+        {
+            var owners = PoseOwners(hc);
+            if (owners.Count == 0) { Append("pose: owner not found"); return; }
+            foreach (var owner in owners)
+            {
+                var t = owner.GetType();
+                var plProp = t.GetProperty("PoseList", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                int count = -1;
+                if (plProp != null) { try { count = CountOf(plProp.GetValue(owner)); } catch { } }
+                int idx;
+                if (want == "tpose" || want == "t-pose" || want == "last")
+                {
+                    if (count <= 0) continue;      // this owner is not the pose list; try the next
+                    idx = count - 1;
+                }
+                else if (want == "default" || want == "first") idx = 0;
+                else if (!int.TryParse(want, NumberStyles.Integer, CultureInfo.InvariantCulture, out idx)) { Append("pose: bad value '" + c.pose + "'"); return; }
+
+                var npProp = t.GetProperty("NowPose", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                if (npProp != null && npProp.CanWrite)
+                {
+                    if (poseSnapT == null) CapturePoseState(hc);   // before anything moves
+                    npProp.SetValue(owner, idx);
+                    Append("pose: NowPose=" + idx + " of " + count + " on " + t.Name + " before | " + PoseProbe());
+                    string b, a, s2;
+                    var entry = PoseEntry(hc, idx, out b, out a, out s2);
+                    Append("pose: entry[" + idx + "] " + b + " :: " + a + " :: " + s2);
+                    // index 0 is "the pose it came in with", so it is a restore, not a switch
+                    bool ok = idx == 0 && RestoreOriginalPose(hc);
+                    if (!ok && entry != null)
+                    {
+                        // the game's own controller is the exact pose (fingers, wrists, cloth included)
+                        ok = ApplyPoseByAnimator(hc, b, a, s2, idx == 0);
+                        if (!ok) ok = SamplePose(hc, b, a, s2);   // clip route: legacy/generic only
+                    }
+                    if (!ok)
+                    {
+                        // Never let this pass for a real pose: the bind pose is our own construction, not
+                        // the game's animation. If this line shows up, the result must not be trusted.
+                        int n = ApplyBindPose(hc);
+                        Append("pose: FALLBACK bindpose (approximation, not the game's animation) bones=" + n + " | " + PoseProbe());
+                    }
+                    return;
+                }
+                foreach (var m in t.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+                {
+                    if (!m.Name.ToLowerInvariant().Contains("pose")) continue;
+                    var ps = m.GetParameters();
+                    if (ps.Length == 1 && ps[0].ParameterType == typeof(int))
+                    {
+                        m.Invoke(owner, new object[] { idx });
+                        Append("pose: invoked " + m.Name + "(" + idx + ") on " + t.Name);
+                        return;
+                    }
+                }
+            }
+            Append("pose: no writable NowPose / int pose method found (run poseDump=1)");
+        }
+        catch (Exception e) { Append("ApplyPose " + e.Message); }
+    }
+
+    // ---- facts dump: what the running game actually contains (renderers, bones, blendshapes, types) ----
+    static void WriteFacts(HumanCustom hc)
+    {
+        try
+        {
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine("# HC HeadBridge v52 facts  " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+            sb.AppendLine("subject-renderers:");
+            if (visRends != null)
+            {
+                foreach (var r in visRends)
+                {
+                    if (r == null) continue;
+                    string mats = "";
+                    try { var ms = r.materials; if (ms != null) for (int i = 0; i < ms.Length; i++) mats += (i > 0 ? "," : "") + (ms[i] != null ? ms[i].name : "-"); } catch { }
+                    string cls = "Renderer";
+                    try { var t2 = r.GetType(); cls = t2.Name; } catch { }
+                    sb.AppendLine("  " + r.name + " | " + cls + " | layer=" + r.gameObject.layer + " | enabled=" + r.enabled + " | mats=" + mats);
+                }
+            }
+            sb.AppendLine("blendshapes:");
+            foreach (var r in FaceRenderers())
+            {
+                var sk = AsSMR(r);
+                if (sk == null) continue;
+                Mesh m = null; try { m = sk.sharedMesh; } catch { }
+                if (m == null) continue;
+                int n = 0; try { n = m.blendShapeCount; } catch { }
+                sb.Append("  " + r.name + " (" + n + "): ");
+                for (int i = 0; i < n; i++) { string nm = ""; try { nm = m.GetBlendShapeName(i); } catch { } sb.Append(nm + (i + 1 < n ? ", " : "")); }
+                sb.AppendLine();
+            }
+            sb.AppendLine("bones:");
+            if (boneCache != null)
+            {
+                var names = new List<string>(boneCache.Keys);
+                names.Sort(StringComparer.OrdinalIgnoreCase);
+                foreach (var n in names) if (n.StartsWith("cf_", StringComparison.OrdinalIgnoreCase)) sb.Append(n + " ");
+                sb.AppendLine();
+            }
+            sb.AppendLine("types:");
+            TypeDump(typeof(HumanCustom), sb);
+            TypeDump(typeof(Human), sb);
+            try { if (hc.Human != null && hc.Human.face != null) TypeDump(hc.Human.face.GetType(), sb); } catch { }
+            try { foreach (var comp in hc.gameObject.GetComponents<MonoBehaviour>()) if (comp != null) TypeDump(comp.GetType(), sb); } catch { }
+            try
+            {
+                foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+                {
+                    if (asm.GetName().Name != "Assembly-CSharp") continue;
+                    Type[] ts;
+                    try { ts = asm.GetTypes(); } catch (ReflectionTypeLoadException rtl) { ts = rtl.Types; } catch { continue; }
+                    foreach (var t in ts)
+                    {
+                        if (t == null) continue;
+                        string n = t.Name.ToLowerInvariant();
+                        if (n.Contains("pose") || n.Contains("anime") || n.Contains("expression") || n.Contains("blendshape"))
+                            TypeDump(t, sb);
+                    }
+                }
+            }
+            catch (Exception e) { sb.AppendLine("type scan fail " + e.Message); }
+            File.WriteAllText(Path.Combine(OutDir, "facts.txt"), sb.ToString());
+            Append("facts written " + sb.Length + " chars");
+        }
+        catch (Exception e) { Append("WriteFacts " + e.Message); }
+    }
+
+    static void TypeDump(Type t, System.Text.StringBuilder sb)
+    {
+        if (t == null) return;
+        sb.AppendLine("== " + t.FullName);
+        try
+        {
+            foreach (var p in t.GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static))
+                sb.AppendLine("   P " + p.Name + " : " + p.PropertyType.Name + " rw=" + p.CanRead + "/" + p.CanWrite);
+        }
+        catch { }
+        try
+        {
+            foreach (var f in t.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static))
+                sb.AppendLine("   F " + f.Name + " : " + f.FieldType.Name);
+        }
+        catch { }
+        try
+        {
+            foreach (var m in t.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+                sb.AppendLine("   M " + m.Name + "(" + JoinParams(m) + ") -> " + m.ReturnType.Name);
+        }
+        catch { }
+    }
+
+    static void Shoot(int w, int h, string fname)
     {
         try
         {
@@ -358,8 +7415,8 @@ public class HeadBridgePlugin : BasePlugin
                 catch (Exception e) { Append("cb " + fname + " " + e.Message); }
                 finally { pending = false; }
             };
-            bool ret = sh.TakeScreenshot(512, 512, (Il2CppSystem.Action<Texture2D>)cb);
-            Append("Shoot " + fname + " ret=" + ret);
+            bool ret = sh.TakeScreenshot(Mathf.Max(64, w), Mathf.Max(64, h), (Il2CppSystem.Action<Texture2D>)cb);
+            Append("Shoot " + fname + " " + w + "x" + h + " ret=" + ret);
             if (!ret) pending = false;
         }
         catch (Exception e) { Append("shoot " + e.Message); pending = false; }
