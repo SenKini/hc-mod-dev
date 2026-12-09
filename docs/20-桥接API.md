@@ -1,0 +1,263 @@
+# 20 桥接 API
+
+让**游戏自己**画出你要看的那一帧：零点击进 maker、按命令数组摆机位、出 PNG、测毕杀进程。归属**预览体系**，离线那个部分见 [19-离线预览器](19-离线预览器.md)；分工见 [18-预览体系](18-预览体系.md)。本篇只讲接口与用法，面部判据表在 [16-面部mod验收](16-面部mod验收.md)。
+
+## 1. 启动门控：不用就不生效
+
+插件默认**什么也不做**。只有下面三种情形之一成立才会打补丁、才会自己进 maker：
+
+| 触发 | 写法 |
+| --- | --- |
+| 命令行开关（推荐） | `HoneyCome.exe -hcbridge`（等价写法 `--hcbridge` / `-hclive`） |
+| 环境变量 | `set HCBRIDGE=1` 后再启动 |
+| 开关文件 | 在 `BepInEx\plugins\HeadBridge_out\` 下放一个 `enable.flag` |
+
+三条都不满足时，`Load()` 只写一行日志 `idle: not a bridge launch ... game untouched` 就返回：不挂 Harmony、不关轨道相机、不改渲染器可见性、不动相机、不读 `cmd.json`。正常启动的行为与没装这个插件一致。要恢复"接了桥"的状态，删掉 `enable.flag` 即可；`run_round.py` 在任何退出路径都会清掉它，所以手动启动不会被残留武装。
+
+桥运行期做的改动全在**内存里**（渲染器 `enabled`、相机 TRS / `cullingMask` / `clearFlags`、blendShape 权重、姿势索引），落盘的只有 `HeadBridge_out\` 下的 PNG 与日志。插件不写游戏数据、不改 `abdata`、不改 BepInEx 配置。
+
+## 2. 一轮的生命周期
+
+```
+启动(-hcbridge)
+  └ +12s  进 maker（LoadSceneAsync CharaCustom，默认角色 chaF_00，非角色卡）
+  └ step0 关掉制作者轨道相机 / 按 subject 设可见性 / 读 cmd.json（无则跑内置 demo）
+  └ step1 逐条命令：换头 → 姿势 → 表情 → 面部材质键 → 重建渲染器清单 → 可见性 → 取景
+  └ step2 等 3s 让重绘稳定 → 再贴一次姿势/表情（游戏每帧会盖）→ 摆机位 → TakeScreenshot → 写 PNG → 下一条
+  └ step99 空闲：cmd.json 的 mtime 变了就热重载，不需要重启游戏
+```
+
+出图走 `ScreenshotHandlerBase.TakeScreenshot(w,h,cb)`，只取相机画面，不碰桌面。跑完由调用方杀掉进程并核对进程数为 0（`run_round.py` 走 `taskkill /F /IM HoneyCome.exe`，再数一遍剩余进程）。
+
+## 3. 命令接口 `cmd.json`
+
+文件：`BepInEx\plugins\HeadBridge_out\cmd.json`，内容是**对象数组**，按序执行；写文件即热重载。每个键都是 **per-shot** 的：上一条命令设过的值不会漏到下一条。
+
+### 3.1 通用
+
+| 键 | 类型/默认 | 含义 |
+| --- | --- | --- |
+| `out` | 文件名，`shot.png` | 写到 `HeadBridge_out\` 的 PNG 名 |
+| `size` | `[w,h]` 或 `[n]`，`512` | 截图尺寸（`[768,1024]` 出竖构图全身） |
+| `bg` | `[r,g,b(,a)]` 0–1，0.5 灰 | 纯色背景；`cullingMask` 同步收到"只画人" |
+| `head` | `default`\|`hanabi`\|整数 ID | 目标头，`default`=原版头，`hanabi`=花火头（845050） |
+| `subject` | `head`\|`body`\|`full`，`head` | 可见性范围，见 §4 |
+
+### 3.2 机位
+
+| 键 | 类型/默认 | 含义 |
+| --- | --- | --- |
+| `part` | 见 §5；空 = `subject` 为 body 时 `torso`、否则 `head` | 取景部位（挂在哪根骨上、名义盒多大） |
+| `dir` | `front`\|`back`\|`left`\|`right`\|`up`\|`down`\|`three`\|度数 | 六个方向（`up`/`down` 是俯视/仰视）；也可直接给 yaw 度数 |
+| `side` | `L`\|`R`，`L` | `part` 成对时取哪一侧 |
+| `anchor` | 骨骼名 | 直接指定锚骨，压过 `part` |
+| `box` | `[x,y,z]` 米 | 覆盖名义盒的某一维（0 = 用名义值） |
+| `zoom` | 倍数，1 | 乘在自动距离上（`0.7` 拉近、`1.3` 拉远） |
+| `dist` | 米，0 = 自动 | 直接指定相机距离，压过 `zoom` |
+| `fov` | 度，24 | 垂直视场 |
+| `yaw` `pitch` | 度 | 直接给方位/仰角，压过 `dir` 的对应分量（可以只覆盖一个） |
+| `roll` | 度，0 | 画面滚转（人像可用） |
+| `margin` | 系数，1.2 | 自动取景的留白系数 |
+| `target` | `[x,y,z]` 米 | 加在锚点上的世界偏移（最终兜底手段） |
+| `preset` | `front`\|`side`\|`back` | 旧接口，等价于 `dir` 的三种写法 |
+
+自动距离的算法：
+
+```
+halfV = max(size.y, size.z) * margin / 2      halfH = max(size.x, size.z) * margin / 2
+dist  = max(halfV / tan(fov/2), halfH / tan(fovH/2)) * zoom
+pos   = target + dist * (cos(pitch)sin(yaw), sin(pitch), cos(pitch)cos(yaw))
+```
+
+### 3.3 可见性
+
+| 键 | 类型/默认 | 含义 |
+| --- | --- | --- |
+| `nsfw` | 1 | body 模式下过滤 §4 的 NSFW 件；`0` 关掉过滤 |
+| `hide` | 逗号分隔的名字片段 | 强制隐藏匹配的渲染器（如 `hide: "cf_O_hair,o_sk"`） |
+| `show` | 同上 | 强制显示，**优先级高于 `hide` 与 `nsfw`** |
+
+### 3.4 表情与姿势
+
+| 键 | 类型/默认 | 含义 |
+| --- | --- | --- |
+| `expr` | 预设名 | `neutral`/`smile`/`smile_cl`/`close`(=`blink`,`eye_close`)/`open`/`angry`/`sad`/`heart`/`serious`/`pout`/`kiss`；解析成一组「通道片段=权重」并粘住（见 §7） |
+| `exprSet` | `"通道=权重;通道=权重"` | 直接写 blendshape 权重（0–100，通道名按子串匹配），可与 `expr` 混用，`bs:` 前缀可省略 |
+| `exprDump` | 1 | 落一份通道表：`Pattern` 类型成员 + 每个面部网格的 blendshape 全名与当前权重 |
+| `exprMap` | 1 | 逐个调用 `ChangeEyesPtn/ChangeMouthPtn/ChangeEyebrowPtn(i)` 并读回权重，用来标定"图案索引→通道" |
+| `pose` | `tpose`\|`default`\|`list`\|整数 | `tpose` = 游戏姿势列表最后一项（索引 110）；`default` = 索引 0（进来时的站姿）；整数 = 直接给索引（见 §8） |
+| `poseDump` | 1 | 落姿势底账：`PoseList` 数量与前/中/末三条目（`Bundle :: Asset :: State`）、角色上的 Animator；`2` 加 animator/字段深挖，`3` 再枚举角色层级上所有名字带 pose 的成员 |
+
+### 3.5 诊断
+
+| 键 | 含义 |
+| --- | --- |
+| `probe` | 1 = 在 `HeadBridge_out\facts.txt` 落一份现场事实：每个渲染器的名字/类型/层/初始可见性/材质、脸部各网格的 blendshape 全名、`cf_*` 骨名清单、`HumanCustom`/`Human`/face/姿势相关类型的成员表；同时把 `fbsCtrl`（`ILLGames.Unity.FaceBlendShape`）的成员表和角色上的 Animator 写进 `bridge.log` |
+
+`facts.txt` 是**改代码前先看事实**的入口：骨名、渲染器名、blendshape 名、姿势控制器类型都以它为准，不靠猜。
+
+### 3.6 面部材质键
+
+`makeup`、`eyebrow*`、`eyeline*`、`pupil*`、`white*`、`matWhite`/`matR..B`/`matProps`/`matFloats`、`faceTexBlack`、`inkTex*`、`skin*`、`eyeDump`/`skinDump`/`faceDump` 等——语义见 [16-面部mod验收](16-面部mod验收.md) §2–§7，本篇不重复。
+
+## 4. 可见性：`head` 与 `body`
+
+| `subject` | 留什么 | 用在哪 |
+| --- | --- | --- |
+| `head`（默认） | 只留 11 类头件（`cf_O_face`/`mayuge`/`hitomi`/`eyelash`/`eyelid`/`namida`/`tooth`/`canine`/`tang*`/`nose`），其余全关 | 面部验收（[16](16-面部mod验收.md)） |
+| `body` / `full` | 把游戏自己设的可见性**原样恢复**（衣服、饰品、头发、素体都在），再按 `nsfw`/`hide` 扣掉要挡的件 | 服装 / 饰品 / 头发 / 鞋 / 整身效果 |
+
+body 模式不是"全开"，而是**回放游戏自己的初始 `Renderer.enabled`**——没穿上的备选衣服槽、没激活的饰品挂点不会被点亮，出图不会出现"身上叠了三套衣服"。
+
+渲染器清单**每张图重建一次**：换头/换装会销毁旧件、建新件，缓存的旧列表会留一堆已销毁的引用（表现为头件全丢、`expr: no face renderers`）。重建时先把已知件还原成游戏给的状态，再重新扫描，日志 `renderer cache 40 -> 40 (headpieces=11 face=1)` 就是这一步。
+
+body 模式的 NSFW 过滤（`nsfw=1`，默认开）按 HC 自己的渲染器名扣：
+
+```
+o_dankon  o_dan_f  o_gomu  cf_O_kokan  cf_O_ana  cf_O_bnip  cf_O_nip  cf_t_okan  (+变体)
+```
+
+命中就关掉并在日志里记账 `nsfwFiltered=...`。这是**渲染级**过滤，不是改包：正常启动游戏时这些件照样在。剩下的选择性遮挡用 `hide`（例如只要上半身就 `hide: "cf_O_leg,o_sk,cf_O_shoes"`），要看全就用 `nsfw: 0`。
+
+## 5. 机位预设：`part` × `dir`
+
+锚骨与名义盒（米），全部取自 HC 骨架实测：
+
+| `part` | 锚骨 | 盒 `(x,y,z)` | 锚点偏移 | 说明 |
+| --- | --- | --- | --- | --- |
+| `head` | `cf_j_head` | 0.20 / 0.30 / 0.22 | +0.11 y | 满幅头含下巴 |
+| `face` | `cf_j_head` | 0.17 / 0.22 / 0.18 | +0.06 y | 面部特写 |
+| `neck` | `cf_j_neck` | 0.16 / 0.20 / 0.16 | +0.02 y | 颈/项链/项圈 |
+| `chest` | `cf_j_spine03` | 0.40 / 0.32 / 0.30 | — | 胸/上衣上半 |
+| `waist` | `cf_j_waist02` | 0.38 / 0.28 / 0.30 | — | 腰/臀/腰饰 |
+| `torso` | `cf_j_spine03` | 0.46 / 0.66 / 0.32 | −0.17 y | 躯干整段（body 默认） |
+| `arm` | `cf_j_arm00_L/R` | 0.18 / 0.36 / 0.18 | −0.14 y | 上臂/袖 |
+| `forearm` | `cf_j_forearm01_L/R` | 0.14 / 0.30 / 0.14 | −0.12 y | 前臂/手套口 |
+| `hand` | `cf_j_hand_L/R` | 0.11 / 0.12 / 0.16 | −0.02 y +0.02 z | 手/手套 |
+| `finger` | `cf_j_index01_L/R` | 0.08 / 0.06 / 0.12 | +0.02 z | 指节/指甲 |
+| `leg` | `cf_j_thigh00_L/R` | 0.22 / 0.46 / 0.24 | −0.20 y | 大腿 |
+| `knee` | `cf_j_leg01_L/R` | 0.18 / 0.26 / 0.20 | — | 膝/袜口 |
+| `shin` | `cf_j_leg01_L/R` | 0.18 / 0.38 / 0.20 | −0.18 y | 小腿/长袜 |
+| `foot` | `cf_j_foot_L/R` | 0.11 / 0.10 / 0.27 | +0.04 z | 脚/鞋 |
+| `toes` | `cf_j_toes_L/R` | 0.10 / 0.06 / 0.13 | +0.03 z | 脚尖/鞋头 |
+| `full` | `cf_j_root` | 0.60 / 1.75 / 0.55 | +0.85 y | 整身 |
+
+方向（`dir`，相机在 `+Z` 前方；角色朝 `+Z`）：
+
+| `dir` | yaw | pitch | 画面 |
+| --- | --- | --- | --- |
+| `front` | 0° | +5° | 正面 |
+| `back` | 180° | +5° | 背面 |
+| `left` | −90° | 0° | 角色左侧（`+x` 是右手） |
+| `right` | +90° | 0° | 角色右侧 |
+| `up` | 0° | +78° | 俯视（看头顶/脚背/肩线） |
+| `down` | 0° | −55° | 仰视（看下颌/鞋底/裙摆走向） |
+| `three` | +35° | +10° | 四分之三侧 |
+
+`head`/`face`/`chest`/`waist`/`torso`/`hand`/`foot`/`toes`/`full` 六个方向都有意义；`arm`/`forearm`/`leg`/`shin` 的上下多用来看截面对齐（袖口、袜口的环），`knee` 的上下等价于前后。
+
+## 6. 精细调整入口
+
+自动取景只是起点，四层覆盖按"越具体越优先"叠加：
+
+1. `zoom` / `margin`：整档缩放与留白；
+2. `box`：只改盒的某一维（比如给 `foot` 加高到 `box: [0,0.14,0]` 把鞋帮也框进来）；
+3. `anchor`：换一根骨当锚（如 `anchor: "cf_j_toes_L"` 看鞋尖，或 `anchor: "cf_j_bust03_L"` 看胸）；
+4. `dist`/`fov`/`yaw`/`pitch`/`roll`/`target`：完全手工，`target` 是最后的微调（世界米制偏移）。
+
+`dir` 与 `yaw`/`pitch` 可以混用：写 `dir: front` 再写 `pitch: 20` 只覆盖仰角，保留"正面"的方位。
+
+## 7. 表情：命名 blendshape + 每帧重贴
+
+面部不由图案索引驱动，而是**命名 blendshape**：`cf_O_face` 有 53 条（`face.kuti_f00_egao_op` 笑、`face.eye_f00_def_cl` 闭眼…），`cf_O_eyelid` 13 条，`cf_O_mayuge` 11 条，`cf_O_namida_*` 各 8 条。桥接的做法：
+
+1. `expr`/`exprSet` 解析成一组「通道名片段 = 权重」；
+2. 立刻写一遍；
+3. **同时记住这组值**，由 `FaceBlendShape.OnLateUpdate` 的 Harmony 后置补丁**每帧再写一遍**——游戏自己在 LateUpdate 里重算所有通道（眨眼、视线、口型），不补这一下，只写一次的闭眼会被它盖回去。
+
+两个可直接用的读数：
+
+- `smile` → `kuti_f00_egao_op=100` + `eye_f00_egao_s_op=100`（张口笑、露齿）；
+- `close` → `eye_f00_def_cl=100`（上下眼睑合拢、只剩睫毛线）。
+
+`expr: neutral` 把全部通道清零；`expr` 缺省时粘性状态被清掉（下一条命令不继承上一条的表情）。只闭一只眼用 `exprSet: "winkL=100"`（`cf_O_eyelid` 里有 `eyelid.eye_f00_winkL/winkR`）。
+
+图案索引那条路走不通：`HumanFace.ChangeEyesPtn(int,bool)` 之类只吃索引，而 `Manager.Game+Expression+Pattern` 不是枚举（是带 `Ptn`/`Blend` 的类，名字表不暴露）。所以预设表按**通道名**写；要标定某个索引，用 `exprMap: 1` 逐个调用再把权重读回来。
+
+## 8. 姿势：换控制器、播 state
+
+姿势列表在 `CharacterCreation.HumanCustom.PoseList` 上，实测 **111 条**，每条是 `{Bundle, Asset, State}`：
+
+- 索引 0 = `custom/animation/f/000.unity3d :: custom_pose_f :: f_pose_00_01`（进编辑器时的站姿）；
+- 索引 110 = `craft/anime/000_00.unity3d :: tpose :: tpose`（游戏姿势列表最后一项）。
+
+角色身上本来就有 Animator（挂在 `p_cf_jm_body_bone_00`，avatar `cf_jm_body_bone_00Avatar`）。切姿势就是把这个条目交给它：
+
+```
+anim.runtimeAnimatorController = entry.Asset    // 游戏自己的 controller
+anim.Play(entry.State, 0, 0f);
+anim.Update(0f);
+```
+
+用法与行为：
+
+| 写法 | 效果 |
+| --- | --- |
+| `pose: "tpose"` | 索引 110，与角色编辑器里那个 T 字逐骨一致（手臂完全水平、手指自然） |
+| `pose: "default"` | 回到**进本轮时**的姿势（原样 `Play` 回去） |
+| `pose: <整数>` | 直接播该索引，实测 0 / 1（`Idle_f_00_00`）/ 110 各不相同 |
+| `pose: "list"` | 只把列表打进日志 |
+
+`pose` 生效后会**保持**（游戏自己不会回弹），下一条命令不写 `pose` 就沿用。
+
+实现上有三件事必须如此，改动时别拆：
+
+- **不能靠 `NowPose`**：`NowPose` 与 `_nowPoseStateHash` 只是记账字段，写进去骨骼一位都不动；驱动只能走 Animator。
+- **原控制器要钉住**：一换控制器，编辑器持有的 `custom_pose_f` 就会被 `Resources.UnloadUnusedAssets` 回收（它只认原生引用），`default` 再也回不去。做法是第一次换之前用一个隐藏 `Animator`（`HideAndDontSave` + `DontDestroyOnLoad`）持有它，并记下当时 state 的 `fullPathHash` 与归一化时间，`default` 时原样 `Play` 回去。代价是这个控制器驻留到进程退出。
+- **同一个包只开一次**：`LoadFromFile` 对同一文件第二次返回 null（复制文件、`LoadFromMemory` 也一样，Unity 按包内容判重），所以包句柄要缓存复用。
+
+日志里一旦出现 `pose: FALLBACK bindpose (approximation, ...)`，那张图就不能当游戏姿势用——它是按绑定姿势拼的近似，正常路径（换控制器 + 播 state）走不到这里，兜底只为不让整轮抓图因一个 pose 失败而中断。
+
+## 9. 客户端
+
+```bash
+# 一轮抓图：清旧图 -> 启动(-hcbridge) -> 进 maker -> 投 cmd.json -> 等出齐 -> 收图 -> 杀进程
+python out/bridge/run_round.py --cmd-name cmd_round185.json --dest-name round185
+
+# 宿主是沙盒/无交互会话时：改用 shell 启动，命令文件先落位、用 enable.flag 武装
+python out/bridge/run_round.py --cmd-name cmd_round185.json --dest-name round185 --via-shell
+
+# 已在游戏里（带 -hcbridge 启动）：只投命令
+python artifacts/HCHeadBridge/headbridge-client.py --cmd-json out/bridge/cmd_round185.json
+```
+
+**为什么要 `--via-shell`**：从被注入的环境里起的子进程会带上宿主的 `tsbx.dll`，游戏一加载就 `0xc0000005` 崩在它里面（事件查看器里能看到"错误模块 tsbx.dll"）。`explorer.exe` 走用户 shell，子进程不继承这层注入；代价是 shell 没法传命令行参数，所以改用 `enable.flag` 武装，插件读过即删。脚本在**任何退出路径**都会清掉这个 flag 并核对残留进程数。
+
+`headbridge-client.py` 是轻量客户端（投命令 + 轮询出图 + tail 日志），命令样例见 `artifacts/HCHeadBridge/cmd.sample.json`。
+
+## 10. 限制与口径
+
+| 项 | 说明 |
+| --- | --- |
+| 角色态 | 默认角色 `chaF_00`，不读角色卡；要测别的卡得另接一条加载路径 |
+| 光照 | 不考虑（面部验收明确把光照排除在外），出图受场景灯影响，跨轮次比色需同场景 |
+| 姿势 | `tpose` 与编辑器里的 T 字一致，`default` 回到进本轮时的站姿，整数索引也能播；原控制器会被钉在隐藏对象上直至进程退出 |
+| 表情 | 通道名按子串匹配，写错名字只记 `expr: no channel`；预设表覆盖常用的笑/闭眼/怒/悲/心/真面目/嘟嘴/吻，其余用 `exprSet` 直写 |
+| NSFW | 渲染级过滤，只挡渲染器；贴图级的裸露（素体本身）不处理，靠 `subject=head` 或 `hide` 收窄 |
+| 分辨率 | `size` 会传给 `TakeScreenshot`，但出图实测恒为 1280×720（渲染目标上限），不要指望靠它出 4K |
+| 进程 | 每轮开始前必须没有残留的 `HoneyCome` 进程；`run_round.py` 结束时杀进程并核对为 0，同时清 `enable.flag` |
+
+## 11. 故障排查
+
+| 现象 | 先查 |
+| --- | --- |
+| 出图还是老样子，`cmd.json` 改了没用 | `bridge.log` 里有没有 `cmd reload N shots`；没有就是 mtime 没变或文件写坏（JSON 里对象不能嵌套） |
+| 插件完全没动作 | 启动参数里有没有 `-hcbridge`；日志首行应是 `Load ok v52 active=True`，否则是 `idle: not a bridge launch` |
+| 游戏一启动就退出，BepInEx 一行日志都没有 | 启动方式：直接 spawn 的子进程带 `tsbx.dll` 注入会崩；改用 `--via-shell`（explorer） |
+| 图里空无一人 | `cullingMask` 被算成 0（可见性把该层全关了）：看日志 `frame ... mask=` |
+| 身体出图叠了多套衣服 | 用成了强制 `enabled=true` 的旧语义；body 模式应回放初始状态，日志 `visibility mode=body` |
+| 换头后头件全丢 / `expr: no face renderers` | 渲染器缓存没重建：日志应有 `renderer cache 40 -> 40 (headpieces=11 face=1)`；没有就是跑的是旧 DLL |
+| 机位跑到奇怪的地方 | 看 `frame bone=<骨名>`：`<骨名>(missing)` 说明锚骨不在这个角色上，退回了兜底位置 |
+| 眼睛闭不上（嘴型却生效） | `FaceBlendShape.OnLateUpdate` 的补丁没挂上：日志要有 `patched FaceBlendShape.OnLateUpdate`；缺了就是类型没找到 |
+| T-pose 没切 | `poseDump: 1` 看 `PoseList count` 与条目；日志要有 `pose: controller .../tpose.controller` + `pose: played tpose`，`PoseProbe` 的 `handL` 应在 `(-0.487, 1.245)` 这量级 |
+| `pose=default` 回到 T-pose | 控制器没钉住：日志 `pose: arrived with 'custom_pose_f' ...` 后面要跟 `pose: controller pinned`；缺了就是资产被回收，`default` 只能退化成绑定姿势 |

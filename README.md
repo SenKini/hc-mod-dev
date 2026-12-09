@@ -15,7 +15,7 @@
 | 插件构建 | .NET SDK 6.0.428（`tools/dotnet-sdk`）+ `D:\game_copy\HC\BepInEx\interop` |
 
 - 所有命令在仓库根执行；`$HC` 可用环境变量 `HC_ROOT` 覆盖。
-- 判定分两条工具线：**服装 / 饰品 / 鞋 / 发 / 素体**全部来自离线数值 + 预览器渲染（口径见 [05](docs/05-验证与门禁.md)）；**头 / 脸**不由离线预览器判，走游戏内非 UI 桥出的头裁图做视觉一致（见 [16](docs/16-面部mod验收.md)）。
+- 判定走**预览体系**（[18](docs/18-预览体系.md)）：**离线预览器**（`tools/hc_preview.py`）管结构与几何读数，**桥接 API**（游戏内实拍，`artifacts/HCHeadBridge/`）出真值图。服装 / 饰品 / 鞋 / 发 / 素体以离线预览器为主、桥接 API 抽检；**头 / 脸**只认桥接 API（见 [16](docs/16-面部mod验收.md)）。
 - 输出目录（`--out` / `--outdir`）由调用方指定，过程产物不入库。
 
 ## 目录
@@ -26,10 +26,11 @@ assets/        icon/（mod 图标 sparkle_avatar_1306.png，各包缩略图都�
 blender/       源模型（9 个 .blend）—— 只读，所有产物的唯一源头
 dist/          交付物（72 个文件）：Sparkle_Cloth / Sparkle_Hair / Sparkle_Socks
                / Sparkle_Shoes / HC_Heelz + HC_Heelz.zip
-docs/          16 篇文档，01–16 + research/（外部调研，带引用），见文末索引
+docs/          20 篇文档，01–20 + research/（外部调研，带引用），见文末索引；
+               18–20 是预览体系（总览 / 离线预览器 / 桥接 API）
 src/           HC_Heelz/ 高跟鞋插件源码（.csproj + 4 个 .cs）
-artifacts/     HCHeadBridge/ 头部桥（头/脸预览与验收入口）：插件源码 + DLL + build.ps1
-               + cmd.sample.json + headbridge-client.ps1
+artifacts/     HCHeadBridge/ 桥接 API（头/脸与整身实拍的入口）：插件源码 + DLL + build.py + run_round.py
+               + cmd.sample.json + headbridge-client.py
 tools/         现役工具：顶层 *.py + ab/（打包与写网格核心）+ hcr/（离线内核）+ sock_check/（贴皮件验收）
                + data/truth/（桥真值头裁图）+ dotnet-sdk/ dotnet-home/ temp/（插件构建链，不入库）
 ```
@@ -135,7 +136,8 @@ $env:PYTHONIOENCODING = 'utf-8'
 & $py tools/acc_check_set.py --dir dist\Sparkle_Cloth\abdata --glob 'chara/MOD/hanabi/acc/*.unity3d'
 ```
 
-- 头/脸**不在 `hc_preview` 里**：出图与判据走 `artifacts/HCHeadBridge/`（游戏内非 UI 桥，零点击进 maker、只出头裁、测毕杀进程），命令接口与视觉一致口径见 [16-面部mod验收](docs/16-面部mod验收.md)；`hc_preview` 的 `head` 只是发饰/服装取景的参照站点。
+- 头/脸**不在 `hc_preview`（离线预览器）里**：出图与判据走 `artifacts/HCHeadBridge/`（桥接 API：零点击进 maker、按 `part`×`dir` 取景、测毕杀进程），命令接口见 [20-桥接API](docs/20-桥接API.md)，视觉一致口径见 [16-面部mod验收](docs/16-面部mod验收.md)；`hc_preview` 的 `head` 只是发饰/服装取景的参照站点。
+- 桥接 API 默认**不生效**：游戏带 `-hcbridge` 启动（或放 `enable.flag`）才进 maker；普通启动与没装插件一致。
 
 - 判据、阈值、误报与门禁顺序：[05-验证与门禁](docs/05-验证与门禁.md)；拟合与修复算子：[04-拟合与修复](docs/04-拟合与修复.md)。
 - 门禁三档：`HARD`（一定错）/ `REVIEW`（要人看）/ `PASS`，`hc_equiv.py` 退出码 0 / 1 / 2。
@@ -168,7 +170,7 @@ $env:DOTNET_CLI_HOME="$PWD\tools\dotnet-home"; $env:NUGET_PACKAGES="$PWD\tools\n
 | 02 | [路线选择与基线对齐](docs/02-路线选择与基线对齐.md) | 三条 mod 路线的判定证据；动形变之前用一次相似变换定 `s / A / t` 并冻结基线 |
 | 03 | [服装制作流程](docs/03-服装制作流程.md) | 仿制主线：列表语义、模板解剖、网格 / 贴图规格、七步流程与每步验收点 |
 | 04 | [拟合与修复](docs/04-拟合与修复.md) | 对齐之后按件分治整形：算子选型、每步量化前后值、互斥取舍、可复跑命令链 |
-| 05 | [验证与门禁](docs/05-验证与门禁.md) | 五类缺陷怎么量、阈值、误报 / 漏检、交付前门禁、离线等价门禁与预览器 |
+| 05 | [验证与门禁](docs/05-验证与门禁.md) | 五类缺陷怎么量、阈值、误报 / 漏检、交付前门禁、离线等价门禁；预览器细节已移入 19 |
 | 06 | [经验-贴皮与补全通则](docs/06-经验-贴皮与补全通则.md) | 贴皮件与残件补全合并成 14 条规则 + 装配约定、验收口径、反模式、最小命令链 |
 | 07 | [手套](docs/07-手套.md) | `co_gloves` 类完整做法：源件切片、手部尺度、三节指骨模板、体表生成壳、UV1、打包与坑表 |
 | 08 | [饰品与挂件](docs/08-饰品与挂件.md) | 挂件产线：路线判定、配件解剖、三段配准、贴图直通、身份五层、四件读数与复现 |
@@ -179,6 +181,9 @@ $env:DOTNET_CLI_HOME="$PWD\tools\dotnet-home"; $env:NUGET_PACKAGES="$PWD\tools\n
 | 13 | [浮空件贴合](docs/13-浮空件贴合.md) | 有意悬空曲面件的边缘判据、五种修法的代价排序、构建改动证明与离线 / 实机分工 |
 | 14 | [鞋](docs/14-鞋.md) | 鞋类 hardmod：`co_shoes` 25 列与 8 骨模板、反旋落静置版、高跟两态判据、坑表与限制 |
 | 15 | [通用经验](docs/15-通用经验.md) | 跨界规律：路线判定、原版基线、两态验收、形变纪律、四件套身份链、参数化与反模式 |
-| 16 | [面部mod验收](docs/16-面部mod验收.md) | 面部=脸的一切，光照口径外，贴图/外貌视觉一致；路线=游戏内非UI桥（已验证出图，零点击/头裁/NSFW隔离），离线预览器不在本路线 |
+| 16 | [面部mod验收](docs/16-面部mod验收.md) | 面部=脸的一切，光照口径外，贴图/外貌视觉一致；路线=桥接 API 实拍（零点击/头裁），离线预览器不覆盖面部 |
+| 18 | [预览体系：离线预览器 + 桥接 API](docs/18-预览体系.md) | 两个部分的分工：谁管结构、谁管实拍、四条共用契约、该用哪边 |
+| 19 | [离线预览器](docs/19-离线预览器.md) | `hc_preview.py render/check` 的输入三态、五模式口径、取景、判决与局限 |
+| 20 | [桥接 API](docs/20-桥接API.md) | 启动门控、`cmd.json` 全键表、`part`×`dir` 机位预设、body 可见性与 NSFW 过滤、表情、T-pose、诊断 |
 
 各包的装法与文件清单另见 `dist/Sparkle_Cloth/README.md`、`dist/Sparkle_Hair/README.md`、`dist/Sparkle_Socks/README.md`、`dist/Sparkle_Shoes/README.md`、`dist/HC_Heelz/README.md`。
