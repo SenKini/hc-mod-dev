@@ -24,10 +24,10 @@
 README.md      本文件：目标 / 目录 / 交付物 / 红线 / 复验 / 文档索引
 assets/        icon/（mod 图标 sparkle_avatar_1306.png，各包缩略图都来自它）
 blender/       源模型（9 个 .blend）—— 只读，所有产物的唯一源头
-dist/          交付物（72 个文件）：Sparkle_Cloth / Sparkle_Hair / Sparkle_Socks
-               / Sparkle_Shoes / HC_Heelz + HC_Heelz.zip
-docs/          20 篇文档，01–20 + research/（外部调研，带引用），见文末索引；
-               18–20 是预览体系（总览 / 离线预览器 / 桥接 API）
+dist/          交付物：Sparkle_Cloth / Sparkle_Hair / Sparkle_Socks / Sparkle_Shoes
+               / Sparkle_Head / HC_Heelz + HC_Heelz.zip
+docs/          21 篇文档，01–22（17 旧档案已清理）+ research/（外部调研，带引用），见文末索引；
+               18–20 是预览体系（总览 / 离线预览器 / 桥接 API），21–22 是面部新路线与经验
 src/           HC_Heelz/ 高跟鞋插件源码（.csproj + 4 个 .cs）
 artifacts/     HCHeadBridge/ 桥接 API（头/脸与整身实拍的入口）：插件源码 + DLL + build.py + run_round.py
                + cmd.sample.json + headbridge-client.py
@@ -76,6 +76,15 @@ tools/         现役工具：顶层 *.py + ab/（打包与写网格核心）+ h
 | 高跟预设 | `BepInEx/plugins/SwdzHighheels/config/o_shoes_huahuo01_618.json`（157 B） | 渲染器 `o_shoes_huahuo01` / 618 顶点 | `height = 0.034`、`angle = 21.2`、`toe = 0`（21.2° = 源件鞋腔自身倾角） | 覆盖到游戏根目录 |
 
 缩略图 `abdata/chara/thumb/hanabi_shoes.unity3d`（92 086 B），列表行 `abdata/list/characustom/000_845601_hanabi_shoes.unity3d`，装法与卸载另见 `dist/Sparkle_Shoes/README.md`。**依赖 `dist/HC_Heelz/`**：鞋腔是 21.2° 斜腔，平底脚踝姿态下必须由插件把脚摆成高跟态；不装插件时鞋底 **−42.2 mm**，整只埋进地面。做法与两态判据见 [14-鞋](docs/14-鞋.md)。
+
+### Sparkle_Head（花火头/脸）
+
+| 件 | 包内路径 | 列表 ID | 关键读数 | 装机位置 |
+| --- | --- | --- | --- | --- |
+| 头 | `abdata/chara/MOD/hanabi/hanabi_head01.unity3d`（4 716 581 B，md5 `89fa92e1…`） | 845050 | 源重切颈 blend 重打包（V=3322/10 子网格/53 真 blendshape）＋拆雷：权重全 root、镜像 X+反绕、颈位刚性平移、颈底环 r=0.033、AABB 含形状并集；无发三视颈干净落衣领、法兰/短管/下巴红线全消；smile/close 原生 | 捏人 → 头（`[hanabi]` 头） |
+| 眼/脸贴图 | `.../hanabi_eye.unity3d` / `.../hanabi_face_tx.unity3d` | 845070 / 845060 | 源图集直出 | 随头 |
+
+验收只认桥接实拍（`out/bridge/round_v38/`）对照源同源渲染；预览拼图 `dist/Sparkle_Head/preview/`。做法与复现链见 [21](docs/21-面部新路线.md)、经验见 [22](docs/22-面部mod经验总结.md)。
 
 ### HC_Heelz（高跟鞋插件）
 
@@ -185,5 +194,7 @@ $env:DOTNET_CLI_HOME="$PWD\tools\dotnet-home"; $env:NUGET_PACKAGES="$PWD\tools\n
 | 18 | [预览体系：离线预览器 + 桥接 API](docs/18-预览体系.md) | 两个部分的分工：谁管结构、谁管实拍、四条共用契约、该用哪边 |
 | 19 | [离线预览器](docs/19-离线预览器.md) | `hc_preview.py render/check` 的输入三态、五模式口径、取景、判决与局限 |
 | 20 | [桥接 API](docs/20-桥接API.md) | 启动门控、`cmd.json` 全键表、`part`×`dir` 机位预设、body 可见性与 NSFW 过滤、表情、T-pose、诊断 |
+| 21 | [面部新路线](docs/21-面部新路线.md) | 源网格修复（第三条路）：机制事实、v38 交付与复现链、验收对照、残差、已否决清单 |
+| 22 | [面部mod经验总结](docs/22-面部mod经验总结.md) | 路线取舍、HC 面部 hardmod 机制、失败模式清单、验收/协作方法论、清理后文件 manifest |
 
 各包的装法与文件清单另见 `dist/Sparkle_Cloth/README.md`、`dist/Sparkle_Hair/README.md`、`dist/Sparkle_Socks/README.md`、`dist/Sparkle_Shoes/README.md`、`dist/HC_Heelz/README.md`。

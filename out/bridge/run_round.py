@@ -1,17 +1,25 @@
 # -*- coding: utf-8 -*-
-"""One-shot bridge capture round: clean outputs, start the game, feed cmd.json, wait, kill.
+"""One bridge round: clean -> arm -> launch -> wait for shots -> collect -> kill.
 
-Only file moves plus process control; no screen capture of any kind. Self-locating: repo root is two
-levels above this script (out\\bridge\\ -> repo).
+Flow (docs/20-桥接API.md §9):
+  a) make sure no HoneyCome.exe is left over (taskkill /F /IM, then verify 0)
+  b) delete old PNGs in HeadBridge_out (bridge.log / cmd.json / facts.txt kept)
+  c) copy out/bridge/<cmd-name> over HeadBridge_out\\cmd.json
+  d) write HeadBridge_out\\enable.flag (arming)
+  e) launch through explorer.exe (shell) so the child does not inherit the host's tsbx.dll;
+     the bridge reads enable.flag instead of a command line switch
+  f) poll HeadBridge_out until every "out" name from the cmd json exists (default 300s),
+     tailing bridge.log while waiting
+  g) copy the shots into out/bridge/<dest-name>/
+  h) taskkill /F /IM HoneyCome.exe and verify the process count is 0
+  i) delete enable.flag
+Every exit path (success, timeout, Ctrl-C, exception) still removes the flag and kills the game.
 
 Usage
 -----
-  python out/bridge/run_round.py --cmd-name cmd_round194.json --dest-name round194
-  python out/bridge/run_round.py --cmd-name cmd_round194.json --dest-name round194 --via-shell
-
---via-shell launches through the user's shell (explorer.exe) instead of as our child process. Needed
-when the caller is a sandboxed host: a child process there inherits an injected DLL the game crashes
-on. The shell cannot pass arguments, so the arming flag file is written first.
+  python out/bridge/run_round.py --cmd-name cmd_round185.json --dest-name round185
+  python out/bridge/run_round.py --cmd-name cmd_round185.json --dest-name round185 --no-via-shell
+  python out/bridge/run_round.py --cmd-name cmd_round185.json --dest-name round185 --timeout 420
 """
 import argparse
 import os
@@ -21,149 +29,230 @@ import subprocess
 import sys
 import time
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(os.path.dirname(HERE))
-OUT_DIR = r'D:\game_copy\HC\BepInEx\plugins\HeadBridge_out'
-GAME = r'D:\game_copy\HC\HoneyCome.exe'
+PROC = "HoneyCome.exe"
+GAME_DIR = r"D:\game_copy\HC"
+GAME_EXE = os.path.join(GAME_DIR, PROC)
+OUT_DIR = os.path.join(GAME_DIR, r"BepInEx\plugins\HeadBridge_out")
+CMD_DST = os.path.join(OUT_DIR, "cmd.json")
+FLAG = os.path.join(OUT_DIR, "enable.flag")
+LOG = os.path.join(OUT_DIR, "bridge.log")
 
 OUT_RE = re.compile(r'"out"\s*:\s*"([^"]+)"')
-EXE_TAG = '"honeycome.exe"'
+KEEP = {"bridge.log", "cmd.json", "facts.txt"}
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+BRIDGE = os.path.join(ROOT, "out", "bridge")
 
 
-def log(msg):
-    print(msg)
-    sys.stdout.flush()
+def say(msg):
+    print("ROUND> " + msg, flush=True)
 
 
-def game_procs():
-    """How many HoneyCome processes are alive. tasklist prints a localised 'no tasks' line when the
-    filter matches nothing, so count rows that actually start with the image name."""
+# ---------------------------------------------------------------- process helpers
+def proc_count():
+    """Number of running HoneyCome.exe (0 if tasklist says so)."""
     try:
-        p = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq HoneyCome.exe', '/NH', '/FO', 'CSV'],
-                           capture_output=True)
-    except Exception as e:
-        log('TASKLIST_ERR ' + str(e))
+        p = subprocess.run(["tasklist", "/FI", "IMAGENAME eq " + PROC, "/NH"],
+                           capture_output=True, text=True, errors="replace")
+    except Exception as e:  # tasklist missing -> assume unknown, report -1
+        say("tasklist failed: %s" % e)
         return -1
-    text = (p.stdout or b'').decode('utf-8', 'replace')
-    return sum(1 for line in text.splitlines() if line.strip().lower().startswith(EXE_TAG))
+    n = 0
+    for line in p.stdout.splitlines():
+        if line.lower().startswith(PROC.lower()):
+            n += 1
+    return n
 
 
-def kill_game():
+def kill_game(wait=20.0):
+    """taskkill /F /IM and verify the count reaches 0."""
+    n = proc_count()
+    if n == 0:
+        return True
+    say("%d x %s running -> taskkill /F /IM %s" % (n, PROC, PROC))
+    subprocess.run(["taskkill", "/F", "/IM", PROC], capture_output=True, text=True, errors="replace")
+    t0 = time.time()
+    while time.time() - t0 < wait:
+        time.sleep(0.5)
+        if proc_count() == 0:
+            say("process count now 0")
+            return True
+    say("WARNING: %s still alive after taskkill (%s)" % (PROC, proc_count()))
+    return False
+
+
+# ---------------------------------------------------------------- folder helpers
+def clear_pngs():
+    """Delete stale PNGs; keep bridge.log / cmd.json / facts.txt."""
+    if not os.path.isdir(OUT_DIR):
+        os.makedirs(OUT_DIR, exist_ok=True)
+        say("created %s" % OUT_DIR)
+        return 0
+    n = 0
+    for fn in sorted(os.listdir(OUT_DIR)):
+        p = os.path.join(OUT_DIR, fn)
+        if not os.path.isfile(p) or fn in KEEP:
+            continue
+        if fn.lower().endswith(".png"):
+            try:
+                os.remove(p)
+                n += 1
+            except Exception as e:
+                say("could not delete %s: %s" % (fn, e))
+    say("cleared %d old PNG(s), kept %s" % (n, sorted(KEEP)))
+    return n
+
+
+def out_names(path):
+    with open(path, "r", encoding="utf-8", errors="replace") as f:
+        return OUT_RE.findall(f.read())
+
+
+def tail(path, state):
+    """Print new lines of the bridge log since the last call."""
+    if not os.path.exists(path):
+        return state
     try:
-        subprocess.run(['taskkill', '/F', '/IM', 'HoneyCome.exe'], capture_output=True)
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            lines = f.read().splitlines()
+    except Exception:
+        return state
+    for line in lines[state:]:
+        print("LOG>   " + line, flush=True)
+    return len(lines)
+
+
+def remove_flag():
+    try:
+        if os.path.exists(FLAG):
+            os.remove(FLAG)
+            say("removed enable.flag")
     except Exception as e:
-        log('TASKKILL_ERR ' + str(e))
+        say("could not remove enable.flag: %s" % e)
 
 
-def read_text(path):
-    with open(path, 'r', encoding='utf-8', errors='replace') as f:
-        return f.read()
-
-
+# ---------------------------------------------------------------- main
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument('--cmd-name', default='cmd_round1.json')
-    ap.add_argument('--dest-name', default='round1')
-    ap.add_argument('--boot-timeout', type=int, default=300)
-    ap.add_argument('--shot-timeout', type=int, default=300)
-    ap.add_argument('--via-shell', action='store_true')
+    ap = argparse.ArgumentParser(description="one HC head-bridge round")
+    ap.add_argument("--cmd-name", required=True, help="cmd json file name under out/bridge/")
+    ap.add_argument("--dest-name", required=True, help="collect the shots into out/bridge/<dest-name>/")
+    ap.add_argument("--via-shell", dest="via_shell", action="store_true", default=True,
+                    help="launch through explorer.exe + enable.flag (default)")
+    ap.add_argument("--no-via-shell", dest="via_shell", action="store_false",
+                    help="spawn HoneyCome.exe -hcbridge directly (only outside an injected shell)")
+    ap.add_argument("--timeout", type=int, default=300, help="seconds to wait for all shots")
+    ap.add_argument("--settle", type=int, default=15, help="extra seconds to keep the game alive before killing")
     a = ap.parse_args()
 
-    cmd_json = os.path.join(HERE, a.cmd_name)
-    dest = os.path.join(HERE, a.dest_name)
-    flag = os.path.join(OUT_DIR, 'enable.flag')
-    log_path = os.path.join(OUT_DIR, 'bridge.log')
-
-    log('ROOT ' + ROOT)
-    if not os.path.exists(cmd_json):
-        log('CMD %s exists=False' % cmd_json)
+    src_cmd = os.path.join(BRIDGE, a.cmd_name)
+    dest = os.path.join(BRIDGE, a.dest_name)
+    if not os.path.exists(src_cmd):
+        say("MISSING cmd json: %s" % src_cmd)
         return 2
-    log('CMD %s exists=True' % cmd_json)
-    wanted = OUT_RE.findall(read_text(cmd_json))
-    log('WANTED ' + ', '.join(wanted))
+    if not os.path.exists(GAME_EXE):
+        say("MISSING game exe: %s" % GAME_EXE)
+        return 2
 
-    os.makedirs(OUT_DIR, exist_ok=True)
-    for n in wanted:
-        p = os.path.join(OUT_DIR, n)
-        if os.path.exists(p):
-            os.remove(p)
-    before = 0
-    if os.path.exists(log_path):
-        before = len(read_text(log_path).splitlines())
-        os.remove(log_path)
-    log('LOG_LINES_BEFORE %d' % before)
+    names = out_names(src_cmd)
+    if not names:
+        say("cmd json has no \"out\" names: %s" % src_cmd)
+        return 2
+    say("cmd=%s shots=%d dest=%s via_shell=%s timeout=%ds" % (a.cmd_name, len(names), a.dest_name, a.via_shell, a.timeout))
 
-    running = game_procs()
-    if running > 0:
-        log('GAME_ALREADY_RUNNING')
-        return 3
+    tailpos = 0
+    ok = False
+    missing = list(names)
+    try:
+        # a) no leftover process
+        remove_flag()                       # stale arming from an earlier round
+        if not kill_game():
+            say("abort: could not clear leftover %s" % PROC)
+            return 4
+        say("step a: no %s running" % PROC)
 
-    # -hcbridge is the only thing that arms the plugin: a plain double-click launch stays inert.
-    if a.via_shell:
-        with open(flag, 'w', encoding='ascii') as f:
-            f.write('arm')
-        subprocess.Popen(['explorer.exe', GAME])
-        log('LAUNCHED (shell + enable.flag)')
-    else:
-        subprocess.Popen([GAME, '-hcbridge'], cwd=os.path.dirname(GAME))
-        log('LAUNCHED (-hcbridge)')
+        # b) clean old shots
+        clear_pngs()
 
-    entered = False
-    t0 = time.time()
-    while time.time() - t0 < a.boot_timeout:
-        if os.path.exists(log_path):
-            txt = read_text(log_path)
-            if 'enter CharaCustom' in txt:
-                entered = True
-                break
-            if 'ERR ' in txt:
-                errs = [ln for ln in txt.splitlines() if 'ERR ' in ln][-3:]
-                log('BRIDGE_ERR ' + ' | '.join(errs))
-        time.sleep(3)
-    log('ENTERED %s after %ds' % (entered, int(time.time() - t0)))
+        # c) drop cmd.json
+        os.makedirs(OUT_DIR, exist_ok=True)
+        shutil.copyfile(src_cmd, CMD_DST)
+        say("step c: cmd.json written (%d bytes)" % os.path.getsize(CMD_DST))
 
-    # the plugin reads the flag once, in Load: drop it now so the next normal launch stays inert
-    if a.via_shell and os.path.exists(flag):
-        os.remove(flag)
-    if not entered:
-        kill_game()
-        log('PROC_AFTER_KILL %d' % game_procs())
-        return 4
+        # d) arm
+        if a.via_shell:
+            with open(FLAG, "w", encoding="utf-8") as f:
+                f.write("run_round %s\n" % time.strftime("%Y-%m-%d %H:%M:%S"))
+            say("step d: enable.flag armed")
 
-    time.sleep(5)
-    shutil.copyfile(cmd_json, os.path.join(OUT_DIR, 'cmd.json'))
-    log('CMD_DROPPED ' + time.strftime('%H:%M:%S', time.localtime(os.path.getmtime(os.path.join(OUT_DIR, 'cmd.json')))))
-
-    t1 = time.time()
-    while time.time() - t1 < a.shot_timeout:
-        if all(os.path.exists(os.path.join(OUT_DIR, n)) for n in wanted):
-            break
-        time.sleep(3)
-
-    os.makedirs(dest, exist_ok=True)
-    for n in wanted:
-        src = os.path.join(OUT_DIR, n)
-        if os.path.exists(src):
-            shutil.copyfile(src, os.path.join(dest, n))
-            log('SHOT %s %dB %s' % (n, os.path.getsize(src),
-                                    time.strftime('%H:%M:%S', time.localtime(os.path.getmtime(src)))))
+        # e) launch
+        tailpos = tail(LOG, tailpos)
+        if a.via_shell:
+            subprocess.Popen(["explorer.exe", GAME_EXE], cwd=GAME_DIR)
+            say("step e: launched via explorer.exe (no argv, armed by enable.flag)")
         else:
-            log('MISSING ' + n)
+            subprocess.Popen([GAME_EXE, "-hcbridge"], cwd=GAME_DIR)
+            say("step e: launched directly with -hcbridge")
+        t_launch = time.time()
 
-    if os.path.exists(log_path):
-        log('--- bridge.log tail ---')
-        for line in read_text(log_path).splitlines()[-30:]:
-            log(line)
+        # f) poll
+        deadline = t_launch + a.timeout
+        last_report = 0.0
+        seen_proc = False
+        while time.time() < deadline:
+            got = [n for n in names if os.path.exists(os.path.join(OUT_DIR, n))]
+            if len(got) == len(names):
+                ok = True
+                break
+            tailpos = tail(LOG, tailpos)
+            nproc = proc_count()
+            if nproc > 0:
+                seen_proc = True
+            elif seen_proc and time.time() - t_launch > 20:
+                say("game process gone before all shots appeared (%d/%d)" % (len(got), len(names)))
+                break
+            now = time.time()
+            if now - last_report > 15:
+                last_report = now
+                say("waiting ... %d/%d shots, proc=%s, %.0fs elapsed" % (
+                    len(got), len(names), nproc, now - t_launch))
+            time.sleep(2)
+        tailpos = tail(LOG, tailpos)
 
-    kill_game()
-    time.sleep(5)
-    log('PROC_AFTER_KILL %d' % game_procs())
-    # belt and braces: never leave the arming flag behind, whatever path got us here
-    if a.via_shell and os.path.exists(flag):
-        os.remove(flag)
-    log('FLAG_LEFT %s' % os.path.exists(flag))
-    return 0
+        # g) collect
+        os.makedirs(dest, exist_ok=True)
+        missing = [n for n in names if not os.path.exists(os.path.join(OUT_DIR, n))]
+        for n in names:
+            s = os.path.join(OUT_DIR, n)
+            if os.path.exists(s):
+                shutil.copyfile(s, os.path.join(dest, n))
+        got = len(names) - len(missing)
+        say("step g: collected %d/%d shots -> %s" % (got, len(names), dest))
+        if missing:
+            say("MISSING shots: %s" % missing)
+        for extra in ("bridge.log", "facts.txt"):
+            s = os.path.join(OUT_DIR, extra)
+            if os.path.exists(s):
+                try:
+                    shutil.copyfile(s, os.path.join(dest, extra))
+                except Exception:
+                    pass
+
+        if not ok:
+            time.sleep(min(a.settle, 2))
+            return 1
+        say("ALL SHOTS PRESENT in %.0fs" % (time.time() - t_launch))
+        return 0
+    finally:
+        # h) kill, i) disarm - on every path
+        kill_game()
+        remove_flag()
+        n = proc_count()
+        say("finally: proc=%s flag=%s" % (n, "present" if os.path.exists(FLAG) else "absent"))
 
 
-if __name__ == '__main__':
-    sys.exit(main())
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        say("interrupted")
+        sys.exit(130)
