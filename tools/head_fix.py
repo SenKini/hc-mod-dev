@@ -1182,9 +1182,29 @@ def src_face_transform(V, base):
     reshaped, so most of the surface pairs up within a millimetre).
     """
     import numpy as _np
-    from scipy.spatial import cKDTree
+    try:
+        from scipy.spatial import cKDTree as _Tree
+    except ImportError:                                  # scipy is optional: brute force is enough here
+        class _Tree(object):
+            def __init__(self, data):
+                self.d = _np.asarray(data, _np.float64)
 
-    tree = cKDTree(base)
+            def query(self, x, k=1):
+                x = _np.atleast_2d(x)
+                d = _np.empty(len(x))
+                j = _np.empty(len(x), int)
+                for i in range(0, len(x), 256):
+                    blk = x[i:i + 256]
+                    dd = ((blk[:, None, :] - self.d[None, :, :]) ** 2).sum(-1)
+                    j[i:i + 256] = dd.argmin(1)
+                    d[i:i + 256] = _np.sqrt(dd[_np.arange(len(blk)), j[i:i + 256]])
+                return d, j
+
+            def query_ball_point(self, x, r):
+                dd = ((self.d - _np.asarray(x, _np.float64)) ** 2).sum(-1)
+                return _np.nonzero(dd <= r * r)[0].tolist()
+
+    tree = _Tree(base)
     sub = V[::int(_np.ceil(len(V) / 2000.0))] if len(V) > 2000 else V
     lo_b, hi_b = base.min(0), base.max(0)
     c_b = (lo_b + hi_b) / 2.0
