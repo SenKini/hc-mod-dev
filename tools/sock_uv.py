@@ -3,7 +3,7 @@
 
 Why
 ---
-The delivered sock carried three measured defects (docs/10-袜子.md 6.1):
+The delivered sock carried three measured defects (docs/parts/23-腿部-袜子.md 6.1):
   * 13.0% / 5.9% of the calf / thigh surface sampled the donor atlas' pale-pink
     leg-skin chart -- the shell's cylindrical UV unwrap runs past the edge (and
     through the holes) of the sock's own chart, which is packed right next to it;

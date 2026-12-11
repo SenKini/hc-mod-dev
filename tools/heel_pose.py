@@ -53,7 +53,7 @@ DEFAULT_SKEL = (os.path.join(ROOT, "work", "verify", "body_skel.json"),
                 os.path.join(ROOT, "work", "geom", "body_skel.json"))
 DEFAULT_VIEWS = "front,left,three,feet"
 
-# 判据（写进 note，与读数一起给，不藏）；阈值取「看得见才算缺陷」，见 docs/05-验证与门禁.md
+# 判据（写进 note，与读数一起给，不藏）；阈值取「看得见才算缺陷」，见 docs/common/06-验证与门禁.md
 TH = {"sole_mm": 2.0, "foot_sole_mm": 5.0, "foot_out_verts": 100, "foot_out_mm": 10.0,
       "shoe_inside_verts": 200, "shoe_inside_mm": 20.0,
       "edge_out_of_band": 100, "foot_cap_mm": 8.0, "foot_tol_mm": 1.0,

@@ -28,7 +28,7 @@ BepInEx/plugins/SwdzHighheels/config/o_shoes_huahuo01_618.json  高跟预设（1
 
 ## 来源与参数
 
-- 源：`blender/花火1.0_Tpose_鞋.blend`（材质「鞋子」），经 T04 贴合：相似变换 `s=1.50` + 绕 `cf_j_foot` 反旋 −21.2° 落到静置版，产物 `out/heel/fit/shoes_rest.npz`。
+- 源：`blender/花火1.0_Tpose_鞋.blend`（材质「鞋子」），经贴合：相似变换 `s=1.50` + 绕 `cf_j_foot` 反旋 −21.2° 落到静置版（中间产物不入库，复跑命令见 `docs/parts/24-足部-鞋与高跟.md` §5）。
 - 模板：`p_cf_shoes_pumps00` / `o_shoes_pumps00`（列表 ID 9，`chara/co_shoes_00.unity3d`）——8 骨、1 材质、1 子网格、顶点通道正好是 `pos/normal/tangent/uv0(half)/weights4/indices(uint32)`，与写网格工具的通道集一一对应；另两个候选 `tundere00` 有 103 骨、`boots1` 10 骨 5886 顶点，都要么多出用不到的骨、要么多一个槽。
 - 高跟参数：`height 0.034` / `angle 21.2` / `toe 0`（21.2° = 源件鞋腔自身倾角）。预设与渲染器名、顶点数三处互相印证：`o_shoes_huahuo01` / 618 / `o_shoes_huahuo01_618.json`。
 - 校验（对**成品包**复跑）：
@@ -43,5 +43,19 @@ BepInEx/plugins/SwdzHighheels/config/o_shoes_huahuo01_618.json  高跟预设（1
 - 喉口有 2 个顶点在「严格 40 mm 口径」下出鞋 5.97 mm——那是脚背从鞋口露出的正常部分，T02 分区口径为 0。
 - 源鞋没有内底几何，鞋腔只是一层壳，脚是「贴着壳内面」而不是坐在内底上：`_Cull = 2`（背面剔除）下从鞋口看进去是透的，实机看着就像脚陷进鞋里。这是**源件鞋型与材质剔除行为**，不是包写错；要判断实机长什么样，看 `--mode game` 的预览，不要看 `texture/flat/heat`。
 - 鞋帮是深口（口沿高出踝关节 52.6 mm，泵把鞋通常 0–15 mm），脚会坐得很深；这是源件鞋型，不是贴合错位——`heel_pose` 的 0/618、0/1128 说明鞋与脚没有互相插进对方。
-- 色罩按 `docs/03` §9.2 取全红 ⇒ 游戏内只有 Color01 一个可调色通道；`_Lamp` 槽沿用原版的外链贴图（原版 `co_shoes` 材质同样如此）。
+- 色罩按 `docs/parts/21` §2.6 取全红 ⇒ 游戏内只有 Color01 一个可调色通道；`_Lamp` 槽沿用原版的外链贴图（原版 `co_shoes` 材质同样如此）。
 - 预览图：`01–04` 是高跟态（`heel_pose`，默认口径 `game`，`height 0.034 / angle 21.2 / toe 0`，红=鞋、蓝=腿脚；前 / **右侧** / 三口 / 足部近景；左右以角色为准，`02_side` 取的是角色右侧——与实机同手性，鞋侧看到的穿帮落在同一侧）；`05_texture_rest_three.png` 是**静置态**的贴图与 UV 核对图（`hc_preview --mode texture`）；`06–08` 是**不装插件**的静置态（鞋底 −42.2 mm，正是插件要补的那一段）。`game` 是游戏口径：单 z-buffer、按材质 `_Cull`、不遮素体，和实机一致；旧的 `flat/texture` 是双面 + BodyMask，会把鞋口内侧遮掉，看起来永远正常。
+
+## 实测读数
+
+本件的实测读数（权重、包围盒、门禁、两态），复跑方式见 `docs/parts/24-足部-鞋与高跟.md` §5。正文已出现过的数值不在此重复。
+
+| 项 | 读数 |
+| --- | --- |
+| 权重和分布 | 单骨顶点 572、双骨顶点 46 |
+| 包围盒（放大后） | 229 × 96 × 128 mm |
+| 单层壳朝向判定 | 900 面中 888 面朝外 |
+| 包结构 | 1347 条 preload、3 条容器（preload 与容器自洽） |
+| 深口鞋 `collar` | 口沿 127.9 mm / 踝关节 75.3 mm |
+| 摆姿与边长比 | `lift` 摆姿脚底位移 dy 48.0 mm；`edge_ratio` 1510 条边全在 [0.8, 1.25]（无一条出带） |
+| 门禁快照 | `HARD=0 / REVIEW=5 / PASS=42`，共 22 项检查；REVIEW 明细中带 `R=3`、`R=1` 各一条 |

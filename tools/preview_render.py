@@ -406,7 +406,7 @@ def _to_srgb(lin):
 def color_slot_tint(colors, mask_g=None):
     """游戏主色 shader 的乘性因子：`lerp(_Main_color_01, _Main_color_02, mask.g)`。
 
-    贴图只是底图，最终色 = 贴图 × 颜色槽（见 docs/08-饰品与挂件.md §8）。mod 建包时不把颜色
+    贴图只是底图，最终色 = 贴图 × 颜色槽（见 docs/parts/27-挂点-饰品与配饰.md §8）。mod 建包时不把颜色
     槽置白，游戏就会二次上色 —— 预览器必须照乘，否则"预览好看、进游戏发暗/染色"。没有
     `_Main_color_01` 的材质（原版 `lif_main_skin_head` / `lif_main_eye` / `lif_main_eyebrow`
     等）不走这条链，返回 `None`。

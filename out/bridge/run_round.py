@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """One bridge round: clean -> arm -> launch -> wait for shots -> collect -> kill.
 
-Flow (docs/20-桥接API.md §9):
+Flow (docs/preview/13-桥接API.md §9):
   a) make sure no HoneyCome.exe is left over (taskkill /F /IM, then verify 0)
   b) delete old PNGs in HeadBridge_out (bridge.log / cmd.json / facts.txt kept)
   c) copy out/bridge/<cmd-name> over HeadBridge_out\\cmd.json

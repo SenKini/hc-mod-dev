@@ -7,7 +7,7 @@
 
 注意：模板的 `_Main_texture` 必须是**非空 PPtr**。HC 里有些件的 `_Main_texture` 是
 PathID=0（只有 `_Main_color_mask` 的 4×4 'red'），那种模板只会出纯色，挑模板时要先
-打印贴图槽确认（见 docs/08-饰品与挂件.md）。
+打印贴图槽确认（见 docs/parts/27-挂点-饰品与配饰.md）。
 
 用法:
   python tools/acc_attach_tex.py --bundle <模板.unity3d> --png <tex.png> --out <out.unity3d>
@@ -61,7 +61,7 @@ def main():
         if target:
             break
     if not target:
-        sys.exit("没有找到 _Main_texture 非空的材质（模板是纯色件？见 docs/08-饰品与挂件.md）")
+        sys.exit("没有找到 _Main_texture 非空的材质（模板是纯色件？见 docs/parts/27-挂点-饰品与配饰.md）")
 
     for o in env.objects:
         if o.type.name != "Texture2D" or o.path_id != target:

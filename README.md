@@ -15,7 +15,7 @@
 | 插件构建 | .NET SDK 6.0.428（`tools/dotnet-sdk`）+ `D:\game_copy\HC\BepInEx\interop` |
 
 - 所有命令在仓库根执行；`$HC` 可用环境变量 `HC_ROOT` 覆盖。
-- 判定走**预览体系**（[18](docs/18-预览体系.md)）：**离线预览器**（`tools/hc_preview.py`）管结构与几何读数，**桥接 API**（游戏内实拍，`artifacts/HCHeadBridge/`）出真值图。服装 / 饰品 / 鞋 / 发 / 素体以离线预览器为主、桥接 API 抽检；**头 / 脸**只认桥接 API（见 [16](docs/16-面部mod验收.md)）。
+- 判定走**预览体系**（[11](docs/preview/11-预览体系.md)）：**离线预览器**（`tools/hc_preview.py`）管结构与几何读数，**桥接 API**（游戏内实拍，`artifacts/HCHeadBridge/`）出真值图。服装 / 饰品 / 鞋 / 发 / 素体以离线预览器为主、桥接 API 抽检；**头 / 脸**只认桥接 API（见 [26-头部：面部与头](docs/parts/26-头部-面部与头.md)）。
 - 输出目录（`--out` / `--outdir`）由调用方指定，过程产物不入库。
 
 ## 目录
@@ -26,13 +26,14 @@ assets/        icon/（mod 图标 sparkle_avatar_1306.png，各包缩略图都�
 blender/       源模型（9 个 .blend）—— 只读，所有产物的唯一源头
 dist/          交付物：Sparkle_Cloth / Sparkle_Hair / Sparkle_Socks / Sparkle_Shoes
                / Sparkle_Head / HC_Heelz + HC_Heelz.zip
-docs/          21 篇文档，01–22（17 旧档案已清理）+ research/（外部调研，带引用），见文末索引；
-               18–20 是预览体系（总览 / 离线预览器 / 桥接 API），21–22 是面部新路线与经验
+docs/          一般性方法与经验（不记某个成品件的数据），入口 docs/README.md：common/（路线、拟合、贴皮、浮空、验证、排障、通用规律、工具链）、
+               preview/（预览体系 / 离线预览器 / 桥接 API）、parts/（八个部位或类型的“流程 + 经验”）、research/（外部调研，带引用）
 src/           HC_Heelz/ 高跟鞋插件源码（.csproj + 4 个 .cs）
-artifacts/     HCHeadBridge/ 桥接 API（头/脸与整身实拍的入口）：插件源码 + DLL + build.py + run_round.py
+artifacts/     HCHeadBridge/ 桥接 API（头/脸与整身实拍的入口）：插件源码 + DLL + build.py
                + cmd.sample.json + headbridge-client.py
+out/           运行期过程目录（不入库）；唯一入库的是桥接一轮的驱动脚本 bridge/run_round.py
 tools/         现役工具：顶层 *.py + ab/（打包与写网格核心）+ hcr/（离线内核）+ sock_check/（贴皮件验收）
-               + data/truth/（桥真值头裁图）+ dotnet-sdk/ dotnet-home/ temp/（插件构建链，不入库）
+               + data/truth/（桥真值头裁图）+ dotnet-sdk/（.NET SDK，插件构建用）；nuget/ dotnet-home/ temp/ 构建时生成，不入库
 ```
 
 ## 交付物
@@ -75,7 +76,7 @@ tools/         现役工具：顶层 *.py + ab/（打包与写网格核心）+ h
 | 鞋 | `abdata/chara/MOD/hanabi/cloth/hanabi_shoes01.unity3d`（2 278 651 B） | 845601（cat 112 `co_shoes`） | 618 v / 900 t、单网格 1 槽、模板 `p_cf_shoes_pumps00` 的 8 骨（有权重 4 根 222 / 222 / 110 / 110，权重和 1.000）、1 材质 `m_cf_shoes_pumps00`（`_Cull = 2`，与模板一致）、主图 2048×1024 RGBA32 12 层 mip；`heel_pose` 高跟态鞋底 −0.0 mm、脚出鞋 0/1128（原版基线 48 点 / 6.5 mm）、鞋进腿脚 0/618（最深 −0.9 mm，原版基线 138 点 / 12.2 mm）、边比 1.000；`cloth_verify` PASS、`hc_equiv` HARD=0（REVIEW 5 / PASS 42） | 服装 → 鞋子 |
 | 高跟预设 | `BepInEx/plugins/SwdzHighheels/config/o_shoes_huahuo01_618.json`（157 B） | 渲染器 `o_shoes_huahuo01` / 618 顶点 | `height = 0.034`、`angle = 21.2`、`toe = 0`（21.2° = 源件鞋腔自身倾角） | 覆盖到游戏根目录 |
 
-缩略图 `abdata/chara/thumb/hanabi_shoes.unity3d`（92 086 B），列表行 `abdata/list/characustom/000_845601_hanabi_shoes.unity3d`，装法与卸载另见 `dist/Sparkle_Shoes/README.md`。**依赖 `dist/HC_Heelz/`**：鞋腔是 21.2° 斜腔，平底脚踝姿态下必须由插件把脚摆成高跟态；不装插件时鞋底 **−42.2 mm**，整只埋进地面。做法与两态判据见 [14-鞋](docs/14-鞋.md)。
+缩略图 `abdata/chara/thumb/hanabi_shoes.unity3d`（92 086 B），列表行 `abdata/list/characustom/000_845601_hanabi_shoes.unity3d`，装法与卸载另见 `dist/Sparkle_Shoes/README.md`。**依赖 `dist/HC_Heelz/`**：鞋腔是 21.2° 斜腔，平底脚踝姿态下必须由插件把脚摆成高跟态；不装插件时鞋底 **−42.2 mm**，整只埋进地面。做法与两态判据见 [24-足部：鞋与高跟](docs/parts/24-足部-鞋与高跟.md)。
 
 ### Sparkle_Head（花火头/脸）
 
@@ -84,7 +85,7 @@ tools/         现役工具：顶层 *.py + ab/（打包与写网格核心）+ h
 | 头 | `abdata/chara/MOD/hanabi/hanabi_head01.unity3d`（4 716 581 B，md5 `89fa92e1…`） | 845050 | 源重切颈 blend 重打包（V=3322/10 子网格/53 真 blendshape）＋拆雷：权重全 root、镜像 X+反绕、颈位刚性平移、颈底环 r=0.033、AABB 含形状并集；无发三视颈干净落衣领、法兰/短管/下巴红线全消；smile/close 原生 | 捏人 → 头（`[hanabi]` 头） |
 | 眼/脸贴图 | `.../hanabi_eye.unity3d` / `.../hanabi_face_tx.unity3d` | 845070 / 845060 | 源图集直出 | 随头 |
 
-验收只认桥接实拍（`out/bridge/round_v38/`）对照源同源渲染；预览拼图 `dist/Sparkle_Head/preview/`。做法与复现链见 [21](docs/21-面部新路线.md)、经验见 [22](docs/22-面部mod经验总结.md)。
+验收只认桥接实拍（按 [13-桥接API](docs/preview/13-桥接API.md) §10 跑一轮，出图在 `out/bridge/round<N>/`）对照源同源渲染；预览拼图 `dist/Sparkle_Head/preview/`。做法、机制与经验见 [26-头部：面部与头](docs/parts/26-头部-面部与头.md)。
 
 ### HC_Heelz（高跟鞋插件）
 
@@ -124,7 +125,7 @@ $env:PYTHONIOENCODING = 'utf-8'
     --views front,back,left,three --out out\preview\cloth
 
 # 头发：从要交付的包读回网格与贴图再算读数 + 六视图
-# 头部 / 身体 / 头骨参照先按 [09-头发](docs/09-头发.md) §2 从游戏目录导出一次
+# 头部 / 身体 / 头骨参照先按 [25-头部：头发](docs/parts/25-头部-头发.md) §2 从游戏目录导出一次
 & $py tools/hair_verify.py --abdata dist/Sparkle_Hair/abdata `
     --head out\hair\hc_face.npz --body out\hair\hc_body.npz --head-bone out\hair\hc_head_bone.json `
     --out out\verify --preview dist/Sparkle_Hair/preview
@@ -145,13 +146,13 @@ $env:PYTHONIOENCODING = 'utf-8'
 & $py tools/acc_check_set.py --dir dist\Sparkle_Cloth\abdata --glob 'chara/MOD/hanabi/acc/*.unity3d'
 ```
 
-- 头/脸**不在 `hc_preview`（离线预览器）里**：出图与判据走 `artifacts/HCHeadBridge/`（桥接 API：零点击进 maker、按 `part`×`dir` 取景、测毕杀进程），命令接口见 [20-桥接API](docs/20-桥接API.md)，视觉一致口径见 [16-面部mod验收](docs/16-面部mod验收.md)；`hc_preview` 的 `head` 只是发饰/服装取景的参照站点。
+- 头/脸**不在 `hc_preview`（离线预览器）里**：出图与判据走 `artifacts/HCHeadBridge/`（桥接 API：零点击进 maker、按 `part`×`dir` 取景、测毕杀进程），命令接口见 [13-桥接API](docs/preview/13-桥接API.md)，视觉一致口径见 [26-头部：面部与头](docs/parts/26-头部-面部与头.md)；`hc_preview` 的 `head` 只是发饰/服装取景的参照站点。
 - 桥接 API 默认**不生效**：游戏带 `-hcbridge` 启动（或放 `enable.flag`）才进 maker；普通启动与没装插件一致。
 
-- 判据、阈值、误报与门禁顺序：[05-验证与门禁](docs/05-验证与门禁.md)；拟合与修复算子：[04-拟合与修复](docs/04-拟合与修复.md)。
+- 判据、阈值、误报与门禁顺序：[06-验证与门禁](docs/common/06-验证与门禁.md)；拟合与整形算子：[03-拟合与整形算子](docs/common/03-拟合与整形算子.md)。
 - 门禁三档：`HARD`（一定错）/ `REVIEW`（要人看）/ `PASS`，`hc_equiv.py` 退出码 0 / 1 / 2。
-- 袜子的贴图连续性只能用 `tools/tex_render.py`（逐三角形内插 UV + 双线性采样的逐像素渲染）判，完整命令见 [10](docs/10-袜子.md) §9。
-- 各类包的检验入口与完整命令链：[03](docs/03-服装制作流程.md)、[07](docs/07-手套.md)、[08](docs/08-饰品与挂件.md)、[09](docs/09-头发.md)、[10](docs/10-袜子.md)、[14](docs/14-鞋.md)。
+- 袜子的贴图连续性只能用 `tools/tex_render.py`（逐三角形内插 UV + 双线性采样的逐像素渲染）判，完整命令见 [23-腿部：袜子](docs/parts/23-腿部-袜子.md) §5。
+- 各类包的检验入口与完整命令链：见各部位篇 §5（[21](docs/parts/21-服装-上衣与下装.md)、[22](docs/parts/22-手部-手套与袖口.md)、[23](docs/parts/23-腿部-袜子.md)、[24](docs/parts/24-足部-鞋与高跟.md)、[25](docs/parts/25-头部-头发.md)、[26](docs/parts/26-头部-面部与头.md)、[27](docs/parts/27-挂点-饰品与配饰.md)、[28](docs/parts/28-运行时-骨骼补偿插件.md)）。
 
 ## 高跟鞋插件
 
@@ -162,6 +163,7 @@ $env:PYTHONIOENCODING = 'utf-8'
 Copy-Item 'dist\HC_Heelz\BepInEx' 'D:\game_copy\HC\' -Recurse -Force
 
 # 构建
+New-Item -ItemType Directory -Force tools\temp, tools\dotnet-home, tools\nuget | Out-Null
 $env:TMP="$PWD\tools\temp"; $env:TEMP="$PWD\tools\temp"
 $env:DOTNET_CLI_HOME="$PWD\tools\dotnet-home"; $env:NUGET_PACKAGES="$PWD\tools\nuget"
 & tools\dotnet-sdk\dotnet.exe build src\HC_Heelz\HC_Heelz.csproj -c Release
@@ -169,32 +171,50 @@ $env:DOTNET_CLI_HOME="$PWD\tools\dotnet-home"; $env:NUGET_PACKAGES="$PWD\tools\n
 
 - 用法：游戏内按 `H` 开窗口 → 打开 `Edit Mode` → 调 `Height` / `Ankle` / `Toe` → `Save Config` → 关 `Edit Mode`；预设写到 `BepInEx/plugins/SwdzHighheels/config/<渲染器名>_<顶点数>.json`（字段 `id` / `shoeName` / `matchName` / `vertCount` / `height` / `angle` / `toe`），换角色 / 重进游戏仍生效。
 - 内置预设 `o_shoes_pumps00_2014.json` 对应原版「簡約浅口鞋」（列表 ID 9、2014 顶点），`0.05 m / 25° / 15°`；随鞋交付的 `o_shoes_huahuo01_618.json`（`0.034 / 21.2 / 0`）在 `dist/Sparkle_Shoes/` 下。
-- 应用时机必须在动画 / IK 之后（`Human.LateUpdate` postfix + `Camera.onPreCull` 兜底）；三个时序问题、实机检查项与限制见 [11-高跟鞋插件](docs/11-高跟鞋插件.md)。
+- 应用时机必须在动画 / IK 之后（`Human.LateUpdate` postfix + `Camera.onPreCull` 兜底）；三个时序问题、实机检查项与限制见 [28-运行时：骨骼补偿插件](docs/parts/28-运行时-骨骼补偿插件.md)。
 
 ## 文档
 
-| 编号 | 文档 | 内容 |
-| --- | --- | --- |
-| 01 | [环境与工具链](docs/01-环境与工具链.md) | 本机版本与路径 + `tools/` 按线分组的地图 + 常用命令 |
-| 02 | [路线选择与基线对齐](docs/02-路线选择与基线对齐.md) | 三条 mod 路线的判定证据；动形变之前用一次相似变换定 `s / A / t` 并冻结基线 |
-| 03 | [服装制作流程](docs/03-服装制作流程.md) | 仿制主线：列表语义、模板解剖、网格 / 贴图规格、七步流程与每步验收点 |
-| 04 | [拟合与修复](docs/04-拟合与修复.md) | 对齐之后按件分治整形：算子选型、每步量化前后值、互斥取舍、可复跑命令链 |
-| 05 | [验证与门禁](docs/05-验证与门禁.md) | 五类缺陷怎么量、阈值、误报 / 漏检、交付前门禁、离线等价门禁；预览器细节已移入 19 |
-| 06 | [经验-贴皮与补全通则](docs/06-经验-贴皮与补全通则.md) | 贴皮件与残件补全合并成 14 条规则 + 装配约定、验收口径、反模式、最小命令链 |
-| 07 | [手套](docs/07-手套.md) | `co_gloves` 类完整做法：源件切片、手部尺度、三节指骨模板、体表生成壳、UV1、打包与坑表 |
-| 08 | [饰品与挂件](docs/08-饰品与挂件.md) | 挂件产线：路线判定、配件解剖、三段配准、贴图直通、身份五层、四件读数与复现 |
-| 09 | [头发](docs/09-头发.md) | 薄片开口壳 + cloth 直通材质的头发包：姿势预处理、定标、摆位读数、模板硬条件、裁包与列表 |
-| 10 | [袜子](docs/10-袜子.md) | 残件补全成闭合袜子：壳补全、脚部圆头、袜口对正、附件三类分治、单网格打包与列表两处必改 |
-| 11 | [高跟鞋插件](docs/11-高跟鞋插件.md) | 运行时骨骼补偿插件：参数、应用时机、换鞋识别、三处时序修复、构建与实机检查项 |
-| 12 | [排障方法](docs/12-排障方法.md) | 改二进制资源包的通用排障：现象 / 机制 / 判据三层、十条通则、现象速查、交付前十项门禁、反模式 |
-| 13 | [浮空件贴合](docs/13-浮空件贴合.md) | 有意悬空曲面件的边缘判据、五种修法的代价排序、构建改动证明与离线 / 实机分工 |
-| 14 | [鞋](docs/14-鞋.md) | 鞋类 hardmod：`co_shoes` 25 列与 8 骨模板、反旋落静置版、高跟两态判据、坑表与限制 |
-| 15 | [通用经验](docs/15-通用经验.md) | 跨界规律：路线判定、原版基线、两态验收、形变纪律、四件套身份链、参数化与反模式 |
-| 16 | [面部mod验收](docs/16-面部mod验收.md) | 面部=脸的一切，光照口径外，贴图/外貌视觉一致；路线=桥接 API 实拍（零点击/头裁），离线预览器不覆盖面部 |
-| 18 | [预览体系：离线预览器 + 桥接 API](docs/18-预览体系.md) | 两个部分的分工：谁管结构、谁管实拍、四条共用契约、该用哪边 |
-| 19 | [离线预览器](docs/19-离线预览器.md) | `hc_preview.py render/check` 的输入三态、五模式口径、取景、判决与局限 |
-| 20 | [桥接 API](docs/20-桥接API.md) | 启动门控、`cmd.json` 全键表、`part`×`dir` 机位预设、body 可见性与 NSFW 过滤、表情、T-pose、诊断 |
-| 21 | [面部新路线](docs/21-面部新路线.md) | 源网格修复（第三条路）：机制事实、v38 交付与复现链、验收对照、残差、已否决清单 |
-| 22 | [面部mod经验总结](docs/22-面部mod经验总结.md) | 路线取舍、HC 面部 hardmod 机制、失败模式清单、验收/协作方法论、清理后文件 manifest |
+`docs/` 只写**一般性**的制作流程与经验（不提具体成品件、不带成品 ID）；成品件自己的读数、列表 ID 与装机清单在本文件上文与 `dist/*/README.md`。索引与阅读路径见 **[docs/README.md](docs/README.md)**。
 
-各包的装法与文件清单另见 `dist/Sparkle_Cloth/README.md`、`dist/Sparkle_Hair/README.md`、`dist/Sparkle_Socks/README.md`、`dist/Sparkle_Shoes/README.md`、`dist/HC_Heelz/README.md`。
+### 通用方法 `docs/common/`
+
+| 篇 | 内容 |
+| --- | --- |
+| [01 环境与工具链](docs/common/01-环境与工具链.md) | 环境清单与自检 + `tools/` 按线分组的地图 + 常用命令 |
+| [02 路线判定与基线对齐](docs/common/02-路线判定与基线对齐.md) | 三条 mod 路线的判定证据；形变之前用一次相似变换定 `s / A / t` 并冻结基线 |
+| [03 拟合与整形算子](docs/common/03-拟合与整形算子.md) | 对齐之后按件分治整形：算子选型、四类注定取舍、可复跑命令链 |
+| [04 贴皮与残件补全通则](docs/common/04-贴皮与残件补全通则.md) | 贴皮件与残件补全的 14 条规则 + 装配约定 + 验收口径 + 反模式 |
+| [05 浮空件与边缘贴合](docs/common/05-浮空件与边缘贴合.md) | 有意悬空曲面件的边缘判据、五种修法的代价排序、证明"改动真的进了构建" |
+| [06 验证与门禁](docs/common/06-验证与门禁.md) | 五类缺陷怎么量、阈值、误报 / 漏检、交付前门禁、离线等价门禁 |
+| [07 排障方法](docs/common/07-排障方法.md) | 改二进制资源包的通用排障：三层判据、十条通则、现象速查、反模式 |
+| [08 通用规律与反模式](docs/common/08-通用规律与反模式.md) | 跨界规律：路线、原版基线、两态验收、形变与空间纪律、身份链、参数化 |
+
+### 判定与出图 `docs/preview/`
+
+| 篇 | 内容 |
+| --- | --- |
+| [11 预览体系](docs/preview/11-预览体系.md) | 离线预览器与桥接 API 的分工、四条共用契约、该用哪边 |
+| [12 离线预览器](docs/preview/12-离线预览器.md) | `hc_preview.py render/check` 的输入三态、五模式口径、取景、判决与局限 |
+| [13 桥接 API](docs/preview/13-桥接API.md) | 启动门控、`cmd.json` 全键表、`part`×`dir` 机位、可见性与 NSFW、表情 / 姿势 / 诊断 |
+
+### 各部位 / 类型 `docs/parts/`
+
+每篇结构固定：**这一类的边界 → 制作流程（每步带命令与验收信号）→ 判据与阈值 → 经验总结（规则 / 坑表 / 反模式 / 已知限制）→ 复跑命令链**。
+
+| 篇 | 部位·类型 | 覆盖内容 |
+| --- | --- | --- |
+| [21 服装：上衣与下装](docs/parts/21-服装-上衣与下装.md) | `co_top` / `co_bot` | 模板选型评分、39 列与 5 个 AB 列、五槽位、网格 / 贴图规格、列表与缩略图、坑表 |
+| [22 手部：手套与袖口](docs/parts/22-手部-手套与袖口.md) | `co_gloves` | 源件切片、末端件尺度、三节指骨模板、体表生成壳、UV1、左右不同款、打包与坑表 |
+| [23 腿部：袜子](docs/parts/23-腿部-袜子.md) | `co_socks`（类目 111，服装族 39 列） | 残件补成闭合壳、脚部圆头、袜口对正、附件三类分治、单网格打包、列表两处必改 |
+| [24 足部：鞋与高跟](docs/parts/24-足部-鞋与高跟.md) | `co_shoes` | 25 列与 8 骨模板、反旋落静置版、高跟两态判据、插件依赖、坑表与限制 |
+| [25 头部：头发](docs/parts/25-头部-头发.md) | `bo_hair_f` / `bo_hair_b` | 薄片开口壳 + cloth 直通材质：姿势预处理、定标、摆位读数、模板硬条件、裁包与列表 |
+| [26 头部：面部与头](docs/parts/26-头部-面部与头.md) | 捏人「头」 | 源网格重切颈与拆雷、表情通道、颈与衣领衔接、贴图 / 外貌；验收只认桥接实拍 |
+| [27 挂点：饰品与配饰](docs/parts/27-挂点-饰品与配饰.md) | `ao_*` 15 列 | 路线判定（挂件 / 贴皮）、配件解剖五问、三段配准、挂点空间与手性、贴图直通、身份五层、借骨蒙皮 |
+| [28 运行时：骨骼补偿插件](docs/parts/28-运行时-骨骼补偿插件.md) | BepInEx 插件 | 参数与骨骼语义、应用时机、按件识别与持久化、三处时序修复、构建与实机检查项 |
+
+### 外部调研 `docs/research/`
+
+| 篇 | 内容 |
+| --- | --- |
+| [鞋类与高跟适配-调研](docs/research/鞋类与高跟适配-调研.md) | KK / KKS / HC 鞋类 mod 与高跟插件的公开资料、参数与骨骼对照、已知坑表、模板选型（带出处） |

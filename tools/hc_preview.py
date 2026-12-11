@@ -21,7 +21,7 @@ HARD/REVIEW/PASS 逐行证据、有真值时按 C4 §4.1 的三判据读数、�
 `debug.json`。无真值 / 无配对一律 `UNVERIFIABLE`，不折算 `PASS`。
 
 头/脸的预览与判决不在本工具：走游戏内非 UI 桥（`artifacts/HCHeadBridge/`，成图与相机读数＝桥产物），
-路线与判据见 [16-面部mod验收](../docs/16-面部mod验收.md)。这里的 `head` 只是六类部位之一（发饰 /
+路线与判据见 [26-头部：面部与头](../docs/parts/26-头部-面部与头.md)。这里的 `head` 只是六类部位之一（发饰 /
 服装按头骨 `cf_j_head` 取景时的参照件），不含面部合成与面部门禁。
 
 退出码：render 0 = 至少出一张图 / 3 = 输入错误 / 4 = 全部 UNRULEABLE；

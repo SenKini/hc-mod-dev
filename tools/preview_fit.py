@@ -27,7 +27,7 @@ import preview_render as pr                                    # noqa: E402
 
 # (yaw, pitch[, center 高度, 距离])：沿用旧 previewer 的机位；waist/neck 是近景。
 FIT_VIEWS = {
-    # 左右以**角色**为准：+x 是角色右手（仓库口径，见 docs/07 §1），机位在 −x 才叫 `left`
+    # 左右以**角色**为准：+x 是角色右手（仓库口径，见 docs/parts/22 §1），机位在 −x 才叫 `left`
     "front": (0, 6, None, None), "back": (180, 6, None, None),
     "side": (270, 6, None, None), "side2": (90, 6, None, None),
     "left": (270, 6, None, None), "right": (90, 6, None, None),

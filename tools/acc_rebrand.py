@@ -4,7 +4,7 @@
 为什么必须换：饰品包都是从原版包复制出来的，**内部 AssetBundle 名（m_Name）和 container
 里的资源路径原封不动地继承了原版**。两个 mod 若抄的是同一个原版包（后裙和腰饰都抄
 `ao_waist_01`），它们的内部名就完全一样。Unity 同一时间只允许一个同名 AssetBundle 在内存里，
-第二个包 `LoadFromFile` 会直接失败——列表里选得中，模型却什么都不显示。docs/08-饰品与挂件.md。
+第二个包 `LoadFromFile` 会直接失败——列表里选得中，模型却什么都不显示。docs/parts/27-挂点-饰品与配饰.md。
 
     m_Name             原版内部名，会撞 -> 换成 mod 自己的路径
     m_AssetBundleName  加载时用的文件名，也要跟 mod 一致

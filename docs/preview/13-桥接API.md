@@ -1,6 +1,6 @@
-# 20 桥接 API
+# 13 桥接 API
 
-让**游戏自己**画出你要看的那一帧：零点击进 maker、按命令数组摆机位、出 PNG、测毕杀进程。归属**预览体系**，离线那个部分见 [19-离线预览器](19-离线预览器.md)；分工见 [18-预览体系](18-预览体系.md)。本篇只讲接口与用法，面部判据表在 [16-面部mod验收](16-面部mod验收.md)。
+让**游戏自己**画出你要看的那一帧：零点击进 maker、按命令数组摆机位、出 PNG、测毕杀进程。归属**预览体系**，离线那个部分见 [12-离线预览器](12-离线预览器.md)；分工见 [11-预览体系](11-预览体系.md)。本篇只讲接口与用法（改插件源码本身的编译配方 / 注入约束 / IL2CPP 限制在 §12），面部判据表在 [26-头部-面部与头](../parts/26-头部-面部与头.md)。
 
 ## 1. 启动门控：不用就不生效
 
@@ -12,7 +12,7 @@
 | 环境变量 | `set HCBRIDGE=1` 后再启动 |
 | 开关文件 | 在 `BepInEx\plugins\HeadBridge_out\` 下放一个 `enable.flag` |
 
-三条都不满足时，`Load()` 只写一行日志 `idle: not a bridge launch ... game untouched` 就返回：不挂 Harmony、不关轨道相机、不改渲染器可见性、不动相机、不读 `cmd.json`。正常启动的行为与没装这个插件一致。要恢复"接了桥"的状态，删掉 `enable.flag` 即可；`run_round.py` 在任何退出路径都会清掉它，所以手动启动不会被残留武装。
+三条都不满足时，`Load()` 只写一行日志 `idle: not a bridge launch ... game untouched` 就返回：不挂 Harmony、不关轨道相机、不改渲染器可见性、不动相机、不读 `cmd.json`。正常启动的行为与没装这个插件一致。要恢复"接了桥"的状态，删掉 `enable.flag` 即可；`out/bridge/run_round.py` 在任何退出路径都会清掉它，所以手动启动不会被残留武装。
 
 桥运行期做的改动全在**内存里**（渲染器 `enabled`、相机 TRS / `cullingMask` / `clearFlags`、blendShape 权重、姿势索引），落盘的只有 `HeadBridge_out\` 下的 PNG 与日志。插件不写游戏数据、不改 `abdata`、不改 BepInEx 配置。
 
@@ -40,7 +40,7 @@
 | `out` | 文件名，`shot.png` | 写到 `HeadBridge_out\` 的 PNG 名 |
 | `size` | `[w,h]` 或 `[n]`，`512` | 截图尺寸（`[768,1024]` 出竖构图全身） |
 | `bg` | `[r,g,b(,a)]` 0–1，0.5 灰 | 纯色背景；`cullingMask` 同步收到"只画人" |
-| `head` | `default`\|`hanabi`\|整数 ID | 目标头，`default`=原版头，`hanabi`=花火头（845050） |
+| `head` | `default`\|`<注册别名>`\|整数 ID | 目标头：`default` = 原版头（id 0）；别名 = 插件内置注册过的某角色头（读它的列表行把交付头挂进游戏，见 `HeadBridgePlugin.cs` 的注册函数）；整数 = 直接给该头的列表 ID |
 | `subject` | `head`\|`body`\|`full`，`head` | 可见性范围，见 §4 |
 
 ### 3.2 机位
@@ -98,18 +98,18 @@ pos   = target + dist * (cos(pitch)sin(yaw), sin(pitch), cos(pitch)cos(yaw))
 
 ### 3.6 面部材质键
 
-`makeup`、`eyebrow*`、`eyeline*`、`pupil*`、`white*`、`matWhite`/`matR..B`/`matProps`/`matFloats`、`faceTexBlack`、`inkTex*`、`skin*`、`eyeDump`/`skinDump`/`faceDump` 等——语义见 [16-面部mod验收](16-面部mod验收.md) §2–§7，本篇不重复。
+`makeup`、`eyebrow*`、`eyeline*`、`pupil*`、`white*`、`matWhite`/`matR..B`/`matProps`/`matFloats`、`faceTexBlack`、`inkTex*`、`skin*`、`eyeDump`/`skinDump`/`faceDump` 等——语义见 [26-头部-面部与头](../parts/26-头部-面部与头.md) §2–§7，本篇不重复。
 
 ## 4. 可见性：`head` 与 `body`
 
 | `subject` | 留什么 | 用在哪 |
 | --- | --- | --- |
-| `head`（默认） | 只留 11 类头件（`cf_O_face`/`mayuge`/`hitomi`/`eyelash`/`eyelid`/`namida`/`tooth`/`canine`/`tang*`/`nose`），其余全关 | 面部验收（[16](16-面部mod验收.md)） |
+| `head`（默认） | 只留 11 类头件（`cf_O_face`/`mayuge`/`hitomi`/`eyelash`/`eyelid`/`namida`/`tooth`/`canine`/`tang*`/`nose`），其余全关 | 面部验收（[26-头部-面部与头](../parts/26-头部-面部与头.md)） |
 | `body` / `full` | 把游戏自己设的可见性**原样恢复**（衣服、饰品、头发、素体都在），再按 `nsfw`/`hide` 扣掉要挡的件 | 服装 / 饰品 / 头发 / 鞋 / 整身效果 |
 
 body 模式不是"全开"，而是**回放游戏自己的初始 `Renderer.enabled`**——没穿上的备选衣服槽、没激活的饰品挂点不会被点亮，出图不会出现"身上叠了三套衣服"。
 
-渲染器清单**每张图重建一次**：换头/换装会销毁旧件、建新件，缓存的旧列表会留一堆已销毁的引用（表现为头件全丢、`expr: no face renderers`）。重建时先把已知件还原成游戏给的状态，再重新扫描，日志 `renderer cache 40 -> 40 (headpieces=11 face=1)` 就是这一步。
+渲染器清单**每张图重建一次**：换头/换装会销毁旧件、建新件，缓存的旧列表会留一堆已销毁的引用（表现为头件全丢、`expr: no face renderers`）。重建时先把已知件还原成游戏给的状态，再重新扫描，日志 `renderer cache N -> N (headpieces=11 face=1)` 就是这一步。
 
 body 模式的 NSFW 过滤（`nsfw=1`，默认开）按 HC 自己的渲染器名扣：
 
@@ -220,16 +220,20 @@ anim.Update(0f);
 
 ## 9. 客户端
 
-```bash
-# 一轮抓图：清旧图 -> 启动(-hcbridge) -> 进 maker -> 投 cmd.json -> 等出齐 -> 收图 -> 杀进程
-python out/bridge/run_round.py --cmd-name cmd_round185.json --dest-name round185
+```powershell
+$py = '<python>'            # 见 common/01
 
-# 宿主是沙盒/无交互会话时：改用 shell 启动，命令文件先落位、用 enable.flag 武装
-python out/bridge/run_round.py --cmd-name cmd_round185.json --dest-name round185 --via-shell
+# 一轮抓图：清旧图 -> 启动(-hcbridge) -> 进 maker -> 投 cmd.json -> 等出齐 -> 收图 -> 杀进程
+& $py out/bridge/run_round.py --cmd-name cmd_<轮次>.json --dest-name round<N>
+
+# 宿主是沙盒/无交互会话时：改用 shell 启动，命令文件先落位、用 enable.flag 武装（脚本现默认即此路，--no-via-shell 才直接 spawn）
+& $py out/bridge/run_round.py --cmd-name cmd_<轮次>.json --dest-name round<N> --via-shell
 
 # 已在游戏里（带 -hcbridge 启动）：只投命令
-python artifacts/HCHeadBridge/headbridge-client.py --cmd-json out/bridge/cmd_round185.json
+& $py artifacts/HCHeadBridge/headbridge-client.py --cmd-json out/bridge/cmd_<轮次>.json
 ```
+
+命令文件放在 `out/bridge/` 下（`--cmd-name` 给文件名），出图收进 `out/bridge/round<N>/`。
 
 **为什么要 `--via-shell`**：从被注入的环境里起的子进程会带上宿主的 `tsbx.dll`，游戏一加载就 `0xc0000005` 崩在它里面（事件查看器里能看到"错误模块 tsbx.dll"）。`explorer.exe` 走用户 shell，子进程不继承这层注入；代价是 shell 没法传命令行参数，所以改用 `enable.flag` 武装，插件读过即删。脚本在**任何退出路径**都会清掉这个 flag 并核对残留进程数。
 
@@ -240,7 +244,7 @@ python artifacts/HCHeadBridge/headbridge-client.py --cmd-json out/bridge/cmd_rou
 | 项 | 说明 |
 | --- | --- |
 | 角色态 | 默认角色 `chaF_00`，不读角色卡；要测别的卡得另接一条加载路径 |
-| 光照 | 不考虑（面部验收明确把光照排除在外），出图受场景灯影响，跨轮次比色需同场景 |
+| 光照 | 不考虑（面部验收明确把光照排除在外），出图受场景灯影响，跨轮次比色需同场景。**桥目前没有任何关阴影 / 关直射光的开关与档位**，凡"疑似光照或自阴影"的伪影在现有工具下无法判定；要补就给命令加一个开关（流程见 §12.3），改完重编 DLL |
 | 姿势 | `tpose` 与编辑器里的 T 字一致，`default` 回到进本轮时的站姿，整数索引也能播；原控制器会被钉在隐藏对象上直至进程退出 |
 | 表情 | 通道名按子串匹配，写错名字只记 `expr: no channel`；预设表覆盖常用的笑/闭眼/怒/悲/心/真面目/嘟嘴/吻，其余用 `exprSet` 直写 |
 | NSFW | 渲染级过滤，只挡渲染器；贴图级的裸露（素体本身）不处理，靠 `subject=head` 或 `hide` 收窄 |
@@ -252,12 +256,54 @@ python artifacts/HCHeadBridge/headbridge-client.py --cmd-json out/bridge/cmd_rou
 | 现象 | 先查 |
 | --- | --- |
 | 出图还是老样子，`cmd.json` 改了没用 | `bridge.log` 里有没有 `cmd reload N shots`；没有就是 mtime 没变或文件写坏（JSON 里对象不能嵌套） |
-| 插件完全没动作 | 启动参数里有没有 `-hcbridge`；日志首行应是 `Load ok v52 active=True`，否则是 `idle: not a bridge launch` |
+| 改了插件源码但行为一点没变 | 只重编没覆盖或只覆盖了一边：`artifacts/HCHeadBridge/HC_HeadBridge.dll` 与 `<HC>/BepInEx/plugins/HC_HeadBridge.dll` 都要换；日志首行的 `Load ok vNN` 能看出跑的是哪个构建（见 §12） |
+| 插件完全没动作 | 启动参数里有没有 `-hcbridge`；日志首行应是 `Load ok vNN active=True`（NN 为插件源码里写死的当前版本号），否则是 `idle: not a bridge launch` |
 | 游戏一启动就退出，BepInEx 一行日志都没有 | 启动方式：直接 spawn 的子进程带 `tsbx.dll` 注入会崩；改用 `--via-shell`（explorer） |
 | 图里空无一人 | `cullingMask` 被算成 0（可见性把该层全关了）：看日志 `frame ... mask=` |
 | 身体出图叠了多套衣服 | 用成了强制 `enabled=true` 的旧语义；body 模式应回放初始状态，日志 `visibility mode=body` |
-| 换头后头件全丢 / `expr: no face renderers` | 渲染器缓存没重建：日志应有 `renderer cache 40 -> 40 (headpieces=11 face=1)`；没有就是跑的是旧 DLL |
+| 换头后头件全丢 / `expr: no face renderers` | 渲染器缓存没重建：日志应有 `renderer cache N -> N (headpieces=11 face=1)`；没有就是跑的是旧 DLL |
 | 机位跑到奇怪的地方 | 看 `frame bone=<骨名>`：`<骨名>(missing)` 说明锚骨不在这个角色上，退回了兜底位置 |
 | 眼睛闭不上（嘴型却生效） | `FaceBlendShape.OnLateUpdate` 的补丁没挂上：日志要有 `patched FaceBlendShape.OnLateUpdate`；缺了就是类型没找到 |
 | T-pose 没切 | `poseDump: 1` 看 `PoseList count` 与条目；日志要有 `pose: controller .../tpose.controller` + `pose: played tpose`，`PoseProbe` 的 `handL` 应在 `(-0.487, 1.245)` 这量级 |
 | `pose=default` 回到 T-pose | 控制器没钉住：日志 `pose: arrived with 'custom_pose_f' ...` 后面要跟 `pose: controller pinned`；缺了就是资产被回收，`default` 只能退化成绑定姿势 |
+
+---
+
+## 12 编译与注入约束（改插件本身前必读）
+
+插件不是普通 BepInEx 托管插件：宿主是 IL2CPP + Il2CppInterop，编译与运行态各有一套硬约束。违反时多数表现为**静默不生效**（没日志、不报错），而不是抛异常。
+
+### 12.1 编译配方（可复现）
+
+`artifacts/HCHeadBridge/build.py` 就是完整配方，核心是**绕开 msbuild / NuGet / 工程文件**，直接调 Roslyn：
+
+```
+csc.exe /nologo /noconfig /nostdlib+ /unsafe /target:library /deterministic+ /out:HC_HeadBridge.dll /r:<每个引用> HeadBridgePlugin.cs
+```
+
+- `/noconfig /nostdlib+` 的意义：**引用表就是整个世界**，不许编译器自己带 .NET Framework 的程序集进来。
+- 引用分三组：
+  1. **游戏自带的 net6 门面**（`<HC>/dotnet/`：`System.Private.CoreLib.dll`、`System.Runtime.dll`、`netstandard.dll`、`System.dll`、`System.Collections.dll`、`mscorlib.dll`）——必须用游戏自己那一份，因为 Il2CppInterop 的类型身份是照它建的；
+  2. **interop 全套**（`<HC>/BepInEx/interop/`：`Il2Cppmscorlib.dll`、`Il2CppSystem*.dll`、`UnityEngine*.dll`、`Assembly-CSharp.dll`、`IL.dll` 等）；
+  3. **BepInEx / Harmony**（`<HC>/BepInEx/core/`：`0Harmony.dll`、`BepInEx.Core.dll`、`BepInEx.Unity.IL2CPP.dll`、`BepInEx.Unity.Common.dll`、`Il2CppInterop.Runtime.dll`、`Il2CppInterop.HarmonySupport.dll`）。
+- 换机器 / 换游戏版本时，缺引用会表现为一大片 `CS0006`，所以 `build.py` 先把每个路径的存在性检查一遍并打印 `MISSING <路径>`。
+- 产物要同时覆盖两处：`artifacts/HCHeadBridge/HC_HeadBridge.dll`（仓库侧）与 `<HC>/BepInEx/plugins/HC_HeadBridge.dll`（游戏侧）。只覆盖前者，游戏跑的还是旧 DLL。
+
+### 12.2 运行态注入约束
+
+| 约束 | 为什么 | 正确写法 |
+| --- | --- | --- |
+| 不能用属性式 `[HarmonyPatch]` + `PatchAll` | 对 interop 桩**静默不命中**：一句日志都没有，补丁就是没挂上 | 显式反射拿方法再 Patch：`harmony.Patch(Type.GetType("<类型>,Assembly-CSharp").GetMethod("<方法>"), postfix)`；宿主更新方法实测为 `Manager.Sound.Update` / `HumanCustom.Update` |
+| 不能把 net8 的 `System.Type` 传进游戏侧 | 两套 BCL 的类型身份不互通，传过去要么运行期炸、要么静默丢 | postfix 里把 `__instance` **直转 interop 类型**，后续调泛型 API |
+| **IL2CPP 下不能 `AddComponent<托管类>`** | 托管类在 il2cpp 侧没有对应类型，运行时创建不出来 | 要么拿已有的 il2cpp `MonoBehaviour` 宿主，要么把逻辑寄生在宿主更新流（Harmony postfix）里 |
+| "每帧重贴"的语义要自己维持 | 游戏在 `LateUpdate` 里会重算表情 / 姿势并覆盖一次性写入 | 记住状态，在 postfix 里每帧再写一遍（见 §7） |
+
+### 12.3 加一个开关的标准流程
+
+1. 命令解析处加键（`ParseObj` 的 switch 加一个 `case`，`Cmd` 加字段）；
+2. 消费点用它（例如 `Shoot()` 里拍摄前改 `QualitySettings` / 灯光，拍完恢复）；
+3. `python artifacts/HCHeadBridge/build.py` 重编；
+4. 覆盖 `artifacts/HCHeadBridge/HC_HeadBridge.dll` 与 `<HC>/BepInEx/plugins/HC_HeadBridge.dll`；
+5. 用同一份 cmd 加新键重拍，做前后对照（例：`shadow: 0` 拍光照对照，动机见 [26-头部-面部与头](../parts/26-头部-面部与头.md) §4.4）。
+
+漏了第 4 步就看不到任何变化；`bridge.log` 首行的 `Load ok vNN` 可以确认跑的是哪个构建。

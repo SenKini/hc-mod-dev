@@ -13,4 +13,4 @@
 
 依赖仓库内的 `tools/tex_render.py`、`tools/cloth_pose.py`、`tools/hcmesh.py`，以及一份游戏内真值（`on/845620.json`）与素体缓存 `body.npz`。
 
-判据与口径见 [`docs/06-经验-贴皮与补全通则.md`](../../docs/06-经验-贴皮与补全通则.md)。
+判据与口径见 [`docs/common/04-贴皮与残件补全通则.md`](../../docs/common/04-贴皮与残件补全通则.md)。

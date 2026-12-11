@@ -14,7 +14,7 @@
   1. 把网格顶点 / UV / 索引换成新的布片；
   2. 按 **列（左/中/右）× 层（5 节骨）** 生成权重，每顶点最多 4 槽；
   3. 重建顶点流（pos/normal/color/uv0/blendWeights/blendIndices）；
-  4. 换掉包的身份（内部 AB 名、container、prefab 名），避免和别的 mod 撞名（docs/08-饰品与挂件.md）。
+  4. 换掉包的身份（内部 AB 名、container、prefab 名），避免和别的 mod 撞名（docs/parts/27-挂点-饰品与配饰.md）。
 
 用法:
   python tools/acc_rig_skirt.py --template D:/game_copy/HC/abdata/chara/ao_neck_01.unity3d \
@@ -351,7 +351,7 @@ def main():
     # ---- 配件组件：渲染器列表必须是"本 prefab 自己的那一个渲染器"。
     # 模板里 rendNormal 可能挂着别的件的渲染器（reaper01 子树里的 SMR），游戏按这个列表
     # 决定渲染谁，多一个/少一个都会导致"列表里选得中但模型不出现"。defColor 也要抹成白，
-    # 否则装配时会把模板的灰色写回材质颜色槽，直通化的贴图又被乘暗（docs/08-饰品与挂件.md）。
+    # 否则装配时会把模板的灰色写回材质颜色槽，直通化的贴图又被乘暗（docs/parts/27-挂点-饰品与配饰.md）。
     fixed_mb = 0
     for o in env.objects:
         if o.type.name != "MonoBehaviour":

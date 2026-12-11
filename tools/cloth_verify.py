@@ -49,7 +49,7 @@ BODY_BUNDLE = "abdata/chara/oo_base.unity3d"
 BODY_MESH = "o_body"
 BODY_PREFAB = "p_cf_jm_body_00"
 
-# verification thresholds (see docs/05-验证与门禁.md); a mod passes when every row is within these
+# verification thresholds (see docs/common/06-验证与门禁.md); a mod passes when every row is within these
 TH = {"sink_patch_cm2": 4.0, "sink_p95_mm": 1.0, "visible_mm": 1.0,
       "float_gap_mm": 5.0, "float_patch_cm2": 4.0,
       "poke_fraction": 0.002, "poke_hard_fraction": 0.01, "strain_p99": 0.18, "split_pairs": 0}
