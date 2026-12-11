@@ -72,6 +72,12 @@ class Lay(object):
         p, st, c = self.field(idx)
         dt = np.dtype(NP[c["format"]])
         d = c["dimension"] if dim is None else dim
+        vals = np.asarray(vals)
+        if vals.ndim == 2 and vals.shape[1] != d:
+            raise ValueError("channel %d takes %d floats per vertex, got a (%d, %d) array"
+                             % (idx, d, vals.shape[0], vals.shape[1]))
+        if vals.ndim == 2 and len(vals) != self.n:
+            raise ValueError("channel %d has %d vertices, got %d" % (idx, self.n, len(vals)))
         raw = np.asarray(vals, dtype=dt).tobytes()
         isz = d * dt.itemsize
         for i in range(len(vals)):
