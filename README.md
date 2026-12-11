@@ -32,7 +32,7 @@ src/           HC_Heelz/ 高跟鞋插件源码（.csproj + 4 个 .cs）
 artifacts/     HCHeadBridge/ 桥接 API（头/脸与整身实拍的入口）：插件源码 + DLL + build.py
                + cmd.sample.json + headbridge-client.py
 out/           运行期过程目录（不入库）；唯一入库的是桥接一轮的驱动脚本 bridge/run_round.py
-tools/         现役工具：顶层 *.py + ab/（打包与写网格核心）+ head_merge/（整头后脑缝合/颈对齐）+ hcr/（离线内核）+ sock_check/（贴皮件验收）
+tools/         现役工具：顶层 *.py + ab/（打包与写网格核心）+ face/（整头面模分步修正）+ head_merge/（整头后脑缝合/颈对齐）+ hcr/（离线内核）+ sock_check/（贴皮件验收）
                + data/truth/（桥真值头裁图）+ dotnet-sdk/（.NET SDK，插件构建用）；nuget/ dotnet-home/ temp/ 构建时生成，不入库
 ```
 
@@ -82,7 +82,7 @@ tools/         现役工具：顶层 *.py + ab/（打包与写网格核心）+ h
 
 | 件 | 包内路径 | 列表 ID | 关键读数 | 装机位置 |
 | --- | --- | --- | --- | --- |
-| 头 | `abdata/chara/MOD/hanabi/hanabi_head01.unity3d`（4 740 769 B，SHA256 `25EA110E…`） | 845050 | 源脸 3157 v + stock 后脑帽 300 v + zipper 带 + 颈孔 16→24 v = **3503 v / 5322 tri**；53 blendshape / 42 骨 / 颈环 `cf_s_Faceneck` 保留；后脑水密无洞、冠顶无鳍；颈环↔身体领口几何接缝 0.0163 mm = stock 原生；头包内材质把 `_Create_jm_main_skin_head` 指到包内源图集 `cf_t_head`；smile/close 原生 | 捏人 → 头（`[hanabi]` 头） |
+| 头 | `abdata/chara/MOD/hanabi/hanabi_head01.unity3d`（4 758 077 B，SHA256 `E5F4E856…`） | 845050 | 源脸 3157 v + stock 后脑帽 300 v + zipper 带 + 颈孔 16→24 v = **3503 v / 5322 tri**；53 blendshape / 42 骨 / 颈环 `cf_s_Faceneck` 保留；**尺寸已归一（k=0.98，颈环钉死，正面宽 369 vs stock 368 px）**；后脑水密无洞、冠顶无鳍；颈环↔身体领口几何接缝 0.0163 mm = stock 原生；头包内材质把 `_Create_jm_main_skin_head` 指到包内源图集 `cf_t_head`；smile/close 原生；**皮肤色已对齐角色皮肤**（step2 烤入游戏皮肤 RT 色，同镜头对 stock 额/眉间/鼻/颏残差 ≤9）；**皮肤壳改走 `lif_main_skin_head`**（step3：slot1 → `cm_m_face_hanabi`，10 个 stock-UV 贴花槽改黑图，`_Line_power`/`_Line_color_power`=0，`_Rim_color` a=0）→ 吃光照、有鼻影与 yaw 明暗 | 捏人 → 头（`[hanabi]` 头） |
 | 眼 | `.../hanabi_eye.unity3d` | 845070 | 源虹膜直出（实拍可见） | 随头 |
 | 脸贴图 | `.../hanabi_face_tx.unity3d` | 845060 | 列表行引用的脸/妆面贴图列；**默认材质下不上屏**（脸皮槽是运行时 RT，标记实测），源图集实际走头包内的 `cf_t_head` | 随头 |
 

@@ -6,7 +6,7 @@
 | 项 | 值 |
 | --- | --- |
 | 交付网格 | **3503 v / 15966 idx(u32) / 5322 tri / 53 blendshape / 42 骨 / 10 submesh** |
-| 交付 bundle | `dist/Sparkle_Head/abdata/chara/MOD/hanabi/hanabi_head01.unity3d` = **4740769 B**，SHA256 `25EA110E660DDB98F5959CE46E85C3C9E40C587BA87FFAEFEFECBD102F24F03C` |
+| 交付 bundle | 本目录管线产出的是**合并版网格**；交付包再经 `tools/face/step1→step3→step2`（缩放 / 光照 / 肤色）后为 `dist/Sparkle_Head/abdata/chara/MOD/hanabi/hanabi_head01.unity3d` = **4758077 B**，SHA256 `E5F4E856072A95FD9164A728432EAD3747BBD93A1F26EDDD35CFEEAD6DA93DCD` |
 | 构成 | 源脸 3157 v（4678 tri）+ stock 后脑帽 300 v（538 tri）+ zipper 带 38 v（98 tri）+ 颈孔重采样 8 v（8 tri） |
 | 图集 | 源 `cf_t_head` 512²，**零像素修改**，帽/带 UV 重投到自由肤色块 |
 
@@ -102,7 +102,7 @@
 | `s26_write.py` | 阶段[2] 写回 head bundle | `merged2.npz` → `hanabi_head01_skull.unity3d`（4738730 B） |
 | `s27_verify.py` | 阶段[2] 回读断言 + 冠顶外凸 + 渲染 | — |
 | `s28_build.py` | 阶段[3] 颈孔 16→24 v + 过渡形变 + Faceneck 改权 | `merged2.npz` + `neck/proposed*.npz` + `n7b_plan.json` + `n3_diag.npz` → `neck/final_mesh.npz`（3503 v） |
-| `s29_write.py` | 阶段[3] 写回 head bundle | `final_mesh.npz` → `hanabi_head01_neck.unity3d`（4740769 B = 交付版） |
+| `s29_write.py` | 阶段[3] 写回 head bundle | `final_mesh.npz` → `hanabi_head01_neck.unity3d`（4740769 B，再经 `tools/face/` 三步修正后才是交付件） |
 | `s30_verify.py` | 阶段[3] 回读 + **38 条断言**（含接缝 0.0163 mm / 边界边 +8 / 0 新退化） | — |
 
 ---

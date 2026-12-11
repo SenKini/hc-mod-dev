@@ -1,6 +1,7 @@
 # Sparkle_Head — 花火 头 / 眼 / 脸贴图（HoneyCome hardmod）
 
-> 当前版本 = **整头路线（whole-head）+ 头颈对齐最终版**：源（花火）脸皮 + stock 后脑壳缝合 + 颈孔重采样钉到 stock 颈孔。
+> 当前版本 = **整头路线（whole-head）+ 头颈对齐 + 尺寸归一**：源（花火）脸皮 + stock 后脑壳缝合 + 颈孔重采样钉到 stock 颈孔
+> + **整头绕 bbox 中心均匀 k = 0.98**（颈环钉死不缩，见「尺寸归一」）。
 > 保留 53 blendshape / 42 骨；后脑水密无洞、冠顶无鳍、**颈底台阶已消除**（颈环↔身体领口 0.016 mm = stock 原生量化底噪）。
 > 本文只描述这一版；更早的「原生参数化 / 插件妆面」探索已放弃，
 > 见 `docs/parts/26C-面部-路线定案与整头合并.md`。
@@ -19,6 +20,20 @@ abdata/list/characustom/000_845050_hanabi_head01.unity3d   列表行（ID 845050
 卸载 = 删掉上面 4 个文件。游戏内位置：捏人 → **头** → 列表末尾的 `[hanabi]`。
 
 **只要 4 个文件**。本版不依赖任何插件 / 角色卡 / 运行时补丁。
+
+## 尺寸归一
+
+源头的颅骨比 HC 默认头宽，正面实拍大 **2.7%**（宽 378 vs 368 px）、脸特写大 **1.8%**（515 vs 506）。本版做**一次相似变换**把它拉回默认头尺寸：
+
+| 项 | 做法 | 读数 |
+| --- | --- | --- |
+| 变换 | 绕头 bbox 中心 `(0, 89.6, 13.4) mm` 均匀 **k = 0.98**；53 帧 shape delta 同比缩放 | bbox **219.4×251.1×232.1 → 215.0×246.1×227.5 mm**（stock 207.9×247.9×204.9） |
+| 颈环 | 24 顶点颈环（`cf_s_Faceneck`）**钉死不动**；以到颈环折线的距离做 smoothstep，25 mm 外才是全量缩放 | 钉死顶点位移 **0.000000 mm** → 颈↔身体接缝仍 **0.0163 mm** |
+| 副作用 | 无：法线 / UV / 颜色 / 权重 / 索引 / AABB / 顶点数 / 三角数 全部未动 | 边应变 max 0.130 / p99 0.051（>10% 的 11 条全在被下颌遮住的喉部） |
+| 与发型 | 前发→头皮最近距离 0.89 → **1.56 mm**（更不会穿模） | — |
+| 实拍回执 | 同机位 bald 对照（`head=default`） | 正面 **369 vs 368 px（+0.3%）**、脸特写 **505 vs 506（−0.2%）**、高 **658 vs 662（−0.6%）** |
+
+**侧视深仍 +11%**（381 vs 342 px）：那是源脸的鼻/下颌前凸（形），不是尺寸；拉平它就会把脸做小。
 
 ## 构成
 
@@ -75,18 +90,18 @@ abdata/list/characustom/000_845050_hanabi_head01.unity3d   列表行（ID 845050
 只认游戏内桥接实拍（`artifacts/HCHeadBridge/`，口径见 `docs/preview/13-桥接API.md`），离线预览器不覆盖面部管线。
 `preview/` 里的图是桥接实拍裁图（**过程渲染目录已清理**，下表“轮次”仅作出处存档）：
 
-| 文件 | 内容 | 实拍轮次（已清理） |
+| 文件 | 内容 | 实拍出图 |
 | --- | --- | --- |
-| `preview/face_front.png` | 正面（ID 845050） | `neck1/sk_front` |
-| `preview/face_side.png` | 侧面 | `neck1/sk_left` |
-| `preview/face_back.png` | 背面：后脑完整闭合、无洞、冠顶无鳍 | `neck1/sk_back` |
-| `preview/face_3q.png` | 3/4 侧 | `neck1/sk_three` |
-| `preview/expr_smile.png` | 微笑（表情通道正常，morph 未变，沿用） | `skull4/sk2_smile` |
-| `preview/expr_close.png` | 闭眼特写（沿用） | `skull4/sk2_close` |
-| `preview/face_shape.png` | 正面 + 脸型参数（19 个滑块，见下） | 旧轮，滑块仍有效 |
-| `preview/{compare,expr,views}_v38.png` | 旧轮对拍图，仅存档（当时后脑尚未缝合） | — |
+| `preview/face_front.png` | 正面（带身体、`hide=hair`） | `f3/p1_face_front.png` |
+| `preview/face_side.png` | 侧面 | `f3/p1_face_side.png` |
+| `preview/face_back.png` | 背面：后脑完整闭合、无洞、冠顶无鳍 | `f3/p1_face_back.png` |
+| `preview/face_3q.png` | 3/4 侧 | `f3/p1_face_3q.png` |
+| `preview/expr_smile.png` | 微笑（表情通道正常，morph 未变） | `f3/p1_expr_smile.png` |
+| `preview/expr_close.png` | 闭眼 | `f3/p1_expr_close.png` |
+| `preview/face_shape.png` | 正面 + 脸型参数（19 个滑块，见下；`subject=head` 只渲头件） | `p4/p_face_shape.png` |
 
-- 四视图均为 `neck1` 轮（头件 3503 v 版）；`cf_O_face` **单独渲染**时颈孔是开放边界、能看进头内部，**属正常**。
+- 四视图与表情图均为 **bald（`hide=hair`、保留身体颈）** 同机位实拍：颈环与身体领口共边已可见；
+  只渲头件时（如 `face_shape.png`）颈孔是开放边界、能看进头内部，**属正常**。
 - 头颈衔接的**合格门禁** = **bald（`hide = hair`、保留身体颈）无遮挡**实拍 + 同机位 stock 头对照；
   **不得**用头发/衣领遮盖后宣称无缝。
 
@@ -108,7 +123,7 @@ abdata/list/characustom/000_845050_hanabi_head01.unity3d   列表行（ID 845050
 46=0.43854 47=0.01781 48=0.51159 49=0.16179 50=0.49956
 ```
 
-产生方式见 `tools/face_shape_solve.py`，数据在 `out/hc/fit/shape_values.json`。
+产生方式见 `tools/face_shape_solve.py`（重跑即解出该配方与残差）。
 游戏内可用桥接 `shapeSet "3=0.48508;7=0.49884;..."` 复现。
 
 ## 实测读数
@@ -121,27 +136,31 @@ abdata/list/characustom/000_845050_hanabi_head01.unity3d   列表行（ID 845050
 | └ 颈环 | 24 v（= stock 颈孔 = 身体颈顶），权重 `cf_s_Faceneck` 1.000 |
 | `cf_O_face`（源 花火，修正后） | 3322 v / **4679 tri** / 53 blendshape / 42 骨（旧文档写 9358 tri 是把 u32 索引按 u16 读的误读） |
 | `cf_O_face`（stock） | 3446 v / 6174 tri / 53 blendshape / 42 骨 |
-| 本包 bbox（头局部 mm） | x[−109.7, 109.7] y[−36.0, **215.1**] z[**−102.6**, 129.5]（源脸部分仍为 y≤202.4 z≥−72.6） |
-| stock bbox（同坐标系） | x[−103.9, 103.9] y[−40.6, 207.2] z[−95.1, 109.8] |
+| 本包 bbox（头局部 mm） | x[−107.5, 107.5] y[−33.5, 212.6] z[−100.3, 127.2]（缩放前 219.4×251.1×232.1） |
+| stock bbox（同坐标系） | x[−103.9, 103.9] y[−40.6, 207.2] z[−95.1, 109.8]（207.9×247.9×204.9） |
+| 尺寸归一 | k = 0.98，绕 `(0, 89.6, 13.4) mm`；位移 max 2.94 / mean 2.08 mm；颈环 24 v 钉死（位移 0） |
 | 顶点属性回读误差 | 位置 **7.4e-06 mm** / 法线 3.0e-08 / UV0 3.0e-08 / 权重 3.0e-08 / 骨索引完全一致 |
 | 索引格式 | u32（`m_IndexFormat = 1`），15966 idx = 5322 tri，缓冲 **406368 B**（stride 40/44/32） |
 | 头颈接缝 | 新颈环 ↔ 身体领口 **p50 0.0100 / max 0.0163 mm**（= stock 原生值） |
 | 水密 | 边界边 **1066**、开环 **30**（均无新增）、非流形 189 = 源同数、0 新退化三角 |
 | 脸皮槽 | `_Create_jm_main_skin_head` → `cf_t_head` 512×512 fmt4，alpha 全 255 |
-| 妆面槽 | `_Lip_texture` / `_Cheek_texture` / `_Nose_texture` → `cf_black_makeup`（关闭） |
+| 脸皮重上色 | 线性空间 `new = texel × (target/base)**w`，target `(1.0, 0.766, 0.671)`；107 428 纹素改（41.0% 图集），墨线 / 特征 / UV 区外纹素 **moved 0**，alpha 逐字节不变 |
+| 妆面槽 | 10 个 stock-UV 贴花槽（`_expressionmap` / `_Lip_texture` / `_Lip_line_texture` / `_Nose_texture` / `_Cheek_texture` / `_Detail_mask_01` / `_Detail_mask_02` / `_Texture2` / `_shadematcap` / `_Lamp`）→ `cf_black_makeup`（黑图，**不是 null**） |
+| 描边 | `_Line_power = 0` / `_Line_color_power = 0`（关掉按岛描的描边 hull）、`_Rim_color.a = 0` |
 | 默认材质下 live 脸材质 | `cf_m_head_00` / `lif_main_skin_head` / `_Main_texture` 属性不存在 / `_Create_jm_main_skin_head` 为 1024² ARGB32 RT |
 | 贴图列是否上屏 | 否（标记测试 `out/bridge/mk1`、`out/bridge/cb1` 两轮均不显） |
 | 源→游戏正面相似（4 landmark） | `sx 1.24860 sy 1.34751 t (0.00, −11.77) mm`，残差 max 0.52 mm |
 | 实拍机位 | `size=(0.20,0.30,0.22) dist=0.847 fov=24`，`1 px ≈ 0.44 mm` |
-
 ## 文件
 
 | 文件 | 大小 |
 | --- | --- |
-| `abdata/chara/MOD/hanabi/hanabi_head01.unity3d` | **4740769 B**（SHA256 `25EA110E…F24F03C`） |
+| `abdata/chara/MOD/hanabi/hanabi_head01.unity3d` | **4758077 B**（SHA256 `E5F4E856…DA93DCD`） |
 | `abdata/chara/MOD/hanabi/hanabi_eye.unity3d` | 33799 B |
 | `abdata/chara/MOD/hanabi/hanabi_face_tx.unity3d` | 151912 B |
 | `abdata/list/characustom/000_845050_hanabi_head01.unity3d` | 1477 B |
+| `preview/`（7 张桥接实拍裁图） | 共 2643130 B（清单见「验收」表） |
 
-数据与脚本（可复现）：`tools/head_merge/`（最终脚本归档：`write_head_mesh.py`/`verify_head_mesh.py` 位移写回 + 44 断言、`s6_patch.py` 投影库、`s25_fix.py`/`s26_write.py`/`s27_verify.py` 后脑缝合、`s28_build.py`/`s29_write.py`/`s30_verify.py` 头颈对齐 + 38 断言），方法/参数/结论摘要见该目录的 `README.md`。
+数据与脚本（可复现）：`tools/face/`（`meshio.py` 网格读写 + 按问题分步的 `step*.py`，见该目录 `README.md`）；
+合头/颈对齐归档在 `tools/head_merge/`（`s25_fix.py`/`s26_write.py`/`s27_verify.py` 后脑缝合、`s28_build.py`/`s29_write.py`/`s30_verify.py` 头颈对齐）。
 过程产物（`out/scratch/**`、各轮桥接渲染目录）已清理，硬数据已收录 `docs/parts/26C` 与本文件。
