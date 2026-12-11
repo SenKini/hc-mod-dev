@@ -59,6 +59,17 @@ public class HeadBridgePlugin : BasePlugin
             }
         }
         catch { }
+        // fall back to a short-name scan: interop assemblies do not always keep the game's namespace
+        try
+        {
+            foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                Type[] ts;
+                try { ts = asm.GetTypes(); } catch { continue; }
+                foreach (var x in ts) if (x != null && x.Name == fullName) return x;
+            }
+        }
+        catch { }
         return null;
     }
 
@@ -90,8 +101,120 @@ public class HeadBridgePlugin : BasePlugin
             var fbsUpd = fbsT?.GetMethod("OnLateUpdate", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
             if (fbsUpd != null) { h.Patch(fbsUpd, null, new HarmonyMethod(typeof(HeadBridgePlugin).GetMethod(nameof(PostFbs)))); Append("patched FaceBlendShape.OnLateUpdate"); }
             else Append("ERR no FaceBlendShape.OnLateUpdate");
+            PatchShapeInit(h);
         }
         catch (Exception e) { Append("patch fail " + e.Message); }
+    }
+
+    // Instrument the shape pipeline so "the item's table is ignored" stops being a guess: every call
+    // the game itself makes to InitShapeFace / InitShapeInfo / LoadCategoryInfoList is logged with
+    // its real arguments, and exceptions are logged instead of swallowed.
+    static void PatchShapeInit(HarmonyLib.Harmony h)
+    {
+        var hfT = FindType("Character.HumanFace");
+        var m1 = hfT?.GetMethod("InitShapeFace", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        if (m1 != null) TryPatch(h, "HumanFace.InitShapeFace", m1,
+            new HarmonyMethod(typeof(HeadBridgePlugin).GetMethod(nameof(PreInitShapeFace))), null,
+            new HarmonyMethod(typeof(HeadBridgePlugin).GetMethod(nameof(PostEx))));
+        else Append("ERR no HumanFace.InitShapeFace");
+
+        var sbT = FindType("ShapeBodyInfoFemale");
+        var m2 = sbT?.GetMethod("InitShapeInfo", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        if (m2 != null) TryPatch(h, "ShapeBodyInfoFemale.InitShapeInfo", m2,
+            new HarmonyMethod(typeof(HeadBridgePlugin).GetMethod(nameof(PreInitShapeInfo))), null,
+            new HarmonyMethod(typeof(HeadBridgePlugin).GetMethod(nameof(PostEx))));
+        else Append("ERR no ShapeBodyInfoFemale.InitShapeInfo");
+
+        // LoadAsset(string,string,Type,string) is the single choke point for every asset the game reads.
+        // Its args are plain strings, so the patch is safe (the generic byref overload above is not);
+        // logging is filtered to shape tables so the volume stays tiny.
+        var abT = FindType("ILLGames.AssetBundleManager") ?? FindType("AssetBundleManager");
+        MethodInfo m4 = null;
+        if (abT != null)
+        {
+            foreach (var m in abT.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic))
+            {
+                if (m.Name != "LoadAsset") continue;
+                var ps = m.GetParameters();
+                if (ps.Length == 4 && ps[0].ParameterType == typeof(string) && ps[1].ParameterType == typeof(string)) { m4 = m; break; }
+            }
+        }
+        if (m4 != null) TryPatch(h, "AssetBundleManager.LoadAsset", m4,
+            new HarmonyMethod(typeof(HeadBridgePlugin).GetMethod(nameof(PreLoadAsset))), null, null);
+        else Append("ERR no AssetBundleManager.LoadAsset (type=" + (abT == null ? "null" : abT.FullName) + ")");
+    }
+
+    public static void PreLoadAsset(string assetBundleName, string assetName, object type, string manifest)
+    {
+        try
+        {
+            string a = assetName ?? "";
+            if (a.IndexOf("ShapeHead", StringComparison.OrdinalIgnoreCase) < 0) return;
+            Append("LoadAsset bundle=" + assetBundleName + " asset=" + a + " type=" + (type == null ? "null" : type.ToString()) + " manifest=" + manifest);
+        }
+        catch { }
+    }
+
+    // One failed patch must not hide the others: each is attempted on its own.
+    static void TryPatch(HarmonyLib.Harmony h, string label, MethodBase target,
+                         HarmonyMethod pre, HarmonyMethod post, HarmonyMethod final)
+    {
+        try
+        {
+            h.Patch(target, pre, post, final);
+            Append("patched " + label + " " + Sig(target));
+        }
+        catch (Exception e) { Append("patch FAIL " + label + ": " + e.GetType().Name + " " + e.Message); }
+    }
+
+    static string Sig(MethodBase m)
+    {
+        var ps = m.GetParameters();
+        var l = new List<string>();
+        foreach (var p in ps) l.Add(p.ParameterType.Name + " " + p.Name);
+        return "(" + string.Join(", ", l.ToArray()) + ")";
+    }
+
+    static string Tup(object v)
+    {
+        try { return v == null ? "null" : v.ToString(); } catch { return "?"; }
+    }
+
+    public static void PreInitShapeFace(string bundle, string asset, object trfBone, byte sex)
+    {
+        Append("ShpCall InitShapeFace bundle=" + bundle + " asset=" + asset + " sex=" + sex);
+    }
+
+    public static void PreInitShapeInfo(object animKey, object category, object trfObj, int sex)
+    {
+        Append("ShpCall InitShapeInfo animKey=" + Tup(animKey) + " category=" + Tup(category) + " sex=" + sex);
+    }
+
+    public static void PreLoadCategory(object[] __args)
+    {
+        try
+        {
+            string b = __args.Length > 1 ? ("" + __args[1]) : "?";
+            string a = __args.Length > 2 ? ("" + __args[2]) : "?";
+            string t = "?";
+            if (__args.Length > 3 && __args[3] != null)
+            {
+                var c = __args[3] as System.Collections.ICollection;
+                t = (c != null ? c.Count.ToString() : __args[3].GetType().Name);
+            }
+            Append("ShpCall LoadCategoryInfoList bundle=" + b + " asset=" + a + " table=" + t);
+        }
+        catch (Exception e) { Append("ShpCall LoadCategoryInfoList logfail " + e.Message); }
+    }
+
+    public static void PostLoadCategory(object __result)
+    {
+        Append("ShpRet LoadCategoryInfoList -> " + (__result == null ? "null" : __result.ToString()));
+    }
+
+    public static void PostEx(Exception __exception)
+    {
+        if (__exception != null) Append("ShpERR " + __exception.GetType().Name + ": " + __exception.Message);
     }
 
     // The bridge must not change a normal launch in any way. Only an explicit opt-in (a command line
@@ -216,7 +339,19 @@ public class HeadBridgePlugin : BasePlugin
         public int faceBlackMask;                 // scope from a Tag: prefix on faceTexBlack (0 = unset)
 
         public int reloadHead;                    // 1 = reload AFTER the makeup writes (v29 order)
+        public string skinSave;                   // "name.png" -> dump the face skin RenderTexture
         public int reloadFirst;                   // 1 = reload BEFORE the makeup writes (v30 order)
+        public string shapeSet;                   // "i=v;i=v" -> HumanFace.SetShapeFaceValue(i, v)
+        public int shapeDump;                     // 1 = write shape values + cf_O_face bone TRS to a file
+        public int shapeProbe;                    // 1 = walk all 51 sliders x 5 values, dump bone TRS table
+        public string shapeFile;                  // optional dump file name (default shape_<outName>.txt)
+        public string shapeInit;                  // "bundle|asset" -> HumanFace.InitShapeFace(bundle, asset, headBone, 0)
+        public int shapeInitReset;                // 1 = clear HumanFace.sibFace first (InitShapeFace is guarded)
+        public int humanReload;                   // 1 = Human.Reload() after the head switch (rebuild whole human)
+    public int faceRefl;                     // 1 = reflect-dump HumanFace / fileFace / infoHead (incl. dictionaries)
+    public string createCharaId;             // "headId" -> set fileFace.headId then re-run the game's own char build
+    public string probeStr;                  // "bundle|asset;bundle|asset" -> ListInfoBase.IsSuccess + sibFace state
+    public int typeScan;                     // 1 = list every loaded type whose name looks like shape/list/assetbundle
         public int skinAlpha = -1;                // -1 keep, 0/1 = alpha to force on the two Alpha8 face masks
         public int[] skinAlphaRect;               // null = whole texture, else x0,y0,x1,y1 in pixels
         public int skinAlphaShot;                 // 1 = repeat the write right before the shot
@@ -311,6 +446,7 @@ public class HeadBridgePlugin : BasePlugin
                 ApplyExpr(hc, cur);
                 ApplyReloadFirst(hc, cur);
                 ApplyMakeup(hc, cur);
+                ApplyShape(hc, cur);
                 ApplyReloadHead(hc, cur);
                 RebuildFace(hc, cur);
                 ApplyMatTint(hc, cur);
@@ -339,6 +475,7 @@ public class HeadBridgePlugin : BasePlugin
                 LogSkinInit(hc, cur, "shot");
                 LogFaceDiag(hc);
                 LogHold(hc, cur);
+                if (cur.shapeDump == 1) DumpShape(hc, cur);
                 LogMatDiag(hc, cur);
                 LogFaceSlots(hc);
                 if (cur.eyeDump == 1) EyeDump(hc, cur);
@@ -346,6 +483,7 @@ public class HeadBridgePlugin : BasePlugin
                 LogAllTex(hc);
                 LogSkinRegions(hc, cur);
                 LogBakeTex(hc);
+                if (!string.IsNullOrEmpty(cur.skinSave)) SaveSkinRt(hc, cur.skinSave);
                 LogMpb(hc);
                 if (!string.IsNullOrEmpty(cur.pose)) ApplyPose(hc, cur);   // re-sample: idle animation may overwrite bones
                 if (!string.IsNullOrEmpty(cur.expr) || !string.IsNullOrEmpty(cur.exprSet)) ApplyExpr(hc, cur);  // face weights are re-driven every frame
@@ -420,8 +558,227 @@ public class HeadBridgePlugin : BasePlugin
             curHead = head;
             var ih = hc.Human.face.infoHead;
             Append("head=" + head + " id=" + id + " infoHead=" + (ih != null ? ih.Name : "null"));
+            DumpInfoHead(ih);
         }
         catch (Exception e) { Append("ApplyHead " + e.Message); }
+    }
+
+    // The head list row (bo_head) is a ListInfo record; its Bundle/Asset pair is what the game hands
+    // to HumanFace.InitShapeFace. Dump every readable member so the shape-table lookup is observable.
+    // Resolution vs application: ListInfoBase.IsSuccess(bundle, asset) is the game's own "can this
+    // pair be loaded" test. Combined with the live sibFace state it separates "asset not found" from
+    // "loaded but the pose is never recomputed".
+    static void ProbeAssets(Human hu, string spec)
+    {
+        try
+        {
+            var lt = FindType("Character.ListInfoBase");
+            var m = lt?.GetMethod("IsSuccess", new[] { typeof(string), typeof(string) });
+            foreach (var pair in spec.Split(';'))
+            {
+                if (pair.Trim().Length == 0) continue;
+                var kv = pair.Split('|');
+                string b = kv[0], an = kv.Length > 1 ? kv[1] : "";
+                string r;
+                if (m == null) r = "no IsSuccess";
+                else { try { r = m.Invoke(null, new object[] { b, an }).ToString(); } catch (Exception e) { r = "threw " + e.Message + Inn(e); } }
+                Append("probeAsset IsSuccess(" + b + ", " + an + ") = " + r);
+            }
+            var sib = hu.face.sibFace;
+            if (sib == null) { Append("probeAsset sibFace=null"); return; }
+            Append("probeAsset sibFace type=" + sib.GetType().Name + " sex=" + sib.sex + " initEnd=" + sib.InitEnd);
+            int kc = -1; try { kc = sib.GetKeyCount(); } catch (Exception e) { Append("  GetKeyCount threw " + e.Message); }
+            int ns = -1, nd = -1;
+            Append("probeAsset sibFace keys=" + kc + " dictSrc=" + ns + " dictDst=" + nd + " typeBone=" + sib.typeBone);
+        }
+        catch (Exception e) { Append("probeAsset FAIL " + e.Message + Inn(e)); }
+    }
+
+    // The game builds a Human once, from the char file (fileFace.headId included). Head switching at
+    // runtime swaps the prefab but the shape table we saw is never re-read; this re-runs the game's own
+    // build so the shape can be initialised for THIS head id.
+    static void RebuildChara(HumanCustom hc, Human hu, string headId)
+    {
+        try
+        {
+            int id;
+            int.TryParse(headId, NumberStyles.Integer, CultureInfo.InvariantCulture, out id);
+            hu.fileFace.headId = id;
+            Append("createChara: fileFace.headId=" + hu.fileFace.headId + " headInfo=" + (hu.face.infoHead != null ? hu.face.infoHead.Name : "null"));
+            var names = new[] { "LoadChara", "InitChara", "CreateChara", "LoadCharaFbxData", "ResetChara", "ChangeChara" };
+            foreach (var nm in names)
+            {
+                MethodInfo mi = null;
+                foreach (var m in hc.GetType().GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+                    if (m.Name == nm && m.GetParameters().Length == 0) { mi = m; break; }
+                if (mi == null) continue;
+                object r = null;
+                try { r = mi.Invoke(hc, null); }
+                catch (Exception e) { Append("createChara: " + nm + " threw " + e.Message + Inn(e)); continue; }
+                Append("createChara: called " + nm + " -> " + (r == null ? "null" : r.GetType().Name));
+            }
+        }
+        catch (Exception e) { Append("createChara FAIL " + e.Message + Inn(e)); }
+    }
+
+    // Dump the real (IL2CPP-interop) signatures of the shape / list / assetbundle types so the plugin
+    // stops guessing at parameter lists. One file per scan: type_scan.txt
+    static void TypeScan(Human hu)
+    {
+        var sb = new System.Text.StringBuilder();
+        string[] wants = { "ShapeHead", "ShapeInfo", "ShapeBody", "ListInfoBase", "AssetBundleManager", "ShapeBase", "HumanFace", "KeyType", "CmpFace" };
+        foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+        {
+            Type[] ts;
+            try { ts = asm.GetTypes(); } catch { continue; }
+            foreach (var t in ts)
+            {
+                bool hit = false;
+                foreach (var w in wants) if (t.Name.IndexOf(w, StringComparison.OrdinalIgnoreCase) >= 0) { hit = true; break; }
+                if (!hit) continue;
+                sb.AppendLine("== " + t.FullName + "  [" + asm.GetName().Name + "]");
+                try
+                {
+                    if (t.IsEnum)
+                    {
+                        foreach (var nm in Enum.GetNames(t))
+                            sb.AppendLine("   enum " + Convert.ToInt64(Enum.Parse(t, nm)) + " = " + nm);
+                        continue;
+                    }
+                }
+                catch { }
+                try
+                {
+                    foreach (var m in t.GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+                    {
+                        var ps = m.GetParameters();
+                        var pl = new List<string>();
+                        foreach (var p in ps) pl.Add(p.ParameterType.Name + " " + p.Name);
+                        sb.AppendLine("   " + (m.IsStatic ? "static " : "") + m.ReturnType.Name + " " + m.Name + "(" + string.Join(", ", pl.ToArray()) + ")");
+                    }
+                    foreach (var p in t.GetProperties(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+                        sb.AppendLine("   prop " + p.PropertyType.Name + " " + p.Name);
+                    foreach (var f in t.GetFields(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+                        sb.AppendLine("   field " + f.FieldType.Name + " " + f.Name);
+                }
+                catch (Exception e) { sb.AppendLine("   <FAIL " + e.Message + ">"); }
+            }
+        }
+        try
+        {
+            File.WriteAllText(Path.Combine(OutDir, "type_scan.txt"), sb.ToString());
+            Append("typeScan -> type_scan.txt chars=" + sb.Length);
+        }
+        catch (Exception e) { Append("typeScan write FAIL " + e.Message); }
+    }
+
+    static void DumpFaceFields(Human hu, Cmd c)    {
+        var sb = new System.Text.StringBuilder();
+        try
+        {
+            DumpObj(sb, hu.face, "face", 3, 64);
+            DumpObj(sb, hu.fileFace, "fileFace", 2, 64);
+            DumpObj(sb, hu.face.infoHead, "infoHead", 3, 64);
+            DumpObj(sb, hu.face.objHeadBone, "objHeadBone", 1, 4);
+        }
+        catch (Exception e) { sb.AppendLine("FAIL " + e); }
+        // the head row's actual columns: ListInfoBase.table is Dictionary<KeyType,string>
+        try
+        {
+            var lb = hu.face.infoHead;
+            var tbl = lb != null ? lb.table : null;
+            if (tbl == null) sb.AppendLine("infoHead.table = null");
+            else
+            {
+                sb.AppendLine("infoHead.table count=" + tbl.Count);
+                foreach (var kv in tbl)
+                    sb.AppendLine("  table[" + kv.Key + "] = " + kv.Value);
+            }
+        }
+        catch (Exception e) { sb.AppendLine("table FAIL " + e); }
+        try
+        {
+            string fn = "face_" + (!string.IsNullOrEmpty(c.shapeFile) ? c.shapeFile : "dump.txt");
+            File.WriteAllText(Path.Combine(OutDir, fn), sb.ToString());
+            Append("faceDump -> " + fn + " chars=" + sb.Length);
+        }
+        catch (Exception e) { Append("faceDump write FAIL " + e.Message); }
+    }
+
+    // Generic reflection dump: scalars inline, collections as [a, b, ...], nested objects one level in.
+    static void DumpObj(System.Text.StringBuilder sb, object o, string label, int depth, int max)
+    {
+        if (o == null) { sb.AppendLine(label + " = null"); return; }
+        var t = o.GetType();
+        sb.AppendLine(label + " : " + t.FullName);
+        if (depth <= 0) return;
+        for (var q = t; q != null && q != typeof(object); q = q.BaseType)
+        {
+            FieldInfo[] fs;
+            try { fs = q.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly); }
+            catch { continue; }
+            foreach (var fi in fs)
+            {
+                object v = null;
+                try { v = fi.GetValue(o); } catch { continue; }
+                string key = "  ." + fi.Name + " : " + fi.FieldType.Name;
+                if (v == null) { sb.AppendLine(key + " = null"); continue; }
+                if (v is string || v is int || v is float || v is bool || v is double || v is byte || v is short || v is long || v is Enum)
+                { sb.AppendLine(key + " = " + v); continue; }
+                var idict = v as System.Collections.IDictionary;
+                if (idict != null)
+                {
+                    sb.AppendLine(key + " count=" + idict.Count);
+                    int k = 0;
+                    foreach (System.Collections.DictionaryEntry e in idict)
+                    {
+                        if (k++ >= max) { sb.AppendLine("    ..."); break; }
+                        sb.AppendLine("    [" + e.Key + "] = " + (e.Value == null ? "null" : e.Value.ToString()));
+                    }
+                    continue;
+                }
+                if (v is Array)
+                {
+                    var items = new List<string>();
+                    int k = 0;
+                    foreach (var it in (Array)v)
+                    {
+                        if (k++ >= max) { items.Add("..."); break; }
+                        items.Add(it == null ? "null" : it.ToString());
+                    }
+                    sb.AppendLine(key + " len=" + ((Array)v).Length + " = [" + string.Join(", ", items.ToArray()) + "]");
+                    continue;
+                }
+                sb.AppendLine(key + " = " + v.GetType().Name);
+                if (depth > 1) DumpObj(sb, v, "   " + label + "." + fi.Name, depth - 1, max);
+            }
+        }
+    }
+
+    static void DumpInfoHead(object ih)
+    {
+        if (ih == null) { Append("infoHead null"); return; }
+        try
+        {
+            var t = ih.GetType();
+            AppendD("infoHead type " + t.FullName);
+            for (var q = t; q != null && q != typeof(object); q = q.BaseType)
+                foreach (var p in q.GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+                {
+                    if (p.GetIndexParameters().Length > 0) continue;
+                    object v = null; try { v = p.GetValue(ih); } catch { continue; }
+                    var s = v as string;
+                    if (s != null || v is int || v is float || v is bool)
+                        AppendD("  ." + p.Name + " = " + (s ?? v.ToString()));
+                }
+            foreach (var fi in t.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+            {
+                object v = null; try { v = fi.GetValue(ih); } catch { continue; }
+                if (v is string || v is int || v is float || v is bool)
+                    AppendD("  #" + fi.Name + " = " + v);
+            }
+        }
+        catch (Exception e) { Append("DumpInfoHead " + e.Message); }
     }
 
     // Head box anchored at the head bone (cf_J_Head / objHeadBone) world position.
@@ -547,6 +904,17 @@ public class HeadBridgePlugin : BasePlugin
         c.faceDumpScope = null;
         c.eyeColScope = null;
         c.skinDump = 0;
+        c.shapeSet = null;
+        c.shapeDump = 0;
+        c.shapeProbe = 0;
+        c.shapeFile = null;
+        c.shapeInit = null;
+        c.shapeInitReset = 0;
+        c.humanReload = 0;
+        c.faceRefl = 0;
+        c.createCharaId = null;
+        c.probeStr = null;
+        c.typeScan = 0;
     }
 
     static Cmd ParseObj(string body)
@@ -708,7 +1076,19 @@ public class HeadBridgePlugin : BasePlugin
                 case "matFloats": c.matFloats = Unquote(v); ParseMatFloatSets(c, c.matFloats); break;
                 case "faceTexBlack": c.faceTexBlack = ScopedInt("faceTexBlack", v, ref c.faceBlackMask); break;
                 case "reloadHead": c.reloadHead = OptI(v) ?? 0; break;
+                case "skinSave": c.skinSave = Unquote(v); break;
                 case "reloadFirst": c.reloadFirst = OptI(v) ?? 0; break;
+                case "shapeSet": c.shapeSet = Unquote(v); break;
+                case "shapeDump": c.shapeDump = OptI(v) ?? 1; break;
+                case "shapeProbe": c.shapeProbe = OptI(v) ?? 1; break;
+                case "shapeInit": c.shapeInit = Unquote(v); break;
+                case "shapeInitReset": c.shapeInitReset = OptI(v) ?? 1; break;
+                case "humanReload": c.humanReload = OptI(v) ?? 1; break;
+            case "faceRefl": c.faceRefl = OptI(v) ?? 1; break;
+            case "typeScan": c.typeScan = OptI(v) ?? 1; break;
+            case "createChara": c.createCharaId = Unquote(v) ?? "0"; break;
+            case "probeStr": c.probeStr = Unquote(v); break;
+                case "shapeFile": c.shapeFile = (Unquote(v) ?? "").Trim(); if (c.shapeFile.Length == 0) c.shapeFile = null; break;
                 case "skinAlpha": ParseSkinAlpha(c, v); break;
                 case "skinAlphaShot": c.skinAlphaShot = OptI(v) ?? 0; break;
                 case "skinRGB": ParseSkinRgb(c, v); break;
@@ -1538,6 +1918,32 @@ public class HeadBridgePlugin : BasePlugin
         TexSummary(t, tag, slot);
     }
 
+    // write the composed face skin RenderTexture to a png: this is the only authoritative view of what
+    // the face albedo actually contains (the item's cf_face_00_t is not bound to any live slot)
+    static void SaveSkinRt(HumanCustom hc, string fname)
+    {
+        try
+        {
+            var hu = hc.Human;
+            if (hu == null || hu.face == null) { Append("skinsave no face"); return; }
+            Material m = FaceMat0(hu.face);
+            if (m == null) { Append("skinsave no rendFace material[0]"); return; }
+            Texture tex = null;
+            try { tex = m.GetTexture("_Create_jm_main_skin_head"); } catch { }
+            if (tex == null) { Append("skinsave no texture"); return; }
+            RenderTexture rt = null;
+            try { rt = tex.TryCast<RenderTexture>(); } catch { }
+            if (rt == null) { Append("skinsave not a RenderTexture: " + TexTypeName(tex)); return; }
+            string err, how;
+            Texture2D cpu = RtRead(rt, out err, out how);
+            if (cpu == null) { Append("skinsave read FAIL " + err); return; }
+            byte[] png = cpu.EncodeToPNG();
+            File.WriteAllBytes(Path.Combine(OutDir, fname), png);
+            Append("skinsave wrote " + fname + " " + cpu.width + "x" + cpu.height + " " + png.Length + "B how=" + how);
+        }
+        catch (Exception e) { Append("skinsave FAIL " + e.Message); }
+    }
+
     static void BakeAllSlots(Renderer r, string tag)
     {
         Material m = MatOf(r, tag, "bake");
@@ -2277,6 +2683,306 @@ public class HeadBridgePlugin : BasePlugin
     }
 
     // reloadHead: rebuild AFTER our writes, which throws those writes away (v29 finding)
+    // ---- face shape sliders (HumanFace.SetShapeFaceValue / ShapeHeadInfoFemale) ---------------
+    // The real API is HumanFace.SetShapeFaceValue(i, v) + UpdateShapeFace(); fileFace.shapeValueFace
+    // is only the serialized copy. The offline fit therefore learns the mapping empirically: one
+    // shapeProbe shot walks every index over its value range and writes the resulting bone TRS.
+    static object CallM(object o, string m, params object[] a)    {
+        if (o == null) { Append("shape: " + m + " no target"); return null; }
+        try
+        {
+            var flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            var t = o.GetType();
+            MethodInfo mi = null;
+            if (a == null || a.Length == 0)
+                foreach (var c in t.GetMethods(flags))
+                    if (c.Name == m && c.GetParameters().Length == 0) { mi = c; break; }
+            if (mi == null) mi = t.GetMethod(m, flags);
+            if (mi == null) { Append("shape: no " + m + " on " + t.Name); return null; }
+            return mi.Invoke(o, a);
+        }
+        catch (Exception e) { Append("shape: " + m + " FAIL " + e.Message + Inn(e)); return null; }
+    }
+
+    // Reflection/IL2CPP wrappers hide the interesting exception one level down.
+    static string Inn(Exception e)
+    {
+        var sb = new System.Text.StringBuilder();
+        var x = e;
+        int d = 0;
+        while (x != null && d++ < 6)
+        {
+            sb.Append(" <- ").Append(x.GetType().Name).Append(": ").Append(x.Message);
+            x = x.InnerException;
+        }
+        return sb.ToString();
+    }
+
+    static bool TryNull(object o, string name)
+    {
+        if (o == null) return false;
+        try
+        {
+            var t = o.GetType();
+            var p = t.GetProperty(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            if (p != null && p.CanWrite) { p.SetValue(o, null); return true; }
+            var fi = t.GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            if (fi != null) { fi.SetValue(o, null); return true; }
+        }
+        catch (Exception e) { Append("TryNull " + name + " " + e.Message); }
+        return false;
+    }
+
+    static object GetMemberVal(object o, string name)
+    {
+        if (o == null) return null;
+        var t = o.GetType();
+        var p = t.GetProperty(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        if (p != null) return p.GetValue(o);
+        var fi = t.GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        return fi != null ? fi.GetValue(o) : null;
+    }
+
+    static bool SetShape(HumanFace face, int i, float v)
+    {
+        var r = CallM(face, "SetShapeFaceValue", i, v);
+        return !(r is bool) || (bool)r;
+    }
+
+    static float GetShape(HumanFace face, int i)
+    {
+        var r = CallM(face, "GetShapeFaceValue", i, true);
+        try { return r == null ? float.NaN : Convert.ToSingle(r, CultureInfo.InvariantCulture); } catch { return float.NaN; }
+    }
+
+    // 51 sliders in the game's file (ChaFileDefine), value domain 0..1 with 0.5 neutral in most builds
+    const int ShapeCount = 51;
+
+    static float[] ReadOrigShape(HumanFace face)
+    {
+        var o = new float[ShapeCount];
+        for (int i = 0; i < ShapeCount; i++) o[i] = GetShape(face, i);
+        return o;
+    }
+
+    static string F4(float v) { return float.IsNaN(v) ? "nan" : v.ToString("0.#####", CultureInfo.InvariantCulture); }
+
+    static void ApplyShape(HumanCustom hc, Cmd c)
+    {
+        if (string.IsNullOrEmpty(c.shapeSet) && c.shapeDump == 0 && c.shapeProbe == 0 && string.IsNullOrEmpty(c.shapeInit)
+            && c.faceRefl == 0 && c.typeScan == 0) return;
+        try
+        {
+            var hu = hc.Human;
+            if (hu == null) { Append("shape no Human"); return; }
+            var face = hu.face;
+            if (face == null) { Append("shape no HumanFace"); return; }
+            if (c.typeScan == 1) TypeScan(hu);
+            if (!string.IsNullOrEmpty(c.probeStr)) ProbeAssets(hu, c.probeStr);
+            if (!string.IsNullOrEmpty(c.createCharaId)) RebuildChara(hc, hu, c.createCharaId);
+            if (c.faceRefl == 1) DumpFaceFields(hu, c);
+            if (c.humanReload == 1)
+            {
+                Append("reload: Human.Reload() headId=" + hu.fileFace.headId);
+                try { CallM(hu, "Reload"); Append("reload: done, same face obj=" + ReferenceEquals(hu.face, face)); }
+                catch (Exception e) { Append("reload FAIL " + e.Message); }
+                face = hu.face;
+            }
+            if (!string.IsNullOrEmpty(c.shapeInit))
+            {
+                var parts = c.shapeInit.Split('|');
+                var trf = face.objHeadBone != null ? face.objHeadBone.transform : null;
+                if (c.shapeInitReset == 1)
+                {
+                    bool ok1 = TryNull(face, "_sibFace_k__BackingField") | TryNull(face, "_sibFace") | TryNull(face, "sibFace");
+                    bool ok2 = TryNull(hu, "_sibFace_k__BackingField") | TryNull(hu, "_sibFace");
+                    Append("shapeInit: cleared sibFace face=" + ok1 + " human=" + ok2);
+                }
+                if (c.shapeInitReset == 2)
+                {
+                    // InitShapeFace on a null sibFace throws NRE, so it never creates one; it only
+                    // ever re-inits the object made at char creation. That is the whole lock.
+                    var sib = face.sibFace;
+                    if (sib == null) Append("shapeInit: sibFace null, cannot clear InitEnd");
+                    else
+                    {
+                        Append("shapeInit: sibFace " + sib.GetType().Name + " InitEnd before=" + sib.InitEnd);
+                        try { sib.InitEnd = false; Append("shapeInit: InitEnd now=" + sib.InitEnd); }
+                        catch (Exception e) { Append("shapeInit: InitEnd write FAIL " + e.Message); }
+                    }
+                }
+                if (c.shapeInitReset == 3)
+                {
+                    // Drop the one-shot guard and the by-name caches, then reload the table by hand.
+                    var sib = face.sibFace;
+                    if (sib == null) Append("shapeInit: sibFace null");
+                    else
+                    {
+                        Append("shapeInit: before InitEnd=" + sib.InitEnd + " keys=" + sib.GetKeyCount());
+                        try { sib.InitEnd = false; Append("shapeInit: InitEnd := " + sib.InitEnd); }
+                        catch (Exception e) { Append("shapeInit: InitEnd FAIL " + e.Message); }
+                        foreach (var pn in new[] { "shapeCache", "animCache" })
+                        {
+                            try
+                            {
+                                var pi = sib.GetType().GetProperty(pn);
+                                var d = pi == null ? null : pi.GetValue(sib);
+                                if (d == null) { Append("shapeInit: " + pn + " null"); continue; }
+                                var clr = d.GetType().GetMethod("Clear");
+                                if (clr == null) { Append("shapeInit: " + pn + " no Clear"); continue; }
+                                clr.Invoke(d, null);
+                                Append("shapeInit: " + pn + ".Clear() ok");
+                            }
+                            catch (Exception e) { Append("shapeInit: " + pn + " clear FAIL " + e.Message); }
+                        }
+                    }
+                }
+                var res = CallM(face, "InitShapeFace", parts[0], parts.Length > 1 ? parts[1] : parts[0], trf, (byte)1);
+                Append("shapeInit " + c.shapeInit + " sex=1 ok=" + (res == null ? "null" : res.ToString()));
+                var sib2 = face.sibFace;
+                if (sib2 != null) Append("shapeInit: after sibFace " + sib2.GetType().Name + " InitEnd=" + sib2.InitEnd + " keys=" + sib2.GetKeyCount() + " sex=" + sib2.sex);
+                CallM(face, "UpdateShapeFaceValueFromCustomInfo");
+                try { CallM(face, "UpdateShapeFace"); Append("shapeInit: UpdateShapeFace ok"); } catch (Exception e) { Append("shapeInit: UpdateShapeFace FAIL " + e.Message + Inn(e)); }
+            }
+            var orig = ReadOrigShape(face);
+            if (!string.IsNullOrEmpty(c.shapeSet))
+            {
+                int n = 0, bad = 0;
+                foreach (var kv in c.shapeSet.Split(';'))
+                {
+                    if (kv.Trim().Length == 0) continue;
+                    var parts = kv.Split('=');
+                    if (parts.Length != 2) { bad++; continue; }
+                    int i; float v;
+                    if (!int.TryParse(parts[0].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out i)) { bad++; continue; }
+                    if (!float.TryParse(parts[1].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out v)) { bad++; continue; }
+                    if (i < 0 || i >= ShapeCount) { bad++; continue; }
+                    if (SetShape(face, i, v)) n++; else bad++;
+                }
+                Append("shape: set " + n + " bad=" + bad + " count=" + ShapeCount);
+            }
+            if (c.shapeProbe == 1) ShapeProbe(face, orig, c);
+            CallM(face, "UpdateShapeFace");
+            var back = ReadOrigShape(face);
+            var s = new System.Text.StringBuilder();
+            for (int i = 0; i < ShapeCount; i++) { if (i > 0) s.Append(','); s.Append(F4(back[i])); }
+            Append("shape: readback " + s);
+        }
+        catch (Exception e) { Append("shape FAIL " + e.Message); }
+    }
+
+    // Walk each slider over 0/0.25/0.5/0.75/1 holding the others at their original values, dump every
+    // cf_O_face bone's local TRS after each UpdateShapeFace. The table format is flat text:
+    //   orig <51 values>
+    //   step <index> <value>
+    //   b <boneIdx> <name> <parent> <px,py,pz> <qx,qy,qz,qw> <sx,sy,sz>
+    static void ShapeProbe(HumanFace face, float[] orig, Cmd c)
+    {
+        var sb = new System.Text.StringBuilder();
+        var hu = human;
+        var smr = hu != null ? AsSMR(hu.face.rendFace) : null;
+        Transform[] bones = smr != null ? smr.bones : null;
+        sb.AppendLine("orig " + string.Join(",", Array.ConvertAll(orig, x => F4(x))));
+        sb.AppendLine("bones " + (bones == null ? -1 : bones.Length));
+        // dump the shape info object's own fields once (min/max/curve holders live there)
+        try
+        {
+            var sib = GetMemberVal(face, "sibFace");
+            if (sib != null)
+            {
+                var st = sib.GetType();
+                sb.AppendLine("sibFace " + st.Name);
+                foreach (var fi in st.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+                {
+                    object v = null; try { v = fi.GetValue(sib); } catch { }
+                    string vs = "?";
+                    try { if (v is Array) vs = "Array[" + ((Array)v).Length + "]"; else if (v != null) vs = v.ToString(); } catch { }
+                    sb.AppendLine("sibF " + fi.Name + " " + fi.FieldType.Name + " " + vs);
+                }
+            }
+        }
+        catch (Exception e) { sb.AppendLine("sibFace dump FAIL " + e.Message); }
+        var vals = new[] { 0f, 0.25f, 0.5f, 0.75f, 1f };
+        for (int i = 0; i < ShapeCount; i++)
+        {
+            for (int k = 0; k < vals.Length; k++)
+            {
+                float v = vals[k];
+                for (int j = 0; j < ShapeCount; j++) SetShape(face, j, j == i ? v : orig[j]);
+                CallM(face, "UpdateShapeFace");
+                sb.AppendLine("step " + i + " " + F4(v));
+                if (bones != null)
+                    for (int b = 0; b < bones.Length; b++)
+                    {
+                        var t = bones[b]; if (t == null) { sb.AppendLine("b " + b + " null"); continue; }
+                        string pnm = "-"; try { if (t.parent != null) pnm = t.parent.name; } catch { }
+                        sb.AppendLine("b " + b + " " + t.name + " " + pnm + " " + V6(t.localPosition) + " " + Q6(t.localRotation) + " " + V6(t.localScale));
+                    }
+            }
+        }
+        // restore
+        for (int j = 0; j < ShapeCount; j++) SetShape(face, j, orig[j]);
+        CallM(face, "UpdateShapeFace");
+        try
+        {
+            string fn = !string.IsNullOrEmpty(c.shapeFile) ? c.shapeFile : "shape_probe.txt";
+            File.WriteAllText(Path.Combine(OutDir, fn), sb.ToString());
+            Append("shapeProbe -> " + fn + " chars=" + sb.Length + " bones=" + (bones == null ? -1 : bones.Length));
+        }
+        catch (Exception e) { Append("shapeProbe write FAIL " + e.Message); }
+    }
+
+    static string V6(Vector3 v) { return v.x.ToString("0.######", CultureInfo.InvariantCulture) + "," + v.y.ToString("0.######", CultureInfo.InvariantCulture) + "," + v.z.ToString("0.######", CultureInfo.InvariantCulture); }
+    static string Q6(Quaternion q) { return q.x.ToString("0.######", CultureInfo.InvariantCulture) + "," + q.y.ToString("0.######", CultureInfo.InvariantCulture) + "," + q.z.ToString("0.######", CultureInfo.InvariantCulture) + "," + q.w.ToString("0.######", CultureInfo.InvariantCulture); }
+
+    // One block per shot: the 51 slider values plus every bone that skins cf_O_face, in local TRS.
+    // Parent name and rest-type fields are included so the offline solver can rebuild world matrices.
+    static void DumpShape(HumanCustom hc, Cmd c)
+    {
+        var sb = new System.Text.StringBuilder();
+        try
+        {
+            var hu = hc.Human;
+            var f = hu != null ? hu.fileFace : null;
+            var face0 = hu != null ? hu.face : null;
+            var arr = face0 != null ? ReadOrigShape(face0) : null;
+            sb.AppendLine("# shot " + c.outName + " head=" + c.head);
+            sb.AppendLine("shape_len " + (arr == null ? -1 : arr.Length));
+            if (arr != null)
+            {
+                var vals = new System.Text.StringBuilder();
+                for (int i = 0; i < arr.Length; i++) { if (i > 0) vals.Append(','); vals.Append(arr[i].ToString("0.######", CultureInfo.InvariantCulture)); }
+                sb.AppendLine("shape_values " + vals);
+            }
+            var face = hu != null ? hu.face : null;
+            var smr = face != null ? AsSMR(face.rendFace) : null;
+            if (smr == null) sb.AppendLine("rendFace SMR null");
+            else
+            {
+                var mesh = smr.sharedMesh;
+                var bones = smr.bones;
+                sb.AppendLine("verts " + (mesh != null ? mesh.vertexCount : -1) + " bones " + (bones != null ? bones.Length : -1));
+                if (bones != null)
+                    for (int i = 0; i < bones.Length; i++)
+                    {
+                        var t = bones[i];
+                        if (t == null) { sb.AppendLine("b " + i + " null"); continue; }
+                        string pnm = "-";
+                        try { if (t.parent != null) pnm = t.parent.name; } catch { }
+                        sb.AppendLine("b " + i + " " + t.name + " " + pnm + " " + V6(t.localPosition) + " " + Q6(t.localRotation) + " " + V6(t.localScale));
+                    }
+            }
+        }
+        catch (Exception e) { sb.AppendLine("DumpShape FAIL " + e); }
+        try
+        {
+            string fn = !string.IsNullOrEmpty(c.shapeFile) ? c.shapeFile : ("shape_" + (c.outName ?? "shot").Replace('/', '_') + ".txt");
+            File.WriteAllText(Path.Combine(OutDir, fn), sb.ToString());
+            Append("shapeDump -> " + fn + " chars=" + sb.Length);
+        }
+        catch (Exception e) { Append("shapeDump write FAIL " + e.Message); }
+    }
+
     static void ApplyReloadHead(HumanCustom hc, Cmd c)
     {
         try
@@ -7421,6 +8127,8 @@ public class HeadBridgePlugin : BasePlugin
         }
         catch (Exception e) { Append("shoot " + e.Message); pending = false; }
     }
+
+    static void AppendD(string s) { Append("diag " + s); }
 
     static void Append(string s)
     {

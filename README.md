@@ -32,7 +32,7 @@ src/           HC_Heelz/ 高跟鞋插件源码（.csproj + 4 个 .cs）
 artifacts/     HCHeadBridge/ 桥接 API（头/脸与整身实拍的入口）：插件源码 + DLL + build.py
                + cmd.sample.json + headbridge-client.py
 out/           运行期过程目录（不入库）；唯一入库的是桥接一轮的驱动脚本 bridge/run_round.py
-tools/         现役工具：顶层 *.py + ab/（打包与写网格核心）+ hcr/（离线内核）+ sock_check/（贴皮件验收）
+tools/         现役工具：顶层 *.py + ab/（打包与写网格核心）+ head_merge/（整头后脑缝合/颈对齐）+ hcr/（离线内核）+ sock_check/（贴皮件验收）
                + data/truth/（桥真值头裁图）+ dotnet-sdk/（.NET SDK，插件构建用）；nuget/ dotnet-home/ temp/ 构建时生成，不入库
 ```
 
@@ -82,10 +82,11 @@ tools/         现役工具：顶层 *.py + ab/（打包与写网格核心）+ h
 
 | 件 | 包内路径 | 列表 ID | 关键读数 | 装机位置 |
 | --- | --- | --- | --- | --- |
-| 头 | `abdata/chara/MOD/hanabi/hanabi_head01.unity3d`（4 716 581 B，md5 `89fa92e1…`） | 845050 | 源重切颈 blend 重打包（V=3322/10 子网格/53 真 blendshape）＋拆雷：权重全 root、镜像 X+反绕、颈位刚性平移、颈底环 r=0.033、AABB 含形状并集；无发三视颈干净落衣领、法兰/短管/下巴红线全消；smile/close 原生 | 捏人 → 头（`[hanabi]` 头） |
-| 眼/脸贴图 | `.../hanabi_eye.unity3d` / `.../hanabi_face_tx.unity3d` | 845070 / 845060 | 源图集直出 | 随头 |
+| 头 | `abdata/chara/MOD/hanabi/hanabi_head01.unity3d`（4 740 769 B，SHA256 `25EA110E…`） | 845050 | 源脸 3157 v + stock 后脑帽 300 v + zipper 带 + 颈孔 16→24 v = **3503 v / 5322 tri**；53 blendshape / 42 骨 / 颈环 `cf_s_Faceneck` 保留；后脑水密无洞、冠顶无鳍；颈环↔身体领口几何接缝 0.0163 mm = stock 原生；头包内材质把 `_Create_jm_main_skin_head` 指到包内源图集 `cf_t_head`；smile/close 原生 | 捏人 → 头（`[hanabi]` 头） |
+| 眼 | `.../hanabi_eye.unity3d` | 845070 | 源虹膜直出（实拍可见） | 随头 |
+| 脸贴图 | `.../hanabi_face_tx.unity3d` | 845060 | 列表行引用的脸/妆面贴图列；**默认材质下不上屏**（脸皮槽是运行时 RT，标记实测），源图集实际走头包内的 `cf_t_head` | 随头 |
 
-验收只认桥接实拍（按 [13-桥接API](docs/preview/13-桥接API.md) §10 跑一轮，出图在 `out/bridge/round<N>/`）对照源同源渲染；预览拼图 `dist/Sparkle_Head/preview/`。做法、机制与经验见 [26-头部：面部与头](docs/parts/26-头部-面部与头.md)。
+验收只认桥接实拍（按 [13-桥接API](docs/preview/13-桥接API.md) §10 跑一轮）对照源同源渲染；**头颈衔接须 bald（`hide=hair` 保留身体颈）无遮挡实拍**，不得用头发/衣领遮盖缺陷。预览拼图 `dist/Sparkle_Head/preview/`。**路线定案（借鉴 KKS）+ 后脑壳缝合 + 头颈对齐 + 经验教训**见 [26C](docs/parts/26C-面部-路线定案与整头合并.md)；整头做法见 [26](docs/parts/26-头部-面部与头.md)；脸型/脸皮通道路由见 [26A](docs/parts/26A-面部-脸型的骨形通道与shape表.md) / [26B](docs/parts/26B-面部-脸皮与妆面通道.md)（通道事实参考）。**未决**：bald 后视头颈材质/法线交界线待修（用户叫停）。
 
 ### HC_Heelz（高跟鞋插件）
 
@@ -99,7 +100,7 @@ tools/         现役工具：顶层 *.py + ab/（打包与写网格核心）+ h
 ## 红线
 
 - **`blender/` 下任何文件不许删除、不许移动、不许覆盖**：它是所有产物的唯一源头。
-- **`assets/`、`dist/` 不得被清理误删**：`dist/` 是交付物（72 个文件，含 `HC_Heelz.zip`），`assets/icon/sparkle_avatar_1306.png` 是各包缩略图的源图。
+- **`assets/`、`dist/` 不得被清理误删**：`dist/` 是交付物（含 `HC_Heelz.zip`），`assets/icon/sparkle_avatar_1306.png` 是各包缩略图的源图。
 - 过程产物（中间包、调试图、对齐结果、门禁产物）一律不入库；源几何与摆位都能由 `blender/` + `tools/` 重新生成。
 
 ## 复验与装机
@@ -210,6 +211,8 @@ $env:DOTNET_CLI_HOME="$PWD\tools\dotnet-home"; $env:NUGET_PACKAGES="$PWD\tools\n
 | [24 足部：鞋与高跟](docs/parts/24-足部-鞋与高跟.md) | `co_shoes` | 25 列与 8 骨模板、反旋落静置版、高跟两态判据、插件依赖、坑表与限制 |
 | [25 头部：头发](docs/parts/25-头部-头发.md) | `bo_hair_f` / `bo_hair_b` | 薄片开口壳 + cloth 直通材质：姿势预处理、定标、摆位读数、模板硬条件、裁包与列表 |
 | [26 头部：面部与头](docs/parts/26-头部-面部与头.md) | 捏人「头」 | 源网格重切颈与拆雷、表情通道、颈与衣领衔接、贴图 / 外貌；验收只认桥接实拍 |
+| [26A 面部：脸型的骨形通道与 shape 表](docs/parts/26A-面部-脸型的骨形通道与shape表.md) | 捏人「头」/ `bo_head` | **脸型=骨形**：`bo_head` 第 7 列 + shape 表格式与语义、改表即改脸（实拍）、通道稀疏 / 同通道抢占 / 逐件表只在建角色时绑定，以及因此的正确交付形态（默认头 + 贴图 + 预设参数） |
+| [26B 面部：脸皮与妆面通道](docs/parts/26B-面部-脸皮与妆面通道.md) | 捏人「头」/ `bo_head` 第 10–14 列 | **脸皮=材质槽 `_Create_jm_main_skin_head`**：默认材质里是运行时 RT、头件贴图列不上屏（标记实测），要上屏必须头件自带材质；图集与网格成对；径向扇图集的传送管线与实测缺陷 |
 | [27 挂点：饰品与配饰](docs/parts/27-挂点-饰品与配饰.md) | `ao_*` 15 列 | 路线判定（挂件 / 贴皮）、配件解剖五问、三段配准、挂点空间与手性、贴图直通、身份五层、借骨蒙皮 |
 | [28 运行时：骨骼补偿插件](docs/parts/28-运行时-骨骼补偿插件.md) | BepInEx 插件 | 参数与骨骼语义、应用时机、按件识别与持久化、三处时序修复、构建与实机检查项 |
 

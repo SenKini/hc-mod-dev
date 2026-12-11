@@ -93,6 +93,9 @@ pos   = target + dist * (cos(pitch)sin(yaw), sin(pitch), cos(pitch)cos(yaw))
 | 键 | 含义 |
 | --- | --- |
 | `probe` | 1 = 在 `HeadBridge_out\facts.txt` 落一份现场事实：每个渲染器的名字/类型/层/初始可见性/材质、脸部各网格的 blendshape 全名、`cf_*` 骨名清单、`HumanCustom`/`Human`/face/姿势相关类型的成员表；同时把 `fbsCtrl`（`ILLGames.Unity.FaceBlendShape`）的成员表和角色上的 Animator 写进 `bridge.log` |
+| `skinSave` | `皮肤 RT 名.png`：把 live 的 RenderTexture 落盘（走 `TryCast<RenderTexture>` + `ReadPixels`）。判“当前脸的 albedo 到底是什么”的第一证据；例：`skinSave: "rt_face.png"` → `HeadBridge_out\rt_face.png`，日志 `skinsave wrote rt_face.png 1024x1024 ... how=readpixels` |
+| `probeStr` | `"bundle|asset;bundle|asset"`：逐条查 `ListInfoBase.IsSuccess` 与 `sibFace` 的 `type/sex/initEnd/keys`，用来判“资产名在容器里能不能 Load 到” |
+| `createChara` | `"<headId>"`：调游戏自己的 `LoadChara` 全量重建 Human（副作用：表情重置为闭眼；dump 目标失效） |
 
 `facts.txt` 是**改代码前先看事实**的入口：骨名、渲染器名、blendshape 名、姿势控制器类型都以它为准，不靠猜。
 
@@ -258,6 +261,7 @@ $py = '<python>'            # 见 common/01
 | 出图还是老样子，`cmd.json` 改了没用 | `bridge.log` 里有没有 `cmd reload N shots`；没有就是 mtime 没变或文件写坏（JSON 里对象不能嵌套） |
 | 改了插件源码但行为一点没变 | 只重编没覆盖或只覆盖了一边：`artifacts/HCHeadBridge/HC_HeadBridge.dll` 与 `<HC>/BepInEx/plugins/HC_HeadBridge.dll` 都要换；日志首行的 `Load ok vNN` 能看出跑的是哪个构建（见 §12） |
 | 插件完全没动作 | 启动参数里有没有 `-hcbridge`；日志首行应是 `Load ok vNN active=True`（NN 为插件源码里写死的当前版本号），否则是 `idle: not a bridge launch` |
+| 新加的命令字段完全无效（日志版本号也不变） | `BepInEx/plugins/` 里是不是有同一插件的第二份 DLL（如 `*.backup.dll`）：BepInEx 会加载旧那份，且不报错。备份要移出 plugins |
 | 游戏一启动就退出，BepInEx 一行日志都没有 | 启动方式：直接 spawn 的子进程带 `tsbx.dll` 注入会崩；改用 `--via-shell`（explorer） |
 | 图里空无一人 | `cullingMask` 被算成 0（可见性把该层全关了）：看日志 `frame ... mask=` |
 | 身体出图叠了多套衣服 | 用成了强制 `enabled=true` 的旧语义；body 模式应回放初始状态，日志 `visibility mode=body` |
