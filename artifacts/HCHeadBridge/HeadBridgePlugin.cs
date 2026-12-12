@@ -11,6 +11,8 @@ using UnityEngine;
 using Character;
 using CharacterCreation;
 
+// v54 bridge: game-MCP — scene control (maker/freeh/title), character cards (new/save/load/edit/info),
+//             free-H entry (hstart), per-command result.json, action-only (shot:0) and keep-camera (frame:0).
 // v52 bridge: head AND body framing from bone anchors + cmd.json command interface.
 // tick reads cmd.json (list of objects); every key is per-shot and nothing leaks between shots.
 // update: subject=head|body (body keeps hair/clothes/accessory, filters NSFW), part+dir camera presets
@@ -26,7 +28,7 @@ using CharacterCreation;
 // inkTex=1 / inkTexBlack=1 rebind the brow+lash mask textures at runtime; bake dump proves which.
 // matFloats="name=value;name=value" writes float props (_BrowWidth, _Ligjht_influence, _AlphaCutoff, _Dither).
 // inkMpb=1 writes the ink into each renderer's MaterialPropertyBlock; 'mpb' lines dump every block.
-[BepInPlugin("senkini.hc.headbridge", "HC HeadBridge", "0.52.0")]
+[BepInPlugin("senkini.hc.headbridge", "HC HeadBridge", "0.54.0")]
 [BepInProcess("HoneyCome.exe")]
 public class HeadBridgePlugin : BasePlugin
 {
@@ -80,7 +82,7 @@ public class HeadBridgePlugin : BasePlugin
         Directory.CreateDirectory(OutDir);
         CmdPath = Path.Combine(OutDir, "cmd.json");
         Active = HasBridgeFlag();
-        Append("Load ok v53 active=" + Active + " cmd=" + CmdPath);
+        Append("Load ok v54 active=" + Active + " cmd=" + CmdPath);
         if (!Active)
         {
             Append("idle: not a bridge launch (need -hcbridge / HCBRIDGE=1 / enable.flag) -> game untouched");
@@ -240,8 +242,9 @@ public class HeadBridgePlugin : BasePlugin
     // FaceBlendShape.OnLateUpdate re-bakes every channel each frame, so a weight written earlier in the
     // frame is gone by render time. The postfix re-applies the sticky expression after it.
     public static void PostFbs() { try { ApplyStickyExpr(); } catch { } }
+    public static void PostGlobal() { try { GlobalTick(); } catch (Exception e) { Append("PostGlobal " + e.Message); } }
 
-    public static void PostSound() { try { EnterMaker(); } catch (Exception e) { Append("PostSound " + e.Message); } }
+    public static void PostSound() { try { EnterMaker(); } catch (Exception e) { Append("PostSound " + e.Message); } try { GlobalTick(); } catch (Exception e) { Append("GlobalTick " + e.Message); } }
     public static void PostHuman(object __instance) { try { Run((HumanCustom)__instance); } catch (Exception e) { Append("PostHuman " + e.Message); } }
 
     static void EnterMaker()
@@ -401,6 +404,18 @@ public class HeadBridgePlugin : BasePlugin
         public List<LashFloat> clothMats = new List<LashFloat>();  // "_Smoothness=0.2;..." on the worn cloth materials
         public List<TexSet> clothTexs = new List<TexSet>();        // "_Normal_map=path.png" on the worn cloth materials
         public int clothTexLinear = -1;                              // -1 auto (normal maps linear), 0 sRGB, 1 linear
+
+        // ---- v54 game-MCP: scene / character-card / free-H control ----
+        public string scene = null;               // maker | freeh | title  -> LoadSceneAsync then continue queue
+        public string hstart = null;              // card path -> start free H with that card (HSceneManager route)
+        public int hmap = 0;                      // map id for hstart
+        public int cardNew;                       // 1 = reset maker to a fresh default character
+        public string cardSave = null;            // file name (female dir) or full path -> HumanData.SaveCharaFile
+        public string cardLoad = null;            // file name or full path -> HumanData.LoadCharaFile + LoadChara
+        public string cardEdit = null;            // "lastname=..;firstname=..;personality=.." on HumanDataParameter
+        public int cardInfo;                      // 1 = put character info into result.json
+        public int shot = 1;                      // 0 = action-only command, no screenshot
+        public int frame = 1;                     // 0 = keep the game's current camera (UI / H scene capture)
     }
 
     class MatF
@@ -419,6 +434,9 @@ public class HeadBridgePlugin : BasePlugin
 
     static int step = -1;
     static float stepAt = -1f;
+    static float extraSettle = 0f;              // extra seconds added to the step-2 settle after a card rebuild
+    static int sceneWait = 0;                   // 1 = a scene transition owns the queue (step 97)
+    static string sceneTarget = null;           // maker | freeh | hscene
     static volatile bool pending = false;
     static Human human;
     static int headLayerMask = -1;
@@ -430,6 +448,7 @@ public class HeadBridgePlugin : BasePlugin
 
     static void Run(HumanCustom hc)
     {
+        if (sceneWait != 0) return;                 // a scene transition owns the queue until arrival
         human = hc.Human;
         if (human == null) return;
         if (step < 0) { step = 0; stepAt = Time.realtimeSinceStartup; Append("seq start"); return; }
@@ -443,13 +462,17 @@ public class HeadBridgePlugin : BasePlugin
                 try { hc.CamCtrl.enabled = false; } catch { }
                 RebuildBoneCache();
                 ApplyVisibility(hc, null);
-                LoadQueue();
+                if (queue == null) LoadQueue();     // re-entry from another scene keeps the live queue
                 if (cur == null && queue != null && queue.Count > 0 && queue[0].probe == 1) WriteFacts(hc, queue[0]);
                 step = 1; stepAt = now; break;
             case 1:
                 if (queue == null || qi >= queue.Count) { Append("ALL DONE"); step = 99; stepAt = now; break; }
                 cur = queue[qi];
+                ClearCmdErrors();
                 if (string.IsNullOrEmpty(cur.expr) && string.IsNullOrEmpty(cur.exprSet)) ClearStickyExpr();
+                if (!string.IsNullOrEmpty(cur.scene)) { if (RequestScene(cur.scene)) { step = 97; stepAt = now; } else { WriteResult(cur); qi++; step = 1; } break; }
+                if (!string.IsNullOrEmpty(cur.hstart)) { if (DoHStart(cur)) { step = 97; stepAt = now; } else { WriteResult(cur); qi++; step = 1; } break; }
+                ApplyCardOps(hc, cur);
                 LogSkinInit(hc, cur, "pre");
                 ApplyHead(hc, cur.head);
                 ApplyCloth(hc, cur);
@@ -485,7 +508,7 @@ public class HeadBridgePlugin : BasePlugin
                 RtRelease();
                 step = 2; stepAt = now; Append("shot[" + qi + "] head=" + cur.head + " view=" + cur.subject + "/" + (cur.part.Length == 0 ? "auto" : cur.part) + "/" + cur.dir + " out=" + cur.outName); break;
             case 2: // settle redraw then frame+capture
-                if (now - stepAt < 3f) return;
+                if (now - stepAt < 3f + extraSettle) return;
                 LogSkinInit(hc, cur, "shot");
                 LogFaceDiag(hc);
                 LogHold(hc, cur);
@@ -501,7 +524,6 @@ public class HeadBridgePlugin : BasePlugin
                 LogMpb(hc);
                 if (!string.IsNullOrEmpty(cur.pose)) ApplyPose(hc, cur);   // re-sample: idle animation may overwrite bones
                 if (!string.IsNullOrEmpty(cur.expr) || !string.IsNullOrEmpty(cur.exprSet)) ApplyExpr(hc, cur);  // face weights are re-driven every frame
-                FrameShot(hc, cur);
                 ApplySkinAlphaShot(hc, cur);
                 if (cur.skinAlphaShot == 1) ApplyEyeCol(hc, cur, "shot");
                 if (cur.skinAlphaShot == 1) ApplyLashProps(hc, cur, "shot");
@@ -511,7 +533,10 @@ public class HeadBridgePlugin : BasePlugin
                 if (cur.faceTexRepaint == 1) FaceTexRepaint(hc, cur);
                 if (cur.faceDump == 1) FaceDump(hc, cur);
                 if (!string.IsNullOrEmpty(cur.pose)) Append("pose: probe@shot " + PoseProbe());
-                Shoot(cur.w, cur.h, cur.outName);
+                if (cur.frame != 0) FrameShot(hc, cur);
+                if (cur.shot != 0) Shoot(cur.w, cur.h, cur.outName); else Append("action-only (no shot)");
+                WriteResult(cur);
+                extraSettle = 0f;
                 RtRelease();
                 qi++; step = 1; stepAt = now; break;
             case 99: // idle: live-reload cmd.json when it changes
@@ -1113,7 +1138,7 @@ public class HeadBridgePlugin : BasePlugin
     {
         try
         {
-            var cam = hc.MainCamera;
+            var cam = hc != null ? hc.MainCamera : (Camera.main != null ? Camera.main : UnityEngine.Object.FindObjectOfType<Camera>());
             if (cam == null) { Append("FrameShot no cam"); return; }
             cam.clearFlags = CameraClearFlags.SolidColor;
             cam.backgroundColor = c.bg;
@@ -1226,6 +1251,16 @@ public class HeadBridgePlugin : BasePlugin
         c.createCharaId = null;
         c.probeStr = null;
         c.typeScan = 0;
+        c.scene = null;
+        c.hstart = null;
+        c.hmap = 0;
+        c.cardNew = 0;
+        c.cardSave = null;
+        c.cardLoad = null;
+        c.cardEdit = null;
+        c.cardInfo = 0;
+        c.shot = 1;
+        c.frame = 1;
     }
 
     static Cmd ParseObj(string body)
@@ -1297,6 +1332,16 @@ public class HeadBridgePlugin : BasePlugin
             {
                 case "head": c.head = Unquote(v); break;
                 case "out": c.outName = Unquote(v); break;
+                case "scene": c.scene = Unquote(v); break;
+                case "hstart": c.hstart = Unquote(v); break;
+                case "hmap": c.hmap = OptI(v) ?? 0; break;
+                case "cardNew": c.cardNew = OptI(v) ?? 1; break;
+                case "cardSave": c.cardSave = Unquote(v); break;
+                case "cardLoad": c.cardLoad = Unquote(v); break;
+                case "cardEdit": c.cardEdit = Unquote(v); break;
+                case "cardInfo": c.cardInfo = OptI(v) ?? 1; break;
+                case "shot": c.shot = OptI(v) ?? 1; break;
+                case "frame": c.frame = OptI(v) ?? 1; break;
                 case "preset": ApplyPreset(c, Unquote(v)); break;
                 case "yaw": c.yaw = F(v); c.yawSet = true; break;
                 case "pitch": c.pitch = F(v); c.pitchSet = true; break;
@@ -6756,7 +6801,7 @@ public class HeadBridgePlugin : BasePlugin
         else
         {
             Append("frame: bone '" + pd.bone + "' not found, using fallback anchor");
-            try { if (hc.Human != null) basePos = hc.Human.transform.position + new Vector3(0f, 1.4f, 0f); } catch { }
+            try { if (human != null) basePos = human.transform.position + new Vector3(0f, 1.4f, 0f); } catch { }
             boneUsed = pd.bone + "(missing)";
         }
         target = basePos + pd.off + c.targetOff;
@@ -8546,6 +8591,531 @@ public class HeadBridgePlugin : BasePlugin
             if (!ret) pending = false;
         }
         catch (Exception e) { Append("shoot " + e.Message); pending = false; }
+    }
+
+    // =====================================================================================
+    // v54 game-MCP: scene control, character cards, free-H entry, result protocol.
+    // The maker queue (Run) keeps owning the commands while HumanCustom exists; GlobalTick
+    // (Manager.Sound.Update postfix, alive in every scene) owns them elsewhere and drives the
+    // scene-transition wait (step 97). result.json is the machine-readable reply per command.
+    // =====================================================================================
+
+    static int resultSeq = 0;
+    static List<string> cmdErrors = new List<string>();
+    static string lastCardJson = null;
+    static float lastProbe = -1f;
+    static bool ctxMaker, ctxFreeH, ctxH;
+
+    static void ClearCmdErrors() { cmdErrors.Clear(); lastCardJson = null; }
+    static void Err(string s) { cmdErrors.Add(s); Append("ERR " + s); }
+
+    static bool InHScene()
+    {
+        try { if (Manager.HSceneManager.IsHScene) return true; } catch { }
+        try { return UnityEngine.Object.FindObjectOfType<H.HScene>() != null; } catch { return false; }
+    }
+
+    static string SceneTag() { return ctxMaker ? "maker" : (ctxH || InHScene()) ? "hscene" : ctxFreeH ? "freeh" : "other"; }
+
+    static void GlobalTick()
+    {
+        if (!Active) return;
+        float now = Time.realtimeSinceStartup;
+        if (now - lastProbe > 0.5f)
+        {
+            lastProbe = now;
+            try { ctxMaker = UnityEngine.Object.FindObjectOfType<HumanCustom>() != null; } catch { ctxMaker = false; }
+            try { ctxFreeH = UnityEngine.Object.FindObjectOfType<HC.Scene.FreeHScene>() != null; } catch { ctxFreeH = false; }
+            try { ctxH = InHScene(); } catch { ctxH = false; }
+        }
+        if (sceneWait != 0) { WaitScene(); return; }
+        if (!ctxMaker) GlobalRun();
+        if (!ctxMaker && step == 99 && File.Exists(CmdPath))
+        {
+            try
+            {
+                var st = File.GetLastWriteTimeUtc(CmdPath);
+                if (st != cmdStamp) { cmdStamp = st; LoadQueue(); if (queue != null && queue.Count > 0) { step = 1; stepAt = now; Append("cmd reload " + queue.Count + " shots (global)"); } }
+            }
+            catch (Exception e) { Append("cmd read " + e.Message); }
+        }
+    }
+
+    // Queue processing outside the maker: only scene/hstart/visibility/framing/shot/result apply.
+    static void GlobalRun()
+    {
+        if (pending || queue == null) return;
+        float now = Time.realtimeSinceStartup;
+        switch (step)
+        {
+            case 1:
+                if (qi >= queue.Count) { Append("ALL DONE"); step = 99; stepAt = now; break; }
+                cur = queue[qi];
+                ClearCmdErrors();
+                if (!string.IsNullOrEmpty(cur.scene)) { if (RequestScene(cur.scene)) { step = 97; stepAt = now; } else { WriteResult(cur); qi++; step = 1; } break; }
+                if (!string.IsNullOrEmpty(cur.hstart)) { if (DoHStart(cur)) { step = 97; stepAt = now; } else { WriteResult(cur); qi++; step = 1; } break; }
+                human = FindContextHuman();
+                if (InHScene())
+                {
+                    if (cur.nsfw != 1) { cur.nsfw = 1; Append("H scene: nsfw filter forced on"); }
+                    ApplyVisibilityH(cur);
+                }
+                else if (human != null) { RebuildBoneCache(); RefreshVisCache(); ApplyVisibility(null, cur); }
+                step = 2; stepAt = now; Append("gshot[" + qi + "] scene=" + SceneTag() + " out=" + cur.outName); break;
+            case 2:
+                if (now - stepAt < 3f + extraSettle) return;
+                if (InHScene()) ApplyVisibilityH(cur);   // H animation re-enables renderers every frame
+                if (cur.frame != 0) FrameShot(null, cur);
+                if (cur.shot != 0) ShootCam(cur.w, cur.h, cur.outName); else Append("action-only (no shot)");
+                WriteResult(cur);
+                extraSettle = 0f;
+                qi++; step = 1; stepAt = now; break;
+        }
+    }
+
+    // ScreenshotHandlerBase only exists in the maker. Elsewhere capture the whole framebuffer
+    // (ScreenCapture) so screen-space-overlay UI is included; fall back to camera.Render+ReadPixels.
+    static void ShootCam(int w, int h, string fname)
+    {
+        Texture2D tex = null; RenderTexture rt = null;
+        try
+        {
+            try { tex = ScreenCapture.CaptureScreenshotAsTexture(); } catch (Exception e) { Append("ScreenCapture fail " + e.Message); }
+            if (tex != null)
+            {
+                byte[] png = tex.EncodeToPNG();
+                File.WriteAllBytes(Path.Combine(OutDir, fname), png);
+                Append("WROTE(screen) " + fname + " " + tex.width + "x" + tex.height + " " + png.Length + "B");
+                return;
+            }
+            var cam = Camera.main != null ? Camera.main : UnityEngine.Object.FindObjectOfType<Camera>();
+            if (cam == null) { Err("ShootCam: no camera"); return; }
+            int rw = Mathf.Max(64, w), rh = Mathf.Max(64, h);
+            rt = new RenderTexture(rw, rh, 24, RenderTextureFormat.ARGB32);
+            var prev = cam.targetTexture;
+            var prevActive = RenderTexture.active;
+            cam.targetTexture = rt;
+            cam.Render();
+            RenderTexture.active = rt;
+            tex = new Texture2D(rw, rh, TextureFormat.RGB24, false);
+            tex.ReadPixels(new Rect(0, 0, rw, rh), 0, 0);
+            tex.Apply();
+            cam.targetTexture = prev;
+            RenderTexture.active = prevActive;
+            byte[] png2 = tex.EncodeToPNG();
+            File.WriteAllBytes(Path.Combine(OutDir, fname), png2);
+            Append("WROTE(cam) " + fname + " " + rw + "x" + rh + " " + png2.Length + "B");
+        }
+        catch (Exception e) { Err("ShootCam " + e.Message); }
+        finally
+        {
+            if (tex != null) UnityEngine.Object.Destroy(tex);
+            if (rt != null) UnityEngine.Object.Destroy(rt);
+        }
+    }
+
+    static Human FindContextHuman()
+    {
+        try
+        {
+            var hm = UnityEngine.Object.FindObjectOfType<Manager.HSceneManager>();
+            if (hm != null && hm.Females != null && hm.Females.Length > 0) return hm.Females[0];
+        }
+        catch { }
+        return null;
+    }
+
+    // NSFW filtering across the WHOLE H scene (every actor), not just one character root.
+    static void ApplyVisibilityH(Cmd c)
+    {
+        try
+        {
+            int hit = 0; var tokens = new List<string>();
+            foreach (var r in UnityEngine.Object.FindObjectsOfType<Renderer>())
+            {
+                if (r == null) continue;
+                string nm = r.name ?? "";
+                bool want = r.enabled;
+                string tok = NsfwToken(nm);
+                if (tok != null) { want = false; if (!tokens.Contains(tok)) tokens.Add(tok); }
+                if (c != null && MatchList(nm, c.show)) want = true;
+                if (c != null && MatchList(nm, c.hide)) want = false;
+                if (r.enabled != want) { try { r.enabled = want; } catch { } }
+                if (!want && tok != null) hit++;
+            }
+            Append("H visibility nsfwFiltered=" + hit + (tokens.Count > 0 ? " [" + string.Join("/", tokens.ToArray()) + "]" : ""));
+        }
+        catch (Exception e) { Append("ApplyVisibilityH " + e.Message); }
+    }
+
+    static bool RequestScene(string name)
+    {
+        string k = (name ?? "").Trim().ToLowerInvariant();
+        HC.Scenes target;
+        if (k == "maker" || k == "characustom") { target = HC.Scenes.CharaCustom; sceneTarget = "maker"; }
+        else if (k == "freeh" || k == "free") { target = HC.Scenes.FreeH; sceneTarget = "freeh"; }
+        else if (k == "title") { target = HC.Scenes.Title; sceneTarget = "title"; }
+        else { Err("scene unknown '" + name + "' (maker|freeh|title)"); return false; }
+        try
+        {
+            var g = UnityEngine.Object.FindObjectOfType<Manager.Game>();
+            if (g == null) { Err("scene: no Manager.Game"); return false; }
+            g.LoadSceneAsync(target, false, null, null);
+            sceneWait = 1;
+            Append("scene request " + k + " -> " + target);
+            return true;
+        }
+        catch (Exception e) { Err("scene " + e.Message + Inn(e)); return false; }
+    }
+
+    static void WaitScene()
+    {
+        float now = Time.realtimeSinceStartup;
+        bool arrived = false;
+        if (sceneTarget == "maker") { try { var hc = UnityEngine.Object.FindObjectOfType<HumanCustom>(); arrived = hc != null && hc.Human != null; } catch { } }
+        else if (sceneTarget == "freeh") arrived = ctxFreeH;
+        else if (sceneTarget == "title") arrived = !ctxMaker && !ctxFreeH && !ctxH;
+        else if (sceneTarget == "hscene")
+        {
+            try
+            {
+                var hm = UnityEngine.Object.FindObjectOfType<Manager.HSceneManager>();
+                arrived = ctxH && hm != null && hm.Females != null && hm.Females.Length > 0 && hm.Females[0] != null;
+            }
+            catch { }
+        }
+        if (arrived)
+        {
+            DumpHFields();
+            if (sceneTarget == "hscene") extraSettle = 6f;   // let the H character finish instantiating
+            Append("scene arrived " + sceneTarget + " @+" + (int)(now - stepAt) + "s");
+            WriteResult(cur); qi++;
+            step = ctxMaker ? 0 : 1; stepAt = now; sceneWait = 0; sceneTarget = null;
+        }
+        else if (now - stepAt > 90f)
+        {
+            DumpHFields();
+            Err("scene timeout 90s waiting for " + sceneTarget + " (scene=" + SceneTag() + ")");
+            WriteResult(cur); qi++;
+            step = ctxMaker ? 0 : 1; stepAt = now; sceneWait = 0; sceneTarget = null;
+        }
+    }
+
+    static void DumpHFields()
+    {
+        try
+        {
+            var hm = UnityEngine.Object.FindObjectOfType<Manager.HSceneManager>();
+            if (hm == null) { Append("hscene fields: no manager"); return; }
+            Append("hscene fields PngFemales=" + (hm.PngFemales != null && hm.PngFemales.Length > 0 ? hm.PngFemales[0] : "<empty>")
+                + " Females.len=" + (hm.Females != null ? hm.Females.Length : -1)
+                + " F0=" + (hm.Females != null && hm.Females.Length > 0 && hm.Females[0] != null)
+                + " Hscene=" + (hm.Hscene != null) + " MapID=" + hm.MapID);
+        }
+        catch (Exception e) { Append("DumpHFields " + e.Message); }
+    }
+
+    // Free H start: direct manager entry (set card fields + load HScene), UI-mimic fallback.
+    static bool DoHStart(Cmd c)
+    {
+        try
+        {
+            string path = ResolveCardPath(c.hstart);
+            if (!File.Exists(path)) { Err("hstart card missing " + path); return false; }
+            // direct route: set the manager's card fields then load the HScene scene (the FreeH start
+            // button's effect). Diagnosed via the field dump in WaitScene.
+            var hmD = UnityEngine.Object.FindObjectOfType<Manager.HSceneManager>();
+            if (hmD != null)
+            {
+                try
+                {
+                    var arrD = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStringArray(1);
+                    arrD[0] = path;
+                    hmD.PngFemales = arrD;
+                    hmD.MapID = c.hmap;   // leave PngMale at the game's default (empty string stalls the male load)
+                    Append("hstart set PngFemales=" + path + " MapID=" + c.hmap + " Females.len=" + (hmD.Females != null ? hmD.Females.Length : -1));
+                    hmD.LoadHScene();   // does the H resource-table setup a bare LoadSceneAsync(HScene) skips
+                    sceneWait = 1; sceneTarget = "hscene";
+                    Append("hstart direct(LoadHScene) card=" + path);
+                    return true;
+                }
+                catch (Exception e) { Append("hstart direct fail " + e.Message + Inn(e) + " -> UI route"); }
+            }
+            var fh = UnityEngine.Object.FindObjectOfType<HC.Scene.FreeHScene>();
+            if (fh != null)
+            {
+                try
+                {
+                    HC.Scene.FreeH.CharaInfoItem item = null;
+                    var infos = fh._charaInfos;
+                    if (infos != null)
+                        for (int i = 0; i < infos.Length; i++) { var it = infos[i]; if (it != null && it.Sex == 1) { item = it; break; } }
+                    if (item == null && infos != null && infos.Length > 0) item = infos[0];
+                    HC.Scene.FreeH.FreeHCharaSelectUI sui = null;
+                    var suis = fh._charaSelectUI;
+                    if (suis != null)
+                        for (int i = 0; i < suis.Length; i++) { var s = suis[i]; if (s != null && s._sex == 1) { sui = s; break; } }
+                    if (sui == null && suis != null && suis.Length > 0) sui = suis[0];
+                    if (item != null && sui != null && fh._btnStart != null)
+                    {
+                        fh.OpenCharaSelect(item);
+                        try { sui.CreateList(); } catch (Exception e) { Append("hstart CreateList " + e.Message); }
+                        HC.GameLoadCharaFileSystem.GameCharaFileInfo found = null;
+                        var list = sui._charaFemaleList;
+                        if (list != null)
+                            for (int i = 0; i < list.Count; i++)
+                            {
+                                var fi = list[i];
+                                if (fi == null) continue;
+                                string fp = fi.FullPath;
+                                if (fp != null && fp.Replace("\\", "/").Equals(path.Replace("\\", "/"), StringComparison.OrdinalIgnoreCase)) { found = fi; break; }
+                            }
+                        Append("hstart list=" + (list != null ? list.Count : -1) + " found=" + (found != null));
+                        if (found != null)
+                        {
+                            CallAuto(sui, sui.GetType(), "Entry", new object[] { found });
+                            fh._btnStart.onClick.Invoke();
+                            sceneWait = 1; sceneTarget = "hscene";
+                            Append("hstart UI-mimic route card=" + path);
+                            return true;
+                        }
+                        // card not in the list: register a minimal info directly on the slot
+                        var info = new HC.GameLoadCharaFileSystem.GameCharaFileInfo();
+                        info.FullPath = path; info.FileName = Path.GetFileNameWithoutExtension(path);
+                        info.Name = Path.GetFileNameWithoutExtension(path); info.Sex = 1;
+                        item.Set(info);
+                        fh._btnStart.onClick.Invoke();
+                        sceneWait = 1; sceneTarget = "hscene";
+                        Append("hstart UI-set route card=" + path);
+                        return true;
+                    }
+                    Append("hstart UI route: missing item/sui/button -> direct route");
+                }
+                catch (Exception e) { Append("hstart UI route fail " + e.Message + Inn(e) + " -> direct route"); }
+            }
+            var hm = UnityEngine.Object.FindObjectOfType<Manager.HSceneManager>();
+            if (hm == null) { Err("hstart: no HSceneManager"); return false; }
+            var arr = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStringArray(1);
+            arr[0] = path;
+            hm.PngFemales = arr;
+            hm.MapID = c.hmap;
+            hm.LoadHScene();
+            sceneWait = 1; sceneTarget = "hscene";
+            Append("hstart direct route card=" + path + " map=" + c.hmap);
+            return true;
+        }
+        catch (Exception e) { Err("hstart " + e.Message + Inn(e)); return false; }
+    }
+
+    static string FemaleDir()
+    {
+        try
+        {
+            var t = FindType("ChaFileDefine");
+            var p = t?.GetProperty("CharaFileFemaleDir", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+            string d = p?.GetValue(null) as string;
+            if (!string.IsNullOrEmpty(d))
+            {
+                if (Path.IsPathRooted(d)) return d;
+                string root = Directory.GetParent(Application.dataPath).FullName;
+                return Path.Combine(root, "UserData", d);   // CharaFileFemaleDir is relative to UserData
+            }
+        }
+        catch (Exception e) { Append("FemaleDir " + e.Message); }
+        return Path.Combine(Directory.GetParent(Application.dataPath).FullName, "UserData", "chara", "female");
+    }
+
+    static string ResolveCardPath(string name)
+    {
+        if (string.IsNullOrEmpty(name)) return name;
+        if (Path.IsPathRooted(name)) return name;
+        if (!name.ToLowerInvariant().EndsWith(".png")) name += ".png";
+        return Path.Combine(FemaleDir(), name);
+    }
+
+    static void ApplyCardOps(HumanCustom hc, Cmd c)
+    {
+        if (c.cardNew == 0 && c.cardLoad == null && c.cardEdit == null && c.cardSave == null && c.cardInfo == 0) return;
+        try
+        {
+            var hu = hc.Human;
+            var data = hu.data;
+            if (data == null) { Err("cardOps: Human.data null"); return; }
+            byte sex = 1;   // HC: 0=male 1=female; a null Nullable<byte> marshals to NRE, so always pass a value
+            try { sex = (byte)data.Parameter.sex; } catch { }
+            if (c.cardNew == 1)
+            {
+                try { CallAuto(hc, hc.GetType(), "RestoreHumanData", new object[] { true }); Append("cardNew: RestoreHumanData(true)"); }
+                catch (Exception e)
+                {
+                    Append("cardNew RestoreHumanData fail " + e.Message + " -> LoadFromPreset");
+                    try { CallAuto(data, data.GetType(), "LoadFromPreset", new object[] { (byte)0, 511, 0 }); }
+                    catch (Exception e2) { Err("cardNew " + e2.Message + Inn(e2)); }
+                }
+                try { CallAuto(hc, hc.GetType(), "LoadChara", new object[0]); extraSettle = 5f; Append("cardNew: LoadChara fired"); }
+                catch (Exception e) { Err("cardNew LoadChara " + e.Message); }
+            }
+            if (c.cardLoad != null)
+            {
+                string path = ResolveCardPath(c.cardLoad);
+                if (!File.Exists(path)) Err("cardLoad missing " + path);
+                else
+                {
+                    object r = CallAuto(data, data.GetType(), "LoadCharaFile", new object[] { path, sex, 511 });
+                    Append("cardLoad " + path + " -> " + Tup(r));
+                    try { CallAuto(hc, hc.GetType(), "LoadChara", new object[0]); extraSettle = 5f; Append("cardLoad: LoadChara fired"); }
+                    catch (Exception e) { Err("cardLoad LoadChara " + e.Message); }
+                }
+            }
+            if (c.cardEdit != null) ApplyCardEdit(hc, data, c.cardEdit);
+            if (c.cardSave != null)
+            {
+                string path = ResolveCardPath(c.cardSave);
+                try { Directory.CreateDirectory(Path.GetDirectoryName(path)); } catch { }
+                object r = CallAuto(data, data.GetType(), "SaveCharaFile", new object[] { path, sex, true });
+                Append("cardSave " + path + " -> " + Tup(r));
+                if (r is bool && (bool)r) lastCardJson = "{\"saved\":\"" + JEsc(path) + "\"}";
+                else Err("cardSave returned " + Tup(r));
+            }
+        }
+        catch (Exception e) { Err("cardOps " + e.Message + Inn(e)); Append("cardOps stack " + e); }
+    }
+
+    static void ApplyCardEdit(HumanCustom hc, object data, string spec)
+    {
+        object par = null;
+        try { par = data.GetType().GetProperty("Parameter")?.GetValue(data); } catch { }
+        if (par == null) { try { par = data.GetType().GetField("Parameter")?.GetValue(data); } catch { } }
+        if (par == null) { Err("cardEdit: no Parameter"); return; }
+        var pt = par.GetType();
+        foreach (var pair in spec.Split(';'))
+        {
+            int eq = pair.IndexOf('=');
+            if (eq <= 0) continue;
+            string k = pair.Substring(0, eq).Trim();
+            string v = pair.Substring(eq + 1).Trim();
+            var p = pt.GetProperty(k, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.IgnoreCase);
+            if (p == null || !p.CanWrite) { Err("cardEdit: no writable member '" + k + "'"); continue; }
+            try
+            {
+                object val;
+                var t = p.PropertyType;
+                if (t == typeof(string)) val = v;
+                else if (t == typeof(bool)) val = v == "1" || v.ToLowerInvariant() == "true";
+                else if (t.IsEnum) val = Enum.Parse(t, v, true);
+                else val = Convert.ChangeType(v, t, CultureInfo.InvariantCulture);
+                p.SetValue(par, val);
+                Append("cardEdit " + k + "=" + v);
+            }
+            catch (Exception e) { Err("cardEdit " + k + " " + e.Message); }
+        }
+        try { CallAuto(hc, hc.GetType(), "UpdateFullNameUI", new object[0]); } catch { }
+    }
+
+    static string CardInfoJson()
+    {
+        try
+        {
+            var hu = human;
+            if (hu == null) { var hc = UnityEngine.Object.FindObjectOfType<HumanCustom>(); if (hc != null) hu = hc.Human; }
+            if (hu == null) return null;
+            var data = hu.data;
+            var par = data?.Parameter;
+            var sb = new System.Text.StringBuilder("{");
+            bool first = true;
+            Action<string, object> put = (k, v) =>
+            {
+                if (!first) sb.Append(","); first = false;
+                sb.Append("\"" + k + "\":");
+                if (v == null) { sb.Append("null"); return; }
+                string sv = v as string;
+                if (sv == null && v is Il2CppSystem.String) sv = v.ToString();
+                sb.Append(sv != null ? "\"" + JEsc(sv) + "\"" : v.ToString());
+            };
+            if (par != null)
+            {
+                var pt = par.GetType();
+                foreach (var nm in new[] { "sex", "lastname", "firstname", "fullname", "personality", "bloodType", "birthMonth", "birthDay", "voiceRate" })
+                {
+                    try { var p = pt.GetProperty(nm); if (p != null && p.CanRead) put(nm, p.GetValue(par)); } catch { }
+                }
+            }
+            try { put("headId", hu.fileFace.headId); } catch { }
+            try { put("charaFileName", data.CharaFileName); } catch { }
+            sb.Append("}");
+            return sb.ToString();
+        }
+        catch (Exception e) { Append("CardInfoJson " + e.Message); return null; }
+    }
+
+    static void WriteResult(Cmd c)
+    {
+        try
+        {
+            resultSeq++;
+            var sb = new System.Text.StringBuilder();
+            sb.Append("{\"seq\":").Append(resultSeq);
+            sb.Append(",\"i\":").Append(qi);
+            sb.Append(",\"out\":").Append(c != null && c.shot != 0 ? "\"" + JEsc(c.outName) + "\"" : "null");
+            sb.Append(",\"ok\":").Append(cmdErrors.Count == 0 ? "true" : "false");
+            sb.Append(",\"scene\":\"").Append(SceneTag()).Append("\"");
+            string card = (c != null && c.cardInfo == 1) ? CardInfoJson() : lastCardJson;
+            sb.Append(",\"card\":").Append(card ?? "null");
+            sb.Append(",\"errors\":[");
+            for (int i = 0; i < cmdErrors.Count; i++) sb.Append((i > 0 ? "," : "") + "\"" + JEsc(cmdErrors[i]) + "\"");
+            sb.Append("],\"ts\":\"").Append(DateTime.Now.ToString("HH:mm:ss")).Append("\"}");
+            File.WriteAllText(Path.Combine(OutDir, "result.json"), sb.ToString());
+            Append("result seq=" + resultSeq + " ok=" + (cmdErrors.Count == 0) + " scene=" + SceneTag());
+        }
+        catch (Exception e) { Append("WriteResult " + e.Message); }
+    }
+
+    static string JEsc(string s)
+    {
+        if (s == null) return "";
+        var sb = new System.Text.StringBuilder();
+        foreach (var ch in s)
+        {
+            if (ch == '"' || ch == '\\') sb.Append('\\').Append(ch);
+            else if (ch == '\n') sb.Append("\\n");
+            else if (ch == '\r') sb.Append("\\r");
+            else if (ch == '\t') sb.Append("\\t");
+            else if (ch < 32) sb.Append("\\u").Append(((int)ch).ToString("x4"));
+            else sb.Append(ch);
+        }
+        return sb.ToString();
+    }
+
+    // Reflection invoke with IL2CPP-aware coercion: int->enum, string->Il2CppSystem.String,
+    // null->Nullable<T>, primitive widening. Game signatures are taken from the runtime dump,
+    // not guessed; a wrong arg count/type skips the overload instead of crashing.
+    static object CallAuto(object target, Type t, string name, object[] args)
+    {
+        foreach (var m in t.GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic))
+        {
+            if (m.Name != name) continue;
+            var ps = m.GetParameters();
+            if (ps.Length != args.Length) continue;
+            var coerced = new object[args.Length];
+            bool ok = true;
+            for (int i = 0; i < args.Length; i++)
+            {
+                var pt = ps[i].ParameterType; var a = args[i];
+                if (a == null) { coerced[i] = null; continue; }
+                if (pt.IsInstanceOfType(a)) { coerced[i] = a; continue; }
+                if (pt.IsEnum && a is int) { coerced[i] = Enum.ToObject(pt, (int)a); continue; }
+                if (pt == typeof(Il2CppSystem.String) && a is string) { coerced[i] = (Il2CppSystem.String)(string)a; continue; }
+                if (pt.IsGenericType && pt.Name.StartsWith("Nullable"))
+                {
+                    try { coerced[i] = Activator.CreateInstance(pt, Convert.ChangeType(a, pt.GetGenericArguments()[0], CultureInfo.InvariantCulture)); continue; }
+                    catch { ok = false; break; }
+                }
+                try { coerced[i] = Convert.ChangeType(a, pt, CultureInfo.InvariantCulture); continue; } catch { ok = false; break; }
+            }
+            if (!ok) continue;
+            return m.Invoke(m.IsStatic ? null : target, coerced);
+        }
+        throw new MissingMethodException(t.Name + "." + name + "/" + args.Length);
     }
 
     static void AppendD(string s) { Append("diag " + s); }

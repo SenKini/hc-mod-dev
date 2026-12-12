@@ -118,6 +118,14 @@ pos   = target + dist * (cos(pitch)sin(yaw), sin(pitch), cos(pitch)cos(yaw))
 | `clothTexLinear` | 0 | `1` = 换进去的贴图按**线性**导入（法线/遮罩必须 1，albedo 用 0），否则颜色通道会被当 sRGB 反 gamma 一次 |
 | `shaderDump` | 1 | 把穿着材质的 shader 属性表落日志：`props=N keywords=[...]` 加逐条 `prop 名 f=值` / `TEX=名/宽x高`。**改材质前先跑它**——属性名以它为准（例：`lif_main_cloth` 有 `_BumpMapScale`、没有 `_Smoothness`） |
 | `dumpTypes` / `liveDump` | 类型名或字段名 | 枚举 `Append`/`Change` 系列成员、或把某个 live 对象的字段打出来 |
+| `scene` | `maker`/`freeh`/`title` | 切场景（`Manager.Game.LoadSceneAsync`，等场景就绪再回执） |
+| `hstart` / `hmap` | 卡路径 / int | 自由H开局：设 `HSceneManager.PngFemales`+`MapID` 调 `LoadHScene()`；`hmap` 默认 0 |
+| `cardNew` | 1 | 新建默认角色（`HumanData` 重置） |
+| `cardLoad` / `cardSave` | 卡路径 | 加载（`LoadCharaFile`，Edit flags）/ 保存（`SaveCharaFile`，目录相对 `UserData`） |
+| `cardEdit` | `"姓,名,性格"` | 改 `Parameter`（性格 -1=不改） |
+| `cardInfo` | 1 | 把 `Parameter` 快照写进 `result.json` 的 `card` |
+| `shot` | 0 | 0=只做动作不截图（纯场景/卡操作） |
+| `frame` | 0 | 0=不架相机、保留游戏当前画面（拍 UI） |
 
 口径提醒：
 
@@ -125,6 +133,19 @@ pos   = target + dist * (cos(pitch)sin(yaw), sin(pitch), cos(pitch)cos(yaw))
 - 同一轮的每张图都从**上一张留下的状态**继续（衣服穿着不脱），要对照就得显式给每张图写好 `cloth`/`cstate`。
 - 服装件的 `nsfw` 过滤照常生效（§4）。半脱态会**露内衣**，这是游戏自己的内衣件，不是被过滤掉的件。
 
+
+## 3b. 场景控制、角色卡与机器回执
+
+- **全局驱动**：`Manager.Sound.Update` 的 postfix 驱动 `GlobalTick`，maker 之外（title/freeh/hscene）也能跑队列；maker 内仍由 `HumanCustom.Update` 驱动。切场景用 step 97 挂起队列、`WaitScene` 轮询就绪（90s 超时写错误回执）。
+- **`result.json`**：每条命令处理完写 `{seq,i,out,ok,scene,card,errors,ts}`。`scene`∈maker/freeh/hscene/title/boot/…；`card` 是卡操作时的 `Parameter` 快照；`errors` 收集命令级异常。**外部工具按 `seq` 等回执，不要只数 PNG**。
+- **非 maker 截图**：`ShootCam` 优先 `ScreenCapture.CaptureScreenshotAsTexture()`（含 UI），失败回退 `camera.Render`+`ReadPixels`；`frame:0` 保留游戏相机，适合拍 FreeH/标题界面。
+- **角色卡 API 口径**：`SaveCharaFile`/`LoadCharaFile` 的 `Nullable<byte> sex` **不能传 null**（会 NRE），传卡内 `Parameter.sex`（女=1）；路径相对 `UserData`（`UserData/chara/female`）。
+- **自由H开局坑**：`hstart` 只设 `PngFemales`+`MapID`，**不要动 `PngMale`**（置空串会让男角色加载卡死）；用 `LoadHScene()`（它做 H 资源表初始化，**裸 `LoadSceneAsync(HScene)` 会无限加载**）；**不要 Harmony-patch `H.HScene.Update`**（会让 H 场景加载挂起）；已在 freeh 时不要再发 `scene:freeh`（重复加载竞态）。
+- **NSFW 过滤**：H 场景强制 `nsfw=1`，`ApplyVisibilityH` 对全场景 Renderer 按名单关生殖/乳首部件。
+
+## 3c. 游戏 MCP
+
+`artifacts/HCHeadBridge/hc_mcp.py` 把桥接封成 **stdio MCP 服务器**（JSON-RPC：`initialize`/`tools/list`/`tools/call`），13 个工具：`game_status`/`game_launch`/`game_kill`/`game_send`/`game_round`、`card_new`/`card_save`/`card_load`/`card_info`/`card_edit`、`scene_enter`/`freeh_start`/`screenshot`。每个工具写 cmd.json → 按 `result.json` 的 seq 等回执 → 返回 PNG 路径+回执；启动用日志基线判 ALL DONE（避免读到上一轮旧标记）。用法见 [14-游戏MCP](14-游戏MCP.md)。
 
 ## 4. 可见性：`head` 与 `body`
 

@@ -154,9 +154,6 @@ def main():
         return 2
 
     names = out_names(src_cmd)
-    if not names:
-        say("cmd json has no \"out\" names: %s" % src_cmd)
-        return 2
     say("cmd=%s shots=%d dest=%s via_shell=%s timeout=%ds" % (a.cmd_name, len(names), a.dest_name, a.via_shell, a.timeout))
 
     tailpos = 0
@@ -170,8 +167,13 @@ def main():
             return 4
         say("step a: no %s running" % PROC)
 
-        # b) clean old shots
+        # b) clean old shots + stale result (seq restarts at 1 each process)
         clear_pngs()
+        try:
+            if os.path.exists(os.path.join(OUT_DIR, "result.json")):
+                os.remove(os.path.join(OUT_DIR, "result.json"))
+        except Exception:
+            pass
 
         # c) drop cmd.json
         os.makedirs(OUT_DIR, exist_ok=True)
@@ -200,9 +202,18 @@ def main():
         seen_proc = False
         while time.time() < deadline:
             got = [n for n in names if os.path.exists(os.path.join(OUT_DIR, n))]
-            if len(got) == len(names):
+            if names and len(got) == len(names):
                 ok = True
                 break
+            if not names:
+                # action-only round: completion is the plugin's ALL DONE (or a result write)
+                try:
+                    with open(LOG, "r", encoding="utf-8", errors="replace") as lf:
+                        if "ALL DONE" in lf.read():
+                            ok = True
+                            break
+                except Exception:
+                    pass
             tailpos = tail(LOG, tailpos)
             nproc = proc_count()
             if nproc > 0:
@@ -229,7 +240,7 @@ def main():
         say("step g: collected %d/%d shots -> %s" % (got, len(names), dest))
         if missing:
             say("MISSING shots: %s" % missing)
-        for extra in ("bridge.log", "facts.txt"):
+        for extra in ("bridge.log", "facts.txt", "result.json", "types.txt", "live.txt", "type_scan.txt"):
             s = os.path.join(OUT_DIR, extra)
             if os.path.exists(s):
                 try:

@@ -48,6 +48,8 @@ REFS = [
     os.path.join(INTER, 'UnityEngine.ImageConversionModule.dll'),
     os.path.join(INTER, 'UnityEngine.AssetBundleModule.dll'),
     os.path.join(INTER, 'UnityEngine.AnimationModule.dll'),
+    os.path.join(INTER, 'UnityEngine.UI.dll'),
+    os.path.join(INTER, 'UnityEngine.ScreenCaptureModule.dll'),
     os.path.join(INTER, 'Assembly-CSharp.dll'),
     os.path.join(INTER, 'IL.dll'),
     os.path.join(INTER, 'UniTask.dll'),
@@ -55,7 +57,9 @@ REFS = [
 
 
 def main():
-    argparse.ArgumentParser(description='Compile HeadBridgePlugin.cs into HC_HeadBridge.dll.').parse_args()
+    ap = argparse.ArgumentParser(description='Compile HeadBridgePlugin.cs into HC_HeadBridge.dll.')
+    ap.add_argument('--deploy', action='store_true', help='also copy the DLL into <HC>/BepInEx/plugins/')
+    opt = ap.parse_args()
 
     # a missing reference otherwise shows up as a wall of CS0006; name the file instead
     for p in [CSC, SRC] + REFS:
@@ -76,6 +80,11 @@ def main():
     print('EXIT=%d DLL=%s' % (p.returncode, ok))
     if os.path.exists(OUT):
         print('SIZE=%d' % os.path.getsize(OUT))
+    if ok and opt.deploy:
+        import shutil
+        dst = os.path.join(GAME, 'BepInEx', 'plugins', 'HC_HeadBridge.dll')
+        shutil.copyfile(OUT, dst)
+        print('DEPLOYED=%s' % dst)
     return 0 if ok else 1
 
 
