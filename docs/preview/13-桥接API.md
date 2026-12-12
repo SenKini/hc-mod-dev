@@ -103,6 +103,29 @@ pos   = target + dist * (cos(pitch)sin(yaw), sin(pitch), cos(pitch)cos(yaw))
 
 `makeup`、`eyebrow*`、`eyeline*`、`pupil*`、`white*`、`matWhite`/`matR..B`/`matProps`/`matFloats`、`faceTexBlack`、`inkTex*`、`skin*`、`eyeDump`/`skinDump`/`faceDump` 等——语义见 [26-头部-面部与头](../parts/26-头部-面部与头.md) §2–§7，本篇不重复。
 
+### 3.7 服装：穿着 / 半脱 / 材质试改
+
+服装件不能像头部那样靠 `head` 切；要**按列表行穿**、**按状态位切**，材质改动还得限定到某个渲染器。这一组命令都是 per-shot，且只作用于**当前穿着**的件。
+
+| 键 | 类型/默认 | 含义 |
+| --- | --- | --- |
+| `cloth` | `"top:845010,bot:845011"` | 按列表行穿衣服：`<槽>:<行 id>`，槽名 `top`/`bot`/`bra`/`shorts`/`gloves`/`panst`/`socks`/`shoes`，值 `-1` = 脱掉。走游戏自己的 `ChangeClothes*`，等价于在 maker 里点那件 |
+| `clothPath` | `reload` | 穿不上时的备选路径：`reload` = 重读 coordinate（`ReloadCoordinate`）再把 `cloth` 的槽逐个套上 |
+| `cstate` | `"top:half"`、`"all:clothing"` | 驱动 `ChaFileDefine.ClothesState`：`clothing`(=`0`，全着衣) / `half`(=`1`，半脱) / `naked`(=`2`，脱掉)；`all`/`*` 走 `SetClothesStateAll`，日志回读 `GetClothesStateType` |
+| `clothRend` | 名字子串，如 `o_cf_top_parker01` | 把下面三个键的改动**只**限到名字含该子串的渲染器；不给 = 全身上所有穿着材质（会误伤内衣） |
+| `clothMat` | `"_RimLight=1;_BumpMapScale=1.8"` | 对穿着材质设 float（`;` 分隔）；材质上没有该属性会静默跳过，日志 `floatSets=N` 报实际改到几处 |
+| `clothTex` | `"_Normal_map=C:/x.png;_Detail_mask_01=C:/y.png"` | 对穿着材质换贴图，png 现场读入 |
+| `clothTexLinear` | 0 | `1` = 换进去的贴图按**线性**导入（法线/遮罩必须 1，albedo 用 0），否则颜色通道会被当 sRGB 反 gamma 一次 |
+| `shaderDump` | 1 | 把穿着材质的 shader 属性表落日志：`props=N keywords=[...]` 加逐条 `prop 名 f=值` / `TEX=名/宽x高`。**改材质前先跑它**——属性名以它为准（例：`lif_main_cloth` 有 `_BumpMapScale`、没有 `_Smoothness`） |
+| `dumpTypes` / `liveDump` | 类型名或字段名 | 枚举 `Append`/`Change` 系列成员、或把某个 live 对象的字段打出来 |
+
+口径提醒：
+
+- `clothMat` 改的是**运行时材质实例**，只活在当前进程里，下次启动即失效；判“该不该写进包”用它做 A/B，定稿必须回写 bundle。
+- 同一轮的每张图都从**上一张留下的状态**继续（衣服穿着不脱），要对照就得显式给每张图写好 `cloth`/`cstate`。
+- 服装件的 `nsfw` 过滤照常生效（§4）。半脱态会**露内衣**，这是游戏自己的内衣件，不是被过滤掉的件。
+
+
 ## 4. 可见性：`head` 与 `body`
 
 | `subject` | 留什么 | 用在哪 |

@@ -8,6 +8,16 @@ bytes without an etcpak encoder.
 usage:
   python tools/bundle_tex_replace.py --bundle in.unity3d --out out.unity3d \
       --tex cf_face_00_t=path.png [--tex name=path.png ...]
+
+A texture the game samples at cloth size needs its mip chain: `--mips auto` writes the full
+box-filtered chain (bottom-up, like level 0) and sets m_MipCount accordingly, so fine fabric
+grain averages away at distance instead of shimmering. Without it the chain is dropped and the
+texture aliases at runtime.
+
+The PNGs are read as ordinary top-down images and flipped once on write, because `m_ImageData`
+stores rows bottom-up. Pair it with `hc_tex.decode_tex` (which flips on read) and a texture
+round trip is exact; flipping only one side yields a vertically mirrored texture - the art is
+still there but every UV island lands on the wrong island's pixels.
 """
 import argparse
 import os
@@ -26,12 +36,22 @@ def png_bytes(img):
     return w, h, b"".join(raw[y * stride:(y + 1) * stride] for y in range(h - 1, -1, -1))
 
 
+def mip_chain(img):
+    """Level 0 down to 1x1 as (w, h, bytes) rows, bottom-up per level like png_bytes."""
+    out = [png_bytes(img)]
+    while out[-1][0] > 1 or out[-1][1] > 1:
+        w, h = out[-1][0], out[-1][1]
+        out.append(png_bytes(img.resize((max(1, w // 2), max(1, h // 2)), Image.BOX)))
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--bundle", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--tex", action="append", default=[], help="name=path.png")
     ap.add_argument("--format", type=int, default=4)
+    ap.add_argument("--mips", default="1", help="'auto' for a full chain, or a level count")
     a = ap.parse_args()
     wants = {}
     for spec in a.tex:
@@ -50,22 +70,27 @@ def main():
         if name not in wants:
             continue
         img = Image.open(wants[name]).convert("RGBA")
-        w, h, data = png_bytes(img)
+        levels = mip_chain(img)
+        if a.mips != "auto":
+            levels = levels[:max(1, int(a.mips))]
+        w, h, _ = levels[0]
+        data = b"".join(lv[2] for lv in levels)
         old = (d.get("m_Width"), d.get("m_Height"), d.get("m_TextureFormat"))
         d["m_Width"], d["m_Height"] = w, h
         d["m_TextureFormat"] = a.format
         d["m_CompleteImageSize"] = len(data)
         d["image data"] = data
         if "m_MipMap" in d:
-            d["m_MipMap"] = False
+            d["m_MipMap"] = len(levels) > 1
         if "m_MipCount" in d:
-            d["m_MipCount"] = 1
+            d["m_MipCount"] = len(levels)
         sd = d.get("m_StreamData")
         if isinstance(sd, dict):
             sd["path"], sd["offset"], sd["size"] = "", 0, 0
         o.save_typetree(d)
-        print("TEX> %-24s %sx%s fmt%s -> %dx%d fmt%d (%d B)" % (name, old[0], old[1], old[2], w, h,
-                                                                a.format, len(data)))
+        print("TEX> %-24s %sx%s fmt%s -> %dx%d fmt%d mips=%d (%d B)" % (name, old[0], old[1], old[2],
+                                                                      w, h, a.format, len(levels),
+                                                                      len(data)))
         done.add(name)
 
     missing = set(wants) - done

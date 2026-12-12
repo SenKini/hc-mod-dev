@@ -80,7 +80,7 @@ public class HeadBridgePlugin : BasePlugin
         Directory.CreateDirectory(OutDir);
         CmdPath = Path.Combine(OutDir, "cmd.json");
         Active = HasBridgeFlag();
-        Append("Load ok v52 active=" + Active + " cmd=" + CmdPath);
+        Append("Load ok v53 active=" + Active + " cmd=" + CmdPath);
         if (!Active)
         {
             Append("idle: not a bridge launch (need -hcbridge / HCBRIDGE=1 / enable.flag) -> game untouched");
@@ -391,6 +391,16 @@ public class HeadBridgePlugin : BasePlugin
         public string pose = null;                // tpose | default | list | <index into the game pose list>
         public int poseDump;                      // 1 = log the pose list / candidate controllers
         public int probe;                         // 1 = write the full facts dump (renderers/bones/blendshapes/types)
+        public int shaderDump;                    // 1 = dump worn cloth shader property table (names/values/textures/keywords)
+        public string dumpTypes;                  // comma list of type-name substrings -> types.txt (enums include values)
+        public string liveDump;                   // comma list of member-name substrings -> live Human field/property dump
+        public string cloth;                       // "top:845010,bot:845011" -> wear those list rows
+        public string clothPath = "change";         // change = ChangeClothes* | reload = file data + ReloadCoordinate
+        public string clothRend;                     // comma list of renderer-name substrings the clothMat/clothTex keys apply to
+        public string cstate;                      // "top:half,all:clothing,shoes:2" -> cloth state per kind
+        public List<LashFloat> clothMats = new List<LashFloat>();  // "_Smoothness=0.2;..." on the worn cloth materials
+        public List<TexSet> clothTexs = new List<TexSet>();        // "_Normal_map=path.png" on the worn cloth materials
+        public int clothTexLinear = -1;                              // -1 auto (normal maps linear), 0 sRGB, 1 linear
     }
 
     class MatF
@@ -434,7 +444,7 @@ public class HeadBridgePlugin : BasePlugin
                 RebuildBoneCache();
                 ApplyVisibility(hc, null);
                 LoadQueue();
-                if (cur == null && queue != null && queue.Count > 0 && queue[0].probe == 1) WriteFacts(hc);
+                if (cur == null && queue != null && queue.Count > 0 && queue[0].probe == 1) WriteFacts(hc, queue[0]);
                 step = 1; stepAt = now; break;
             case 1:
                 if (queue == null || qi >= queue.Count) { Append("ALL DONE"); step = 99; stepAt = now; break; }
@@ -442,6 +452,7 @@ public class HeadBridgePlugin : BasePlugin
                 if (string.IsNullOrEmpty(cur.expr) && string.IsNullOrEmpty(cur.exprSet)) ClearStickyExpr();
                 LogSkinInit(hc, cur, "pre");
                 ApplyHead(hc, cur.head);
+                ApplyCloth(hc, cur);
                 ApplyPose(hc, cur);
                 ApplyExpr(hc, cur);
                 ApplyReloadFirst(hc, cur);
@@ -462,7 +473,10 @@ public class HeadBridgePlugin : BasePlugin
                 ApplyFaceProps(hc, cur, "pre");
                 RefreshVisCache();          // head / outfit swaps destroy renderers: re-scan before hiding
                 ApplyVisibility(hc, cur);
-                if (cur.probe == 1) { WriteFacts(hc); DumpFaceCtrl(hc); DumpAnimRoots(hc); }
+                ApplyClothState(hc, cur);
+                ApplyClothMat(hc, cur);
+                if (cur.shaderDump == 1) DumpClothShader(hc);
+                if (cur.probe == 1) { WriteFacts(hc, cur); DumpFaceCtrl(hc); DumpAnimRoots(hc); }
                 if (cur.exprDump == 1) DumpExpr(hc);
                 if (cur.exprMap == 1) ExprMap(hc);
                 if (cur.poseDump == 1) { DumpPoseCandidates(hc); DumpPoseRuntime(hc); }
@@ -541,6 +555,303 @@ public class HeadBridgePlugin : BasePlugin
         if (preset == "front") { c.yaw = 0f; c.pitch = 5f; }
         else if (preset == "side") { c.yaw = 90f; c.pitch = 0f; }
         else if (preset == "back") { c.yaw = 180f; c.pitch = 5f; }
+    }
+
+    // ---- clothes: wear a list row by id and drive ClothesState (semi-undress) -----------------
+    // The maker's clothes path is HumanCloth.ChangeClothes*(id, ...) plus SetClothesState(kind,
+    // state, bool). Both are the game's own calls, so a shot taken after them is the real in-game
+    // outfit, texture bake and all. "reload" instead writes the coordinate file data and calls
+    // Human.ReloadCoordinate(ReloadFlags.Clothes); it exists as a fallback because which of the two
+    // repaints an already-loaded outfit is a fact about this build, not an assumption.
+    static readonly string[] ClothKindNames = { "top", "bot", "bra", "shorts", "gloves", "panst", "socks", "shoes" };
+
+    static int ClothKindOf(string name)
+    {
+        string k = (name ?? "").Trim().ToLowerInvariant();
+        for (int i = 0; i < ClothKindNames.Length; i++) if (ClothKindNames[i] == k) return i;
+        return -1;
+    }
+
+    static string ClothKindRig(int kind) { return "cf_O_" + (kind >= 0 && kind < ClothKindNames.Length ? ClothKindNames[kind] : "?"); }
+
+    // The list row lives in abdata\list\characustom\000_<id>_<anything>.unity3d; the asset inside is
+    // <category>[<id with 3-digit groups>]. Load every TextAsset so a name mismatch cannot hide the row.
+    // LoadFromFile returns null for a bundle that is already loaded, so the handle is cached: a round
+    // that wears the same row twice (or re-wears it after another shot) must not report "AB null".
+    static readonly Dictionary<string, AssetBundle> clothAbCache = new Dictionary<string, AssetBundle>();
+
+    static bool RegisterClothRow(int kind, int id)
+    {
+        try
+        {
+            string dir = Path.Combine(Paths.GameRootPath, @"abdata\list\characustom");
+            string[] files = Directory.GetFiles(dir, "000_" + id + "_*.unity3d");
+            if (files.Length == 0) { Append("cloth: no list bundle for id " + id); return false; }
+            AssetBundle ab;
+            if (!clothAbCache.TryGetValue(files[0], out ab) || ab == null)
+            {
+                ab = AssetBundle.LoadFromFile(files[0]);
+                if (ab == null) { Append("cloth: AB null " + files[0]); return false; }
+                clothAbCache[files[0]] = ab;
+            }
+            var cat = (ChaListDefine.CategoryNo)(105 + kind);
+            string want = ClothKindNames[kind] + "[" + (id / 1000) + "_" + (id % 1000).ToString("000") + "]";
+            var names = new List<string>();
+            names.Add(want);
+            try { foreach (var an in ab.GetAllAssetNames()) { string bn = an.Substring(an.LastIndexOf('/') + 1); if (!names.Contains(bn)) names.Add(bn); } } catch { }
+            bool ok = false;
+            foreach (var an in names)
+            {
+                TextAsset ta = null;
+                try { var ob = ab.LoadAsset(an, Il2CppInterop.Runtime.Il2CppType.Of<TextAsset>()); if (ob != null) ta = ob.Cast<TextAsset>(); } catch { }
+                if (ta == null) continue;
+                var cc = HumanManager.chaListCtrl;
+                ok = cc.LoadListInfo(cc._table[cat], ta);
+                Append("cloth: row id=" + id + " asset='" + an + "' cat=" + cat + " LoadListInfo ok=" + ok);
+                if (ok) break;
+            }
+            if (!ok) Append("cloth: row id=" + id + " not registered (tried " + string.Join(",", names.ToArray()) + ")");
+            return ok;
+        }
+        catch (Exception e) { Append("cloth: register " + e.Message); return false; }
+    }
+
+    static void ApplyCloth(HumanCustom hc, Cmd c)
+    {
+        if (string.IsNullOrEmpty(c.cloth)) return;
+        try
+        {
+            var h = hc.Human;
+            if (h == null) { Append("cloth: no Human"); return; }
+            var cl = h.cloth;
+            if (cl == null) { Append("cloth: no HumanCloth"); return; }
+            var parts = cl.nowCoordinate.Clothes.parts;
+            foreach (var raw in c.cloth.Split(','))
+            {
+                string spec = raw.Trim(); if (spec.Length == 0) continue;
+                string[] kv = spec.Split(':');
+                if (kv.Length < 2) { Append("cloth: bad spec " + spec); continue; }
+                int kind = ClothKindOf(kv[0]);
+                int id;
+                if (kind < 0 || !int.TryParse(kv[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out id)) { Append("cloth: bad spec " + spec); continue; }
+                RegisterClothRow(kind, id);
+                int before = -1; try { before = parts[kind].id; } catch { }
+                parts[kind].id = id;
+                Append("cloth: " + ClothKindNames[kind] + " id " + before + " -> " + id);
+                if (c.clothPath == "reload")
+                {
+                    try { h.ReloadCoordinate(Human.ReloadFlags.Clothes); Append("cloth: ReloadCoordinate(Clothes) ok"); }
+                    catch (Exception e) { Append("cloth: ReloadCoordinate FAIL " + e.Message); }
+                }
+                else if (kind == 0)
+                {
+                    try { cl.ChangeClothesTop(id, parts[0].sleevesType, 0, 0, true, true); Append("cloth: ChangeClothesTop ok"); }
+                    catch (Exception e) { Append("cloth: ChangeClothesTop FAIL " + e.Message); }
+                }
+                else
+                {
+                    try
+                    {
+                        switch (kind)
+                        {
+                            case 1: cl.ChangeClothesBot(id, true, true); break;
+                            case 2: cl.ChangeClothesBra(id, true, true); break;
+                            case 3: cl.ChangeClothesShorts(id, true, true); break;
+                            case 4: cl.ChangeClothesGloves(id, true, true); break;
+                            case 5: cl.ChangeClothesPanst(id, true, true); break;
+                            case 6: cl.ChangeClothesSocks(id, true, true); break;
+                            case 7: cl.ChangeClothesShoes(id, true, true); break;
+                        }
+                        Append("cloth: ChangeClothes" + ClothKindNames[kind] + " ok");
+                    }
+                    catch (Exception e) { Append("cloth: ChangeClothes" + ClothKindNames[kind] + " FAIL " + e.Message); }
+                }
+                try
+                {
+                    var arr = cl.Clothess;
+                    var info = arr[kind].infoClothes;
+                    Append("cloth: now " + ClothKindNames[kind] + " info=" + (info != null ? info.Name : "null")
+                        + " halfType=" + cl.GetHalfUndressType() + " state=" + cl.GetClothesStateType((ChaFileDefine.ClothesKind)kind));
+                }
+                catch (Exception e) { Append("cloth: readback " + e.Message); }
+            }
+        }
+        catch (Exception e) { Append("cloth: FAIL " + e.Message); }
+    }
+
+    // Every renderer that the worn clothes brought in, so a material/txture override lands on the
+    // mod's own meshes only (objClothes of each worn kind).
+    // `only` narrows the set to renderer names containing one of the comma-separated substrings, so an
+    // A/B on one garment cannot silently retune the other garments that happen to be worn.
+    static List<Renderer> ClothRenderers(HumanCustom hc, string only = null)
+    {
+        var outList = new List<Renderer>();
+        try
+        {
+            var cl = hc.Human != null ? hc.Human.cloth : null;
+            if (cl == null) return outList;
+            var arr = cl.Clothess;
+            for (int i = 0; i < arr.Length; i++)
+            {
+                GameObject go = null;
+                try { go = arr[i].objClothes; } catch { }
+                if (go == null) continue;
+                foreach (var r in go.GetComponentsInChildren<Renderer>(true))
+                {
+                    if (r == null || outList.Contains(r)) continue;
+                    if (!string.IsNullOrEmpty(only) && !MatchList(r.name, only)) continue;
+                    outList.Add(r);
+                }
+            }
+        }
+        catch (Exception e) { Append("ClothRenderers " + e.Message); }
+        return outList;
+    }
+
+    static readonly Dictionary<string, Texture2D> clothTexCache = new Dictionary<string, Texture2D>();
+    // A/B knobs for the cloth material: floats and PNG texture binds on the live worn materials.
+    // This is how "too smooth" stops being a guess - each candidate (spec / smoothness / normal map /
+    // detail mask) is one shot at the same camera, and the winner is what gets baked into the bundle.
+    static void ApplyClothMat(HumanCustom hc, Cmd c)
+    {
+        if (c == null || (c.clothMats.Count == 0 && c.clothTexs.Count == 0)) return;
+        try
+        {
+            var rends = ClothRenderers(hc, c.clothRend);
+            int nf = 0, nt = 0;
+            foreach (var r in rends)
+            {
+                Material[] mats = null;
+                try { mats = r.materials; } catch { }
+                if (mats == null) continue;
+                foreach (var m in mats)
+                {
+                    if (m == null) continue;
+                    foreach (var f in c.clothMats)
+                    {
+                        try { if (m.HasProperty(f.prop)) { m.SetFloat(f.prop, f.v); nf++; } } catch { }
+                    }
+                    foreach (var t in c.clothTexs)
+                    {
+                        string err;
+                        bool linear = c.clothTexLinear >= 0 ? (c.clothTexLinear != 0)
+                            : t.prop.IndexOf("Normal", StringComparison.OrdinalIgnoreCase) >= 0;
+                        Texture2D tex = LoadPngTex(clothTexCache, t.path, linear, out err);
+                        if (tex == null) { Append("clothTex " + t.prop + " load fail " + err); continue; }
+                        try { if (m.HasProperty(t.prop)) { m.SetTexture(t.prop, tex); nt++; } } catch { }
+                    }
+                }
+            }
+            Append("clothMat: renderers=" + rends.Count + " floatSets=" + nf + " texSets=" + nt
+                + (string.IsNullOrEmpty(c.clothRend) ? "" : " only='" + c.clothRend + "'"));
+            // readback: proves the values landed on the material the renderer actually draws with
+            try
+            {
+                string rb = null;
+                foreach (var r in rends)
+                {
+                    Material[] mats = null;
+                    try { mats = r.materials; } catch { }
+                    if (mats == null || mats.Length == 0 || mats[0] == null) continue;
+                    Material m0 = mats[0];
+                    rb = "mat='" + m0.name + "' shader='" + (m0.shader != null ? m0.shader.name : "?") + "' rend='" + r.name + "'";
+                    foreach (var f in c.clothMats)
+                    {
+                        try { if (m0.HasProperty(f.prop)) rb += " " + f.prop + "=" + m0.GetFloat(f.prop).ToString("0.###"); } catch { }
+                    }
+                    foreach (var t in c.clothTexs)
+                    {
+                        try
+                        {
+                            if (!m0.HasProperty(t.prop)) { rb += " " + t.prop + "=NOPROP"; continue; }
+                            Texture tx = m0.GetTexture(t.prop);
+                            rb += " " + t.prop + "=" + (tx == null ? "null" : tx.name + "/" + tx.width + "x" + tx.height);
+                        }
+                        catch { }
+                    }
+                    break;
+                }
+                if (rb != null) Append("clothMatReadback: " + rb);
+            }
+            catch { }
+        }
+        catch (Exception e) { Append("clothMat FAIL " + e.Message); }
+    }
+
+    // Full property table of the cloth shader as it renders: names, floats, bound textures, keywords.
+    // Guessing which knob drives the plastic sheen is how the "too smooth" task stalls; print the
+    // whole knob list once and read it.
+    static void DumpClothShader(HumanCustom hc)
+    {
+        try
+        {
+            var seen = new System.Collections.Generic.HashSet<string>();
+            foreach (var r in ClothRenderers(hc, null))
+            {
+                Material[] mats = null;
+                try { mats = r.materials; } catch { }
+                if (mats == null) continue;
+                foreach (var m in mats)
+                {
+                    if (m == null) continue;
+                    if (!seen.Add(m.name)) continue;
+                    var sh = m.shader;
+                    if (sh == null) { Append("shaderDump: mat='" + m.name + "' shader=null"); continue; }
+                    int n = 0;
+                    try { n = sh.GetPropertyCount(); } catch { }
+                    string kws = "";
+                    try { kws = string.Join(",", m.shaderKeywords); } catch { }
+                    Append("shaderDump: mat='" + m.name + "' shader='" + sh.name + "' props=" + n + " keywords=[" + kws + "] rend='" + r.name + "'");
+                    for (int i = 0; i < n; i++)
+                    {
+                        string pn;
+                        try { pn = sh.GetPropertyName(i); } catch { continue; }
+                        string line = "  prop " + pn;
+                        bool hasTex = false;
+                        try
+                        {
+                            Texture tx = m.GetTexture(pn);
+                            if (tx != null) { line += " TEX=" + tx.name + "/" + tx.width + "x" + tx.height; hasTex = true; }
+                        }
+                        catch { }
+                        if (!hasTex) { try { line += " f=" + m.GetFloat(pn).ToString("0.####"); } catch { } }
+                        Append(line);
+                    }
+                }
+            }
+        }
+        catch (Exception e) { Append("shaderDump FAIL " + e.Message); }
+    }
+
+    static void ApplyClothState(HumanCustom hc, Cmd c)
+    {
+        if (string.IsNullOrEmpty(c.cstate)) return;
+        try
+        {
+            var cl = hc.Human != null ? hc.Human.cloth : null;
+            if (cl == null) { Append("cstate: no HumanCloth"); return; }
+            foreach (var raw in c.cstate.Split(','))
+            {
+                string spec = raw.Trim(); if (spec.Length == 0) continue;
+                string[] kv = spec.Split(':');
+                if (kv.Length < 2) { Append("cstate: bad spec " + spec); continue; }
+                string what = kv[0].Trim().ToLowerInvariant(), st = kv[1].Trim().ToLowerInvariant();
+                var state = st == "half" || st == "1" ? ChaFileDefine.ClothesState.HalfUndress
+                    : (st == "naked" || st == "off" || st == "2") ? ChaFileDefine.ClothesState.Naked
+                    : ChaFileDefine.ClothesState.Clothing;
+                if (what == "all" || what == "*")
+                {
+                    cl.SetClothesStateAll(state);
+                    Append("cstate: all -> " + state);
+                    continue;
+                }
+                int kind = ClothKindOf(what);
+                if (kind < 0) { Append("cstate: bad kind " + what); continue; }
+                cl.SetClothesState((ChaFileDefine.ClothesKind)kind, state, true);
+                Append("cstate: " + ClothKindNames[kind] + " -> " + state + " (readback " + cl.GetClothesStateType((ChaFileDefine.ClothesKind)kind) + ")");
+            }
+        }
+        catch (Exception e) { Append("cstate: FAIL " + e.Message); }
     }
 
     static void ApplyHead(HumanCustom hc, string head)
@@ -1013,6 +1324,16 @@ public class HeadBridgePlugin : BasePlugin
                 case "pose": c.pose = Unquote(v); break;
                 case "poseDump": c.poseDump = OptI(v) ?? 1; break;
                 case "probe": c.probe = OptI(v) ?? 1; break;
+                case "dumpTypes": c.dumpTypes = Unquote(v); break;
+                case "liveDump": c.liveDump = Unquote(v); break;
+                case "cloth": c.cloth = Unquote(v); break;
+                case "clothPath": c.clothPath = Unquote(v); break;
+                case "clothRend": c.clothRend = Unquote(v); break;
+                case "cstate": c.cstate = Unquote(v); break;
+                case "clothMat": ParseFloatSets(c.clothMats, v, "clothMat"); break;
+                case "clothTex": ParseTexSets(c.clothTexs, v, "clothTex"); break;
+                case "clothTexLinear": int.TryParse(v, out c.clothTexLinear); break;
+                case "shaderDump": int.TryParse(v, out c.shaderDump); break;
                 // ---- optional makeup overrides (absent key = leave current game value) ----
                 case "makeup": c.makeup = OptI(v) ?? 1; break;
                 case "reload": c.reload = OptI(v) ?? 0; break;
@@ -3782,10 +4103,18 @@ public class HeadBridgePlugin : BasePlugin
 
     static Texture2D LoadPngTex(Dictionary<string, Texture2D> cache, string path, out string err)
     {
+        return LoadPngTex(cache, path, false, out err);
+    }
+
+    // linear=true for normal maps: the bundle's normal maps are linear, and an sRGB texture in that slot
+    // shifts every channel by the gamma curve (measured: the whole cloth changes brightness).
+    static Texture2D LoadPngTex(Dictionary<string, Texture2D> cache, string path, bool linear, out string err)
+    {
         err = null;
         if (path == null || path.Length == 0) { err = "empty path"; return null; }
+        string key = (linear ? "L:" : "S:") + path;
         Texture2D cached;
-        if (cache.TryGetValue(path, out cached) && cached != null)
+        if (cache.TryGetValue(key, out cached) && cached != null)
         {
             try { if (cached.width > 1 && cached.height > 1) return cached; } catch { }
         }
@@ -3794,7 +4123,7 @@ public class HeadBridgePlugin : BasePlugin
             if (!File.Exists(path)) { err = "no such file"; return null; }
             byte[] raw = File.ReadAllBytes(path);
             if (raw == null || raw.Length == 0) { err = "empty file"; return null; }
-            Texture2D tex = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+            Texture2D tex = new Texture2D(2, 2, TextureFormat.RGBA32, false, linear);
             bool ok = false;
             try { ok = ImageConversion.LoadImage(tex, raw); }
             catch (Exception e) { err = "LoadImage threw: " + e.Message; return null; }
@@ -3803,7 +4132,7 @@ public class HeadBridgePlugin : BasePlugin
             try { tex.wrapMode = TextureWrapMode.Clamp; } catch { }
             try { tex.filterMode = FilterMode.Bilinear; } catch { }
             try { tex.name = "png_" + Path.GetFileNameWithoutExtension(path); } catch { }
-            cache[path] = tex;
+            cache[key] = tex;
             return tex;
         }
         catch (Exception e) { err = e.Message; return null; }
@@ -8012,8 +8341,10 @@ public class HeadBridgePlugin : BasePlugin
     }
 
     // ---- facts dump: what the running game actually contains (renderers, bones, blendshapes, types) ----
-    static void WriteFacts(HumanCustom hc)
+    static void WriteFacts(HumanCustom hc, Cmd c)
     {
+        try { if (c != null && !string.IsNullOrEmpty(c.dumpTypes)) WriteTypeDump(c.dumpTypes); } catch (Exception e) { Append("WriteTypeDump " + e.Message); }
+        try { if (c != null && !string.IsNullOrEmpty(c.liveDump)) WriteLiveDump(hc, c.liveDump); } catch (Exception e) { Append("WriteLiveDump " + e.Message); }
         try
         {
             var sb = new System.Text.StringBuilder();
@@ -8077,6 +8408,95 @@ public class HeadBridgePlugin : BasePlugin
             Append("facts written " + sb.Length + " chars");
         }
         catch (Exception e) { Append("WriteFacts " + e.Message); }
+    }
+
+    // Type-name substring dump: the discovery path that does not need the game's API to be known in
+    // advance. Enums are printed with their values, so "ClothesState 0/1/2" stops being a guess.
+    static void WriteTypeDump(string tokens)
+    {
+        var words = new List<string>();
+        foreach (var raw in tokens.Split(',')) { string t = raw.Trim().ToLowerInvariant(); if (t.Length > 0) words.Add(t); }
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine("# type dump for tokens: " + tokens);
+        int hits = 0;
+        foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+        {
+            string an = asm.GetName().Name;
+            if (!an.StartsWith("Assembly-CSharp", StringComparison.OrdinalIgnoreCase) && !an.Equals("IL", StringComparison.OrdinalIgnoreCase)) continue;
+            Type[] ts;
+            try { ts = asm.GetTypes(); } catch (ReflectionTypeLoadException rtl) { ts = rtl.Types; } catch { continue; }
+            foreach (var t in ts)
+            {
+                if (t == null) continue;
+                string n = t.FullName ?? t.Name;
+                bool hit = false;
+                foreach (var w in words) if (n.IndexOf(w, StringComparison.OrdinalIgnoreCase) >= 0) { hit = true; break; }
+                if (!hit) continue;
+                hits++;
+                TypeDump(t, sb);
+                if (t.IsEnum)
+                {
+                    try { foreach (var nm in Enum.GetNames(t)) sb.AppendLine("   E " + nm + " = " + Convert.ToInt64(Enum.Parse(t, nm))); }
+                    catch (Exception e) { sb.AppendLine("   E <enum fail " + e.Message + ">"); }
+                }
+            }
+        }
+        sb.AppendLine("# types dumped: " + hits);
+        File.WriteAllText(Path.Combine(OutDir, "types.txt"), sb.ToString());
+        Append("types written " + sb.Length + " chars, " + hits + " types");
+    }
+
+    static string ShortVal(object v)
+    {
+        if (v == null) return "null";
+        try
+        {
+            var t = v.GetType();
+            if (t.IsPrimitive || v is string) return v.ToString();
+            if (t.IsEnum) return v.ToString();
+            var arr = v as Array;
+            if (arr != null)
+            {
+                var sb2 = new System.Text.StringBuilder("[" + arr.Length + ":");
+                int n = Math.Min(arr.Length, 24);
+                for (int i = 0; i < n; i++) sb2.Append((i > 0 ? "," : "") + ShortVal(arr.GetValue(i)));
+                return sb2.Append("]").ToString();
+            }
+            return v.ToString();
+        }
+        catch (Exception e) { return "<" + e.Message + ">"; }
+    }
+
+    // Live member dump: fields and properties of the live Human whose name contains one of the tokens.
+    // Reflection only, so nothing here depends on the game's type names being known at compile time.
+    static void WriteLiveDump(HumanCustom hc, string tokens)
+    {
+        var words = new List<string>();
+        foreach (var raw in tokens.Split(',')) { string t = raw.Trim().ToLowerInvariant(); if (t.Length > 0) words.Add(t); }
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine("# live dump for tokens: " + tokens);
+        object target = null;
+        try { target = hc.Human; } catch { }
+        if (target == null) { sb.AppendLine("no Human"); File.WriteAllText(Path.Combine(OutDir, "live.txt"), sb.ToString()); return; }
+        var t0 = target.GetType();
+        sb.AppendLine("Human type = " + t0.FullName);
+        foreach (var f in t0.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+        {
+            if (!MatchList(f.Name, string.Join(",", words.ToArray()))) continue;
+            object val = null; string err = "";
+            try { val = f.GetValue(target); } catch (Exception e) { err = " threw " + e.Message; }
+            sb.AppendLine("F " + f.Name + " : " + f.FieldType.Name + " = " + (err.Length > 0 ? err : ShortVal(val)));
+        }
+        foreach (var p in t0.GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+        {
+            if (!MatchList(p.Name, string.Join(",", words.ToArray()))) continue;
+            if (!p.CanRead) { sb.AppendLine("P " + p.Name + " : " + p.PropertyType.Name + " (write only)"); continue; }
+            object val = null; string err = "";
+            try { val = p.GetValue(target); } catch (Exception e) { err = " threw " + e.Message; }
+            sb.AppendLine("P " + p.Name + " : " + p.PropertyType.Name + " = " + (err.Length > 0 ? err : ShortVal(val)));
+        }
+        File.WriteAllText(Path.Combine(OutDir, "live.txt"), sb.ToString());
+        Append("live written " + sb.Length + " chars");
     }
 
     static void TypeDump(Type t, System.Text.StringBuilder sb)
