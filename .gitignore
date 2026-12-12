@@ -2,7 +2,6 @@
 work/
 *.bak
 *_bak0_unity3d
-*.blend1
 __pycache__/
 tools/_*.py
 tools/bin/
@@ -13,6 +12,7 @@ tools/nuget/
 tools/temp/
 src/**/bin/
 src/**/obj/
+blender/
 
 # 交付压缩包（按需现场打）
 dist/*.zip
