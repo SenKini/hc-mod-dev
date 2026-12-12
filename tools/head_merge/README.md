@@ -6,7 +6,7 @@
 | 项 | 值 |
 | --- | --- |
 | 交付网格 | **3503 v / 15966 idx(u32) / 5322 tri / 53 blendshape / 42 骨 / 10 submesh** |
-| 交付 bundle | 本目录管线产出的是**合并版网格**；交付包再经 `tools/face/step1→step3→step2`（缩放 / 光照 / 肤色）后为 `dist/Sparkle_Head/abdata/chara/MOD/hanabi/hanabi_head01.unity3d` = **4758077 B**，SHA256 `E5F4E856072A95FD9164A728432EAD3747BBD93A1F26EDDD35CFEEAD6DA93DCD` |
+| 交付 bundle | 本目录管线产出的是**合并版网格**；交付包再经 `tools/face/step1→step3→step2`（缩放 / 光照 / 肤色）后为 `dist/Sparkle_Head/abdata/chara/MOD/hanabi/hanabi_head01.unity3d` = **4756738 B**，SHA256 `6D3777C110343FA15D0362E9F099432FA23372C3425EFAA501B50ADCD63CB9B1` |
 | 构成 | 源脸 3157 v（4678 tri）+ stock 后脑帽 300 v（538 tri）+ zipper 带 38 v（98 tri）+ 颈孔重采样 8 v（8 tri） |
 | 图集 | 源 `cf_t_head` 512²，**零像素修改**，帽/带 UV 重投到自由肤色块 |
 

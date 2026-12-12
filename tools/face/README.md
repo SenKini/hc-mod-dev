@@ -11,8 +11,8 @@
 | `meshio.py` | 公共 | 读写 `cf_O_face`：位置 / 法线 / 权重 / 逐子网格三角形 / 53 帧 shape delta | 其它对象一律原样拷贝（UnityPy `pack="original"`） |
 | `bundle.py` | 公共 | 按名字找对象 / 材质 / shader / 读改 typetree / 存包 / 逐对象 `diff()` | 未被改到的对象逐字节拷贝 |
 | `step1_scale.py` | ① 尺寸 | 位置 + shape delta（单一相似变换 k=0.98，颈环钉死） | 法线 / UV / 颜色 / 权重 / 索引 / AABB |
-| `step3_light.py` | ③ 光照 | `cf_O_face` slot1 → 包内 `cm_m_face_hanabi`（`lif_main_skin_head`）；10 个 stock-UV 贴花槽 → 黑图；`_Line_power` / `_Line_color_power` → 0；`_Rim_color` alpha → 0 | 槽 2..9 的材质、几何、UV、贴图 |
-| `step2_skin.py` | ② 肤色 | `cf_t_head` 的**肤色纹素**（41.0%）线性重上色到角色皮肤色；alpha 不动 | 墨线 / 红晕 / 唇线 / 泪滴 / 近中性空白 / UV 区外（断言 moved=0） |
+| `step3_light.py` | ③ 光照 | `cf_O_face` slot1 → 包内 `cm_m_face_hanabi`（`lif_main_skin_head`）；10 个 stock-UV 贴花槽 → 黑图；`_Line_power` / `_Line_color_power` → 0；`_Rim_color` alpha → 0；渲染器 `m_CastShadows` → 1 | 槽 2..9 的材质、几何、UV、贴图 |
+| `step2_skin.py` | ② 肤色 | `cf_t_head` 的**肤色纹素**（40.9%）线性重上色到目标肤色；alpha 不动 | 墨线 / 红晕 / 唇线 / 泪滴 / 近中性空白 / UV 区外（断言 moved=0） |
 
 交付链：`step1_scale.py → step3_light.py → step2_skin.py`（每步都是独立可回读的包，`diff()` 只出现预期对象）。
 
@@ -69,6 +69,10 @@ python tools/face/step3_light.py --in <k=0.98 基线> # 写包
   `_Texture2`、`_shadematcap`、`_Lamp`）指向包内黑图 `cf_black_makeup`：它们按 stock UV 作画，
   换成 null 会采到白 → pass 全局打开（实测会让自带墨线渲染成饱和深红）。
 - `_Line_power=0` / `_Line_color_power=0`：本包的脸是 ~60 个岛，描边 hull 会沿每个岛画红棕弧。
+- 渲染器 `m_CastShadows` 0 → 1（stock `cf_O_face` 是 1）。包里这颗头**不投影**，下颌就不落到脖子上，
+  而脖子是 body 网格、用游戏自己的皮肤——没有接触阴影时「头顶」与「脖子」就是两块电平不同的皮硬接：
+  下颌环 2–5 px 实测头侧 `[254 219 207]` vs 颈侧 `[229 197 186]`。开投影后颈侧 G 197→183，
+  出现与 stock 同形的暖色阴影带。`--keep-cast` 可保持不投影。
 - 断言 shader 家族按**签名**认（`_TypeSelect==3 && _RimLight==1 && _Shadow_power>0 &&
   有 _Create_jm_main_skin_head 槽`），因为 shader 对象在共享 bundle 里只有 pathID。
 
@@ -87,5 +91,5 @@ python tools/face/step2_skin.py --in <step3 输出>         # 写包
   `dev = max_c|log(texel/base)|` 在 0.06→0.18 把红晕 / 唇线 / 墨线 / 泪滴的权重压到 0。
 - 后脑与两侧是 **UV 退化**成一点，整片壳采同一纹素，单独给满权重，否则发际线出硬边。
 - 断言：`ink` / `features` / `UV 区外` 三组纹素 **moved=0**，alpha 逐字节不变，只动 `Texture2D`。
-- `--target` 默认 `1.0,0.766,0.671`（游戏皮肤 RT 均匀格 × 一轮闭环），实拍同镜头对 stock
-  额 / 眉间 / 鼻 / 颏残差 ≤9。
+- `--target` 默认 `1.0,0.7369,0.6567`（游戏皮肤 RT 均匀格 × 一轮闭环，再乘整脸电平修正
+  `(1, 0.962, 0.979)`）；实拍同镜头对 stock 颏部残差 **1**、嘴周残差 ≤5。

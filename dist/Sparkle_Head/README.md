@@ -100,6 +100,9 @@ abdata/list/characustom/000_845050_hanabi_head01.unity3d   列表行（ID 845050
 | `preview/expr_close.png` | 闭眼 | `f3/p1_expr_close.png` |
 | `preview/face_shape.png` | 正面 + 脸型参数（19 个滑块，见下；`subject=head` 只渲头件） | `p4/p_face_shape.png` |
 
+> 这 7 张拍于 ② 电平修正与 ③ `m_CastShadows=1` 之前：当前包的形状、UV、表情、材质指派与它们完全相同，
+> 差异只在下颌↔颈多一层接触阴影与皮肤电平 −2（前视全图 `mean|Δ|` 0.35/255）。
+
 - 四视图与表情图均为 **bald（`hide=hair`、保留身体颈）** 同机位实拍：颈环与身体领口共边已可见；
   只渲头件时（如 `face_shape.png`）颈孔是开放边界、能看进头内部，**属正常**。
 - 头颈衔接的**合格门禁** = **bald（`hide = hair`、保留身体颈）无遮挡**实拍 + 同机位 stock 头对照；
@@ -144,7 +147,8 @@ abdata/list/characustom/000_845050_hanabi_head01.unity3d   列表行（ID 845050
 | 头颈接缝 | 新颈环 ↔ 身体领口 **p50 0.0100 / max 0.0163 mm**（= stock 原生值） |
 | 水密 | 边界边 **1066**、开环 **30**（均无新增）、非流形 189 = 源同数、0 新退化三角 |
 | 脸皮槽 | `_Create_jm_main_skin_head` → `cf_t_head` 512×512 fmt4，alpha 全 255 |
-| 脸皮重上色 | 线性空间 `new = texel × (target/base)**w`，target `(1.0, 0.766, 0.671)`；107 428 纹素改（41.0% 图集），墨线 / 特征 / UV 区外纹素 **moved 0**，alpha 逐字节不变 |
+| 脸皮重上色 | 线性空间 `new = texel × (target/base)**w`，target `(1.0, 0.7369, 0.6567)`（= 角色皮肤色 × 整脸电平修正 `(1, 0.962, 0.979)`）；107 289 纹素改（40.9% 图集），墨线 / 特征 / UV 区外纹素 **moved 0**，alpha 逐字节不变 |
+| 投影 | `cf_O_face` 的 `m_CastShadows = 1`（同 stock）：下颌给脖子、刘海给额头投影，否则头↔颈是一条硬边（颈侧 G 197 → 183） |
 | 妆面槽 | 10 个 stock-UV 贴花槽（`_expressionmap` / `_Lip_texture` / `_Lip_line_texture` / `_Nose_texture` / `_Cheek_texture` / `_Detail_mask_01` / `_Detail_mask_02` / `_Texture2` / `_shadematcap` / `_Lamp`）→ `cf_black_makeup`（黑图，**不是 null**） |
 | 描边 | `_Line_power = 0` / `_Line_color_power = 0`（关掉按岛描的描边 hull）、`_Rim_color.a = 0` |
 | 默认材质下 live 脸材质 | `cf_m_head_00` / `lif_main_skin_head` / `_Main_texture` 属性不存在 / `_Create_jm_main_skin_head` 为 1024² ARGB32 RT |
@@ -155,7 +159,7 @@ abdata/list/characustom/000_845050_hanabi_head01.unity3d   列表行（ID 845050
 
 | 文件 | 大小 |
 | --- | --- |
-| `abdata/chara/MOD/hanabi/hanabi_head01.unity3d` | **4758077 B**（SHA256 `E5F4E856…DA93DCD`） |
+| `abdata/chara/MOD/hanabi/hanabi_head01.unity3d` | **4756738 B**（SHA256 `6D3777C1…63CB9B1`） |
 | `abdata/chara/MOD/hanabi/hanabi_eye.unity3d` | 33799 B |
 | `abdata/chara/MOD/hanabi/hanabi_face_tx.unity3d` | 151912 B |
 | `abdata/list/characustom/000_845050_hanabi_head01.unity3d` | 1477 B |

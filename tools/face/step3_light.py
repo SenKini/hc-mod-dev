@@ -30,6 +30,16 @@ glossy.  Only the skin shell moves.
 
 `--check` prints the current assignments without writing anything.
 
+The renderer is switched to cast shadows (`m_CastShadows` 0 -> 1).  The stock
+`cf_O_face` is `cast=1`; the pack shipped `cast=0`, so the head threw no shadow
+at all: the jaw cast nothing onto the neck, the fringe cast nothing onto the
+forehead.  The neck is *body* mesh with the game's own skin, so with no contact
+shadow the head/neck junction was a hard tone step -- the head read as a
+separate, flatter piece of skin.  With the flag on, the junction carries the
+same warm shadow band the stock head has (measured at the jaw ring: the
+neck-side green drops 197 -> 183 against stock's 163, and the chin lands on
+stock's level).
+
 The line / outline pass is switched off (`_Line_power=0`).  The stock face is a
 single clean shell, so the outline reads as ink around the silhouette; the pack
 splits its face into ~60 islands (brow strokes, lash strokes, lip shape, tear,
@@ -80,6 +90,8 @@ def main():
     ap.add_argument("--keep-colors", action="store_true")
     ap.add_argument("--keep-line", action="store_true",
                     help="leave the outline (line) pass as stock has it")
+    ap.add_argument("--keep-cast", action="store_true",
+                    help="leave m_CastShadows as the pack has it (0)")
     ap.add_argument("--check", action="store_true")
     a = ap.parse_args()
 
@@ -88,6 +100,8 @@ def main():
     slots = [int(x) for x in a.slots.split(",")]
     old = [b.name.get(e["m_PathID"]) for e in rtree["m_Materials"]]
     print("SLOTS> %d -> %s" % (len(old), old))
+    print("CAST>  %s m_CastShadows=%s (stock: 1)"
+          % (RENDERER, rtree.get("m_CastShadows")))
 
     mobj = b.material(a.material)
     mtree = mobj.read_typetree()
@@ -168,6 +182,12 @@ def main():
             set(LINE_FLOATS) - hit)
         sp["m_Floats"] = newf
     b.patch(mobj, mtree)
+    # ---- 5. cast shadows (see the module docstring)
+    if not a.keep_cast:
+        was = rtree.get("m_CastShadows")
+        rtree["m_CastShadows"] = 1
+        b.patch(robj, rtree)
+        print("CAST>  %s m_CastShadows %s -> 1" % (RENDERER, was))
 
     b.save(a.out)
     print("SAVED> %s (%d B)" % (a.out, os.path.getsize(a.out)))

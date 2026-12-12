@@ -123,9 +123,14 @@ def main():
     ap.add_argument("--tex", default="cf_t_head")
     ap.add_argument("--subs", default="1",
                     help="submeshes whose UV area is allowed to change")
-    ap.add_argument("--target", default="1.0,0.766,0.671",
+    ap.add_argument("--target", default="1.0,0.7369,0.6567",
                     help="target skin albedo, linear R,G,B")
     ap.add_argument("--gain", type=float, default=1.0)
+    ap.add_argument("--grade", default="1,1,1",
+                    help="pure per-channel linear gain on the delivered atlas "
+                         "(closed-loop correction against the body skin; "
+                         "skips the ratio step and keeps the mask/protection "
+                         "rules of the ratio step)")
     ap.add_argument("--radius", type=int, default=96,
                     help="low-pass radius in texels (must exceed the features)")
     ap.add_argument("--sat", default="0.02,0.05",
@@ -139,6 +144,10 @@ def main():
     ap.add_argument("--dry", action="store_true")
     a = ap.parse_args()
     target = np.array([float(x) for x in a.target.split(",")]) * a.gain
+    grade = np.array([float(x) for x in a.grade.split(",")])
+    if np.any(grade != 1.0):
+        print("GRADE> per-channel linear gain %s (ratio target skipped)"
+              % (grade.tolist(),))
     sat0, sat1 = [float(x) for x in a.sat.split(",")]
     dev0, dev1 = [float(x) for x in a.dev.split(",")]
 
@@ -210,7 +219,12 @@ def main():
              100.0 * ((wr > 0.01) & (wr < 0.99)).mean(),
              100.0 * (wr <= 0.01).mean()))
 
-    k = np.exp(wfin[..., None] * np.log(target[None, None, :] / base))
+    if np.any(grade != 1.0):
+        # pure gain: no ratio against the local skin, so the painted gradients
+        # stay as they are and only the overall level/hue moves
+        k = np.exp(wfin[..., None] * np.log(grade[None, None, :]))
+    else:
+        k = np.exp(wfin[..., None] * np.log(target[None, None, :] / base))
     out_lin = lin * k
 
     new = arr.copy()
