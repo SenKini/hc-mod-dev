@@ -59,3 +59,24 @@ BepInEx/plugins/SwdzHighheels/config/o_shoes_huahuo01_618.json  高跟预设（1
 | 深口鞋 `collar` | 口沿 127.9 mm / 踝关节 75.3 mm |
 | 摆姿与边长比 | `lift` 摆姿脚底位移 dy 48.0 mm；`edge_ratio` 1510 条边全在 [0.8, 1.25]（无一条出带） |
 | 门禁快照 | `HARD=0 / REVIEW=5 / PASS=42`，共 22 项检查；REVIEW 明细中带 `R=3`、`R=1` 各一条 |
+
+## 与 `Sparkle_Socks` 同穿（鞋不动的口径）
+
+鞋包**未修改**（sha1 `276bde8f4eb2f52233f64d3af9e3134576828427` 未变，部署轮的 `deploy_report.json` 里 `shoes_untouched` 两项均同此值），同穿问题在袜侧解决：
+当前配套袜包 `hanabi_socks.unity3d` = sha1 `302fb7313b87ed31092cc1eecf93c73d94345035` / 1 613 967 B（几何=两态让位 + 回焊，6416 v）。
+袜（里层）在鞋覆盖区沿素体法向向内让位（`tools/cloth_inner_fit.py`，`--floor 0.1 mm / --margin 0.3 mm / --collar-cut 3 mm`）。
+
+| 状态 | 相交对（前→后） | 露头顶点（前→后） | 最深（前→后） | c 真穿壁（后） |
+| --- | --- | --- | --- | --- |
+| 静置（height 0） | 229 → **104** | 146 → **13** | +9.22 → **+6.51 mm** | **0** |
+| 高跟（0.034 / 21.2 / 0） | 261 → **114** | 153 → **15** | +7.31 → **+4.61 mm** | **0** |
+
+剩下的相交/露头全部归入三类豁免（`docs/common/06 §20.4`）：a 鞋口穿出、b 鞋源设计开口带、
+u 几何不可满足（鞋面在该处离素体只剩 0.00–0.77 mm，中位 0.15，袜无法同时不进皮又不进鞋壁——3 个顶点，列清单不硬压）。
+静置态不是可穿戴配置（鞋底 −42.15 mm），该态数字测的是“鞋错位”；修复约束以高跟态为准，两态取最紧。
+
+实拍（桥接 `subject=body`）：同穿轮 20 张（`cloth "socks:845620,shoes:845601"`，`foot` L/R × front/three/down、
+`toes` L/R front、`shin` L/R left；同机位另拍只穿袜对照 20 张）20/20 `ok=True`、`errors=[]`；
+组合部署轮再加 `top:845010` 拍 11 张（`foot` L/R × front/three、`toes` L/R front、`shin` L left、`waist` front、
+`neck` front + 只穿袜 `foot` L/R front），11/11 `ok=True`、`proc=0`；
+袜面未穿出鞋壁、袜筒从鞋口自然穿出、无黑缝/破面。

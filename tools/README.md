@@ -96,6 +96,16 @@
 | `head_part_export.py` | **源模型逐分区导出（Blender 无头）**：`--blend --object --out [--parts]`，按材质分出"纯分区"（所有相邻面同材质的顶点；跨材质顶点单独计数并另存位置），导出每分区 `pos/nrm/uv/tris` + 全局行号 + 逐 shape key 逐分区 delta（JSON + npz）。`--scale/--translate/--axis-map` 可一次换到交付空间（`p'=s·A·p+T`，`d'=s·A·d`，写出 `applied` 标记）；主 blend 无 UV 时 `--uv-fallback auto` 去同目录 Tpose 主 blend 按位置取 UV。`--list` 只看分区表 |
 | `head_part_fidelity.py` | **分区源忠实门禁**：`--bundle --mesh --src [--rows] [--channels] [--out]`，六类检查——分区几何残差（p50/p95/max/覆盖率，源侧退化三角形用顶点距离兜底）、逐分区逐通道 delta 源忠实（峰值比 / 非零集合 / 逐行差 ±0.01mm，对应关系走"重合窗口+重合重复点"）、副本网格声明清帧实测（逐帧 `vertexCount` + delta 池）、分区×分区相交对数 vs 源自身基线（相似变换不变量）、新出现相交的相切深度分级（≤0.05mm 记量化相切，>0.05mm = HARD）、布局（stride/缓冲长/权重和/骨索引/池切段/AABB）。退出码 0 PASS / 1 HARD / 2 REVIEW / 3 输入错误 |
 
+## 裂缝 / 接缝 / 贴图空间
+
+| 脚本 | 作用 |
+| --- | --- |
+| `cloth_crack_view.py` | 裂缝类缺陷的**看图/计数/UV 量**五子命令：`thin` 暗细线 + 暗块计数（隔离前景、形态学开闭，`--edge-pad` 保证贴边的背景不会被当成细结构）；`mask` 裂缝掩码（`flat` 隔离前景 / `game` 游戏口径）；`sections` 定 z 截面的**环数表**（判断回焊/让位有没有多出环）；`density` **分带纹素密度 px²/mm² + 退化三角形 + UV 翻转 + 等周上限**（环周长 P 的 UV 内接面积上限 = P²/4π，超过则“不开 UV 缝不可达”）；`atlas` **图集内容门禁**（岛内纯黑 vs 参照图下限、逐岛密度散布/拉伸、与参照的逐像素相同率、并排目视图）。只读图与 npz，不做修复 |
+| `tex_bake_transfer.py fit\|pick\|bake\|profile` | **跨网格图集重烘**（图集内容崩坏时用）：`fit` 源→游戏空间的固定尺度 ICP（尺度必须给锚点 `--scale` / `--rim-shell`）；`pick` 姿态消歧（长件↔长件 / 短件↔短件，四个轴姿态全部分数留档）；`bake` 逐三角重采样（最近顶点一环 + **法向同侧** + **角点 6 置换取最近**，逐顶点搬会把源 UV 缝拼错）、覆盖率/零 UV 面积/岛内纯黑门禁、`--pad` 直接调 `tex_pad`；`profile` 高度→颜色剖面门禁。**修的是颜色/图案，修不了每平方毫米多少 texel**（密度问题见 `cloth_crack_view density`） |
+| `cloth_seam_zip.py` | 接缝三事：`profile` 边界环**宽度剖面三分类**（自镜像零面积折叠缝 / 窄缝 / 真实开口）+ 环形状分类 + `--step0` 源对照表给 `present_in_source`/`pipeline_introduced` 标签；`zip` 三模式拉链（`fold` 重合焊 / `bridge` ≤阈值桥接 / `back` 回焊到锚环），硬门禁 = figure-8 不变多、锚环逐字节相同、权重和、退化政策；`pxgate` 静态外观门禁（掩码外差异 + AA 带对照 + 整图位移搜索）。**设计开口一个顶点不动** |
+| `cloth_inner_fit.py` | 同族里外件**里层让位**：里层顶点沿素体法向收进外件腔体（只收不放）。双约束 = 素体法向射线命中外件壁距离 − `--margin`，叠加顶点自身到外件的有符号距离（只靠射线会漏侧面鼓出）；符号用 `TriQuery.signed`（射线奇偶在未焊合边界上不可靠）；`--collar-cut` 豁免开口穿出；`--drive` 两态取 min；`--floor` 是“陷进素体”的下限（不可满足点列表报、不硬压） |
+| `tex_pad.py` | 贴图 padding：`pad --mode map\|normal` 岛内**逐字节不动** + 岛外按最近岛色逐字节拷贝 + 背景长满；`dump` 从 bundle 导出 Texture2D。门禁 = 岛内 0 差异 + 近场带逐字节拷贝 + 全图填满。<br>⚠️ **mip 采样命中旧底色的比例不能当判据**：岛边颜色接近底色时 pad 后该比例会**上升**（实测 22.41%→22.73%），该度量有内容下限（用内部对照 + 每岛均值色地板值测）；低于下限的部分是布局渗色（岛间距不足），padding 修不了 |
+
 ## 离线验证（契约 → 内核 → 门禁 → 预览）
 
 装进游戏之前的完整验证链（方案、命令、失败模式与能证 / 不能证边界）见 [`docs/common/06-验证与门禁.md`](../docs/common/06-验证与门禁.md)。

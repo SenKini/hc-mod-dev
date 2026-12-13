@@ -7,7 +7,7 @@
 把 `abdata/` 整个覆盖进 `D:\game_copy\HC\abdata\`（保留目录结构），然后重启游戏。
 
 ```
-abdata/chara/MOD/hanabi/cloth/hanabi_top01.unity3d        上衣模型（8 393 095 B）
+abdata/chara/MOD/hanabi/cloth/hanabi_top01.unity3d        上衣模型（4 757 326 B，sha1 `2cf5b1ac1c226ae967082124b273a71fe1c4e2d3`）
 abdata/chara/MOD/hanabi/cloth/hanabi_bot01.unity3d        内裤模型（3 253 920 B）
 abdata/chara/MOD/hanabi/cloth/hanabi_gloves01.unity3d     手套模型（2 087 509 B）
 abdata/chara/MOD/hanabi/acc/hanabi_mask01.unity3d         面具模型（484 960 B，饰品，不蒙皮）
@@ -73,6 +73,27 @@ abdata/list/characustom/000_845033_hanabi_waistcharm.unity3d 腰饰列表行（I
 | 脖饰（颈环，242 顶点） | **0** | 只做刚体上移 `--shift 脖饰:1.30:0,0,0.010:0.01`，不参与变形 | 与源模型逐点相同几何（形状比 1.00） |
 | 已删除的裙后/背带/背饰/腰饰/腰带 | — | 源模型里已不存在，链里相应算子（`--cyl`、`--hang`、`--tight 背带`）全部去掉 | — |
 
+## 上衣：折叠缝回焊与短边权重（裂痕任务五轮收口）
+
+当前包 = `hanabi_top01_p5_final.unity3d`（= fix3 定稿几何 + fix3 padded 主图/法线，byte-identical 复用），
+**sha1 `2cf5b1ac1c226ae967082124b273a71fe1c4e2d3` / 4 757 326 B**。
+
+| 项 | 读数 |
+| --- | --- |
+| 网格 | **2781 → 2770 顶点**（24−11=11 对焊点，即 5 个 pipeline 零面积折叠缝）、3478 三角面不变、3 个材质槽（`01a` / `01a_sk` / `01b`） |
+| 焊接前后静置渲染逐像素差 | **2 px = 0.0002%**（门禁 <0.1%）；同一焊子用在**源生**折叠缝上是 5.91% → 所以只焊 pipeline 引入的 5 个 |
+| 源生 7 个折叠缝 + 下摆扇贝缺口 | **不动 = 源设计**：源件与包内是同一套 **2046 条边界边**（荷叶边裙摆 + 扇贝缺口），无管线新增开口，无可修对象 |
+| 短边权重连续化 | 上衣 01a：sit 逐边 max **3.189 → 2.280**（−28.5%）、walk 2.096 → 1.425；p99 0.988 / max 2.280 |
+| 01b 自有权重 | POKE **1.27 / 1.19 / 1.65%**（tpose/walk/sit）= 模板读数，**不劣化** |
+| 图集 | `t_cf_top_parker01` 与源 artwork `衣服.png` **逐字节相同**（identical 100.0000%、mean\|d\| 0.00）→ 不重烘，保留 fix3 padded 版 |
+| `acc_check_set` | **FAIL**（骨索引 max 0/127、`o_cf_top_eri` 权重和 0）—— **模板包逐条相同**，按既定规则放行记录（eri 是 1 三角的哑对象） |
+| `cloth_verify tpose,walk,sit` | **FAIL HARD=3**，三条全是 01b POKE 1.27/1.19/1.65% = **模板读数逐条相同**，未劣化 |
+
+部署轮实测（`out/scratch/sock_shoe_pair/ship/`）：上衣包从 `c98791a9…`（8 393 095 B）换成本包，dist 与游戏目录两处 sha1 均 = `2cf5b1ac…`，
+连写两次幂等，鞋包 sha1 `276bde8f…` 未变；交叉校验 `ship/check_top.py` **FAIL=0**（4 个渲染器各自 mesh 同名、
+a/`a_sk`/01b 顶点各 **2770**、权重和 1.000000、主图 2048×1024 mip12、法线 1024² mip11、7 张贴图、
+缩略图 2/2 已注册、列表行 845010 `p_cf_top_parker01`）。
+
 ## 验收（离线，装进游戏的同一批 bundle 复测）
 
 口径与阈值见 [docs/common/06](../../docs/common/06-验证与门禁.md)。通用入口：
@@ -100,10 +121,14 @@ tools/cloth_verify.py check --bundle D:\game_copy\HC\abdata\chara\MOD\hanabi\clo
 
 | 文件 | 内容 |
 | --- | --- |
-| `上衣_三视.png` | 正 / 侧 / 背全身 |
+| `上衣_三视.png` | 正 / 侧 / 背全身（几何口径，本轮几何未变，图沿用） |
 | `上衣_背部吊带近景.png` | 后背交叉吊带贴背、端头压在胸衣上缘的特写 |
-| `上衣_领口近景.png` | 颈环、前吊带与领口环特写 |
-| `上衣_腰臀近景.png` | 腰背、臀与裙摆贴合 |
+| `上衣_领口近景.png` | **游戏内实拍**（组合部署轮）：颈环、前吊带、心形挂饰与肩带 |
+| `上衣_腰臀近景.png` | **游戏内实拍**（组合部署轮）：下摆扇贝/荷叶边、腰带、蝴蝶结 |
+
+缩略图**本轮不改**（`abdata/chara/thumb/hanabi_top.unity3d` 176 361 B）：本件图集与源 artwork 逐字节相同（不重烘），
+几何只多焊了 11 对重合顶点（2781 → 2770 v，三角数不变），新旧包用同一渲染器出 128² 图标逐像素比：
+差异 107 px / 16384（0.65%）、mean\|ΔRGB\| 0.056，全部落在轮廓边缘；图标语义未变，故不重出。
 | `内裤_上移后作者位.png` | 上移后的作者位（正 / 背 / 左） |
 
 ## 手套（ID 845020，`[hanabi] 花火手套`）
