@@ -3,6 +3,8 @@
 > 当前版本 = **整头路线（whole-head）+ 头颈对齐 + 尺寸归一**：源（花火）脸皮 + stock 后脑壳缝合 + 颈孔重采样钉到 stock 颈孔
 > + **整头绕 bbox 中心均匀 k = 0.98**（颈环钉死不缩，见「尺寸归一」）。
 > 保留 53 blendshape / 42 骨；后脑水密无洞、冠顶无鳍、**颈底台阶已消除**（颈环↔身体领口 0.016 mm = stock 原生量化底噪）。
+> **口内件（牙齿 / 口腔 / 眼白 / 舌）已按源分区原样重建**：几何与位移都取源作者值，张嘴时牙列是一整块
+> （`vo_a` 牙齿像素 1 个连通域、0 碎块、最大块占比 1.000；修复前是 63 px 散布的两个块）。
 > 本文只描述这一版；更早的「原生参数化 / 插件妆面」探索已放弃，
 > 见 `docs/parts/26C-面部-路线定案与整头合并.md`。
 
@@ -40,7 +42,7 @@ abdata/list/characustom/000_845050_hanabi_head01.unity3d   列表行（ID 845050
 | 层 | 谁决定 | 本件取值 |
 | --- | --- | --- |
 | 骨架 / 表情 / 挂点 / 颈环 | prefab 上的 `Avatar` + 42 根 `cf_J_*` 骨 | **原版**：53 条 blendshape（名字+顺序与源一致）、42 骨、颈环骨 `cf_s_Faceneck` 全部保留（颈孔顶点权重已按 stock 约定改投该骨） |
-| 面皮网格 | `p_cf_jm_head_hanabi` 的 `cf_O_face` | **源脸 3157 v + stock 后脑帽 300 v + zipper 桥接带 38 v + 颈孔重采样 8 v = 3503 v / 5322 tri**（后脑水密、颈孔与身体领口共边） |
+| 面皮网格 | `p_cf_jm_head_hanabi` 的 `cf_O_face` | **3571 v / 5322 tri**：源脸 3157 v + stock 后脑帽 300 v + zipper 桥接带 38 v + 颈孔重采样 8 v + **口内件源重建 +195 v**（牙齿 192 / 口腔 273 / 眼白 198 / 舌 96 等子网格按源原样重建，见下文） |
 | 脸皮 albedo | 材质槽 `_Create_jm_main_skin_head` | 头包内材质 `cm_m_face_hanabi` → 包内 `cf_t_head`（512² 源图集，未改一个像素） |
 | 眼 | 材质 + 贴图 | `cm_m_hitomi_L/R_hanabi` → `cf_eye_01` / `cf_eyepipil_00` / `cf_eye_white_00_00`（全在头包内，与取眼器选的 `mt_eye[845_070]` 无关） |
 | 眉 / 睫 / 眼睑 | 材质 + 贴图 | `cm_m_mayuge_hanabi` → `cf_eyebrow_abs`、`cm_m_eyelash_up_hanabi` → `cf_eyelash_up_03`、`cm_m_eyelid_hanabi` → `cf_t_head` |
@@ -80,14 +82,14 @@ abdata/list/characustom/000_845050_hanabi_head01.unity3d   列表行（ID 845050
 | 过渡形变 | cotangent 调和 Laplacian，**R = 35 mm**，颈孔钉死 + 区域外边界固定；**位置重合但未焊接的顶点簇同步位移**（329 簇 / 830 点，否则会裂 0.5–1.5 mm 发丝缝） | 区域 109 v / 124 tri；**实动 44 v**，max **19.56 mm**（p50 3.23 / p95 17.67）；**0 翻面**；边长比 max 1.503（仅 3 条 >1.3×，均在前颈裙） |
 | 权重 | 颈孔 24 v → `cf_s_Faceneck` **1.000**（与 stock 头颈孔一致）；过渡带 `w_Faceneck = smoothstep(1−d/35)`，其余仍 `cf_s_Facescale` | 重写 151 点；`w_Faceneck>0.01` 121 点；权重和误差 0；最大骨索引 33（未引新骨、不碰嘴/下巴骨） |
 | 法线 | 区域 183 v 面积加权重算 + 259 v 一次平滑（0.45 self + 0.55 1‑ring） | 与旧法线夹角 p50 4.7° / max 58°（集中在隐藏的颈裙内壁）；跨缝明暗连续 |
-| morph | 颈孔 53 通道 delta 实测 = 0；颈裙 23 通道 ≤1.43 mm 作相对偏移原样保留；新 8 顶点沿剖分边插值 | 53 通道名/序/哈希不变，delta 顶点数仍 **51523** |
+| morph | 颈孔 53 通道 delta 实测 = 0；颈裙 23 通道 ≤1.43 mm 作相对偏移原样保留；新 8 顶点沿剖分边插值 | 53 通道名/序/哈希不变，delta 池条目 **59382** |
 | UV | 8 个新顶点沿剖分边插值（`u 0.1325–0.1369 / v 0.1137–0.1288`，面部图集皮肤区） | 图集零修改、无新材质槽 |
 
 **结果**：新颈环 ↔ 身体领口 **p50 0.0100 / max 0.0163 mm**（反向 p50 0.0078 / max 0.0163）→ **几何台阶 0**（与 stock 头↔身体的原生值完全相同）；边界边 1058→**1066（+8，正好是插入的 8 条环边）**，开环 **30→30（无新增）**，0 新退化三角，8 个新三角 min 面积 1.059 mm²。
 
 ## 配件网格修复（眨眼爆刺 / 表情共形变）
 
-一次性构建把脸皮/睫毛/牙/舌几何换成源网格时只写了通道**声明**没写 delta 帧，眼睑被写成 152 顶点坍到一点却仍带多骨权重→眨眼时骨骼动画把重合顶点扇成尖刺、睫毛/眉/牙/舌不随脸皮动。修复（`tools/head_acc_fix.py`，只动配件网格与眼睑，脸皮 51523 帧 delta 逐字节不变）：
+一次性构建把脸皮/睫毛/牙/舌几何换成源网格时只写了通道**声明**没写 delta 帧，眼睑被写成 152 顶点坍到一点却仍带多骨权重→眨眼时骨骼动画把重合顶点扇成尖刺、睫毛/眉/牙/舌不随脸皮动。修复（`tools/head_acc_fix.py`，只动配件网格与眼睑，脸皮 delta 池逐字节不变）：
 
 | 网格 | 做法 | 读数 |
 | --- | --- | --- |
@@ -98,6 +100,32 @@ abdata/list/characustom/000_845050_hanabi_head01.unity3d   列表行（ID 845050
 
 验收：桥接眨眼连拍 `eye_f00_def_cl=0/50/100` 全程无尖刺、睫毛随睑下合；`smile` 口型开合见牙。方法论见 `docs/common/10-头脸配件网格-死通道与坍缩网格.md`。
 
+## 口内件源重建（牙齿 / 口腔 / 眼白 / 舌）
+
+张嘴时牙齿“碎成多个小块”的根因不在牙齿本身，而在三个子网格的**位置与位移都不是源作者的**：牙齿子网格是“按最近点归位”的拼合体（与源牙列不是同一行），
+口腔子网格与源面差 0.014–2.237 mm（源面积偏差在 2 mm 量级上已无法用“只改 delta”救），眼白子网格 148 行是源 198 行的**焊接压缩版**。
+本版把四件全部按**源分区原样重建**：
+
+| 子网格 | 做法 | 读数 |
+| --- | --- | --- |
+| 牙齿 `hz_skin` | 源 192 v / 168 tri 逐行写回（`p' = s·A·p + T`），delta = 源作者值 | 192 行 delta 逐行差 **0.0000 mm**；位移峰值比 **1.000** |
+| 口腔 `hz_skin` | 源 273 v / 324 tri 全重建（原 263 v 与源不对应，改 delta 无法救） | 273 行 delta 逐行差 **0.0000 mm** |
+| 眼白 `hz_skin` | 源 198 v / 216 tri 全重建（原 148 行是焊接压缩版） | 198 行 delta 逐行差 **0.0000 mm** |
+| 舌 / 表情 / 眼睛 / 眼睛1 | 这几件几何本来就是源形状（余差 ≤2.3 mm），只重写 delta | 逐行差 **0.0000 mm**；峰值比均为 1.000 |
+| 唇区 40 行 + 眼睑区 63 行 | 几何按**最近源脸顶点**重建（照原样，不焊接、不平滑）；唇/眼睑行残留 ≤0.89 mm 是原缺陷根因 | 眼白×眼睑区穿透深度降到 ≤0.0156 mm（量化相切） |
+| 冗余副本（睫/眉/牙/舌/犬齿） | 清空合成帧，**部署后回读实测**：逐帧 `vertexCount` 全 0、delta 池为 0 | `cf_O_eyelash_up` 13 帧 / `cf_O_eyelid` 13 / `o_tango` 8 / `cf_O_tooth` 5 / `cf_O_canine` 4，均 `all_zero` |
+
+**相交四态对账**（相似变换下相交对数不变，故与源自身基线直接比数）：
+
+| 对 | 静置 | `def_op` | `vo_a` | `egao_op` | 源自身 |
+| --- | --- | --- | --- | --- | --- |
+| 牙×口腔 | **174** | **0** | **0** | **0** | 174 / 0 / 0 / 0 ✔ |
+| 牙×唇区 | 0 | 0 | 0 | 0 | 0 / 0 / 0 / 0 ✔ |
+| 眼白×眼睛 | **92** | 114（闭眼） | 103（左眨） | 103（右眨） | 92 / 114 / 103 / 103 ✔ |
+| 眼白×眼睑区 | 38 | 30 | 34 | 34 | 源 0；穿透 **≤0.0156 mm = 量化相切**（>0.05 mm 的突入为 **0**） |
+
+**关闭态与表情态**（同机位桥接实拍）：闭眼 / 怒 / 悲三态嘴角与唇线连续、无尖刺；`vo_a` 张嘴时牙列完整可见。
+
 ## 验收
 
 只认游戏内桥接实拍（`artifacts/HCHeadBridge/`，口径见 `docs/preview/13-桥接API.md`），离线预览器不覆盖面部管线。
@@ -105,21 +133,42 @@ abdata/list/characustom/000_845050_hanabi_head01.unity3d   列表行（ID 845050
 
 | 文件 | 内容 | 实拍出图 |
 | --- | --- | --- |
-| `preview/face_front.png` | 正面（带身体、`hide=hair`） | `f3/p1_face_front.png` |
-| `preview/face_side.png` | 侧面 | `f3/p1_face_side.png` |
-| `preview/face_back.png` | 背面：后脑完整闭合、无洞、冠顶无鳍 | `f3/p1_face_back.png` |
-| `preview/face_3q.png` | 3/4 侧 | `f3/p1_face_3q.png` |
-| `preview/expr_smile.png` | 微笑（表情通道正常，morph 未变） | `f3/p1_expr_smile.png` |
-| `preview/expr_close.png` | 闭眼 | `f3/p1_expr_close.png` |
-| `preview/face_shape.png` | 正面 + 脸型参数（19 个滑块，见下；`subject=head` 只渲头件） | `p4/p_face_shape.png` |
+| `preview/face_front.png` | 正面（bald、`hide=hair`、保留身体颈与肩） | `preview_v7/S4_head_front_body.png` |
+| `preview/face_side.png` | 侧面 | `preview_v7/S2_head_side.png` |
+| `preview/face_back.png` | 背面：后脑完整闭合、无洞、冠顶无鳍 | `preview_v7/S3_head_back.png` |
+| `preview/face_3q.png` | 3/4 侧 | `teeth_v7/P12_mod_head_three.png` |
+| `preview/expr_smile.png` | 微笑（表情通道正常，morph 未变） | `preview_v7/S1_face_smile.png` |
+| `preview/expr_close.png` | 闭眼（唇线与嘴角连续、无尖刺） | `teeth_v7/P9_mod_face_close.png` |
+| `preview/expr_angry.png` | 怒（唇线与嘴角连续、无尖刺） | `teeth_v7/P10_mod_face_angry.png` |
+| `preview/mouth_neutral.png` | 嘴部近景·中立（闭口） | `teeth_v7/P1_mod_neutral_mouth.png` |
+| `preview/mouth_voa.png` | 嘴部近景·张嘴 `vo_a=100`（牙列单连通域、零碎块） | `teeth_v7/P3_mod_voa_mouth.png` |
 
-> 这 7 张拍于 ② 电平修正与 ③ `m_CastShadows=1` 之前：当前包的形状、UV、表情、材质指派与它们完全相同，
-> 差异只在下颌↔颈多一层接触阴影与皮肤电平 −2（前视全图 `mean|Δ|` 0.35/255）。
+> 这 9 张均为**当前交付件**（下面的 sha1 那一版）的游戏内实拍：桥接只改内存里的可见性/机位/blendshape，
+> 不改包内容，所以图与交付件一一对应；上一版的旧图已全部替换。
+> 早期的「脸型 19 滑块」图（`face_shape.png`）已删除：桥接没有滑块接口，无法在当前交付件上复现，
+> 滑块预设本身仍是交付物的一部分（见「脸型」节），只是不再以截图作证。
 
 - 四视图与表情图均为 **bald（`hide=hair`、保留身体颈）** 同机位实拍：颈环与身体领口共边已可见；
-  只渲头件时（如 `face_shape.png`）颈孔是开放边界、能看进头内部，**属正常**。
+  只渲头件时颈孔是开放边界、能看进头内部，**属正常**。
 - 头颈衔接的**合格门禁** = **bald（`hide = hair`、保留身体颈）无遮挡**实拍 + 同机位 stock 头对照；
   **不得**用头发/衣领遮盖后宣称无缝。
+
+### 口内像素验收（张嘴时牙是「一整块」还是「碎块」）
+
+口径：嘴部区域 = ROI x 0.20–0.80 / y 0.30–1.00 内最大的红色连通块；牙齿 = 该区域内**近中性高亮**像素
+（`max>170 且 max−min<25`，排除皮肤 `max−min=48`），先膨胀嘴区 10 px 再腐蚀 2 px（去掉唇高光）。
+同机位 `c12`（口部通道组）实拍：
+
+| 帧 | 牙齿像素 | 连通域数 | <25 px 碎块 | 最大块占比 |
+| --- | --- | --- | --- | --- |
+| 本版 `vo_a`（张嘴） | **7647** | **1** | **0** | **1.000** |
+| stock `vo_a` | 3359 | 1 | 0 | 0.998 |
+| 本版 `smile` | 3268 | 5 | 0 | 0.358 |
+| 本版 `neutral`（闭口） | 0 | — | 0 | — |
+| **修复前** `laugh=100` | 63 | 2 | — | — |
+
+判据：张嘴态连通域 = 1、碎块 = 0、最大块占比 ≥ stock（0.998）；闭口态不搜出牙齿。
+下牙随下颌：同一机位 `smile→vo_a` 牙齿质心位移 **(−6.9, −15.7) mm**（上排可见、下排被口腔遮住，与源一致）。
 
 复跑：
 
@@ -146,9 +195,9 @@ abdata/list/characustom/000_845050_hanabi_head01.unity3d   列表行（ID 845050
 
 | 项 | 读数 |
 | --- | --- |
-| `cf_O_face`（本包，最终） | **3503 v / 15966 idx / 5322 tri / 53 blendshape / 42 骨 / 10 submesh** |
-| └ 构成 | 源脸 3157 v（4678 tri）+ stock 后脑帽 300 v（538 tri）+ 桥接带 38 v（98 tri）= 3495 v / 5314 tri，+ **颈孔重采样 8 v / 8 tri** |
-| └ submesh 三角数 | `[0, 3222, 442, 168, 152, 324, 558, 216, 200, 40]`（帽+带+颈孔新三角并入 submesh[1] hz_skin；submesh[0] hz_hide 为 0） |
+| `cf_O_face`（本包，最终） | **3571 v / 5322 tri / 53 blendshape / 42 骨 / 10 submesh / delta 池 59382** |
+| └ 构成 | 源脸 3157 v（4678 tri）+ stock 后脑帽 300 v（538 tri）+ 桥接带 38 v（98 tri）+ 颈孔重采样 8 v（8 tri）+ 口内件源重建净增 195 v（牙齿 192 / 口腔 273 / 眼白 198 等） |
+| └ submesh（firstV / vertexCount / 三角数） | `1:0/3571/3222`、`2:1443/306/442`、`3:1749/192/168`、`4:1941/96/152`、`5:2037/273/324`、`6:2310/553/558`、`7:2863/198/216`、`8:3061/122/200`、`9:3183/42/40`、`0:0/0/0` |
 | └ 颈环 | 24 v（= stock 颈孔 = 身体颈顶），权重 `cf_s_Faceneck` 1.000 |
 | `cf_O_face`（源 花火，修正后） | 3322 v / **4679 tri** / 53 blendshape / 42 骨（旧文档写 9358 tri 是把 u32 索引按 u16 读的误读） |
 | `cf_O_face`（stock） | 3446 v / 6174 tri / 53 blendshape / 42 骨 |
@@ -156,7 +205,9 @@ abdata/list/characustom/000_845050_hanabi_head01.unity3d   列表行（ID 845050
 | stock bbox（同坐标系） | x[−103.9, 103.9] y[−40.6, 207.2] z[−95.1, 109.8]（207.9×247.9×204.9） |
 | 尺寸归一 | k = 0.98，绕 `(0, 89.6, 13.4) mm`；位移 max 2.94 / mean 2.08 mm；颈环 24 v 钉死（位移 0） |
 | 顶点属性回读误差 | 位置 **7.4e-06 mm** / 法线 3.0e-08 / UV0 3.0e-08 / 权重 3.0e-08 / 骨索引完全一致 |
-| 索引格式 | u32（`m_IndexFormat = 1`），15966 idx = 5322 tri，缓冲 **406368 B**（stride 40/44/32） |
+| 索引格式 | u32（`m_IndexFormat = 1`），15966 idx = 5322 tri，顶点缓冲 **414256 B**（stride 40/44/32）、索引缓冲 63864 B |
+| 权重 | 权重和误差 **2.98e-08**，骨索引 max **33**/42（未引新骨） |
+| 口内件位移 | 牙齿 192 行中 **下排 94 行随下颌 dz −6.9 mm**（y +2.6）、**上排 98 行 dz +2.8 mm**（随头）；delta 场与源逐字节一致 |
 | 头颈接缝 | 新颈环 ↔ 身体领口 **p50 0.0100 / max 0.0163 mm**（= stock 原生值） |
 | 水密 | 边界边 **1066**、开环 **30**（均无新增）、非流形 189 = 源同数、0 新退化三角 |
 | 脸皮槽 | `_Create_jm_main_skin_head` → `cf_t_head` 512×512 fmt4，alpha 全 255 |
@@ -172,11 +223,11 @@ abdata/list/characustom/000_845050_hanabi_head01.unity3d   列表行（ID 845050
 
 | 文件 | 大小 |
 | --- | --- |
-| `abdata/chara/MOD/hanabi/hanabi_head01.unity3d` | **4786096 B**（SHA256 `A745DBCC…3B311EFD`） |
-| `abdata/chara/MOD/hanabi/hanabi_eye.unity3d` | 33799 B |
-| `abdata/chara/MOD/hanabi/hanabi_face_tx.unity3d` | 151912 B |
-| `abdata/list/characustom/000_845050_hanabi_head01.unity3d` | 1477 B |
-| `preview/`（7 张桥接实拍裁图） | 共 2643130 B（清单见「验收」表） |
+| `abdata/chara/MOD/hanabi/hanabi_head01.unity3d` | **4871192 B**（sha1 `7ef2a2e13f1b239d7e618336c107150720e824be`） |
+| `abdata/chara/MOD/hanabi/hanabi_eye.unity3d` | 33799 B（sha1 `befe247bc548…`） |
+| `abdata/chara/MOD/hanabi/hanabi_face_tx.unity3d` | 151912 B（sha1 `abfb9e2f5787…`） |
+| `abdata/list/characustom/000_845050_hanabi_head01.unity3d` | **1495 B** |
+| `preview/`（9 张桥接实拍图） | 共 3442783 B（清单见「验收」表） |
 
 数据与脚本（可复现）：`tools/face/`（`meshio.py` 网格读写 + 按问题分步的 `step*.py`，见该目录 `README.md`）；
 合头/颈对齐归档在 `tools/head_merge/`（`s25_fix.py`/`s26_write.py`/`s27_verify.py` 后脑缝合、`s28_build.py`/`s29_write.py`/`s30_verify.py` 头颈对齐）。

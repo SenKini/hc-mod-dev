@@ -73,7 +73,7 @@
 | `acc_icon.py` | 出 128² 缩略图：按 UV 采样包内贴图渲染、按像素包围盒居中裁切；`--sheet 'y,p;y,p;...'` 先拼候选视角挑；带 cull 渲染，节点有旋转的件要给 `--node-rot` |
 | `acc_rebrand.py` | 给饰品包换身份：内部 `AssetBundle.m_Name` / `m_AssetBundleName`、`m_Container` 资源路径、prefab 名（= 列表行 MainData），并把 `defColor01..04` 抹白。两个 mod 抄同一个原版包时内部名会撞，后加载的直接失败（选得中、无模型） |
 | `acc_cab.py` | 换包内 **SerializedFile 的 CAB 名**。改 `m_Name` 不算改身份——Unity 用 CAB 判"是否同一个包"，同源复制的包 CAB 一字不差，第二个 `LoadFromFile` 直接失败（`another AssetBundle with the same files is already loaded`）。新旧名等长，保存后对整份字节替换，连带修 `m_StreamData.path` 里的 `archive:/CAB-*/…resS` |
-| `acc_check_set.py` | 扫整套包（主包 / 缩略图 / 列表包）报 **CAB 名与 AB 名的唯一性**、提示"内部名还是模板名"，并做**顶点流布局门禁**：按 `m_Channels` 声明推导的 stride/总长必须等于 `m_DataSize`，蒙皮件再查权重和 ∈[0.999,1.001] 与骨索引 < SMR 骨数。装机前的必跑项，`RESULT PASS` 才装 |
+| `acc_check_set.py` | 扫整套包（主包 / 缩略图 / 列表包）报 **CAB 名与 AB 名的唯一性**、提示"内部名还是模板名"，并做**顶点流布局门禁**：按 `m_Channels` 声明推导的 stride/总长必须等于 `m_DataSize`，蒙皮件再查权重和 ∈[0.999,1.001] 与骨索引 < SMR 骨数。装机前的必跑项，`RESULT PASS` 才装。<br>⚠️ **局限**：其布局门禁假定 14 通道的常规排列（blend 通道在末尾）；头包这类 blend 通道**在末尾之外**的布局会被其顶点流段误判为 `FAIL`（与出厂包逐条同样报错，非真缺陷）。**头包的布局门禁以 `head_part_fidelity.py` 为准**，`acc_check_set` 只取它的 CAB/AB 唯一性结论 |
 | `acc_rig_skirt.py` | 把布片蒙到**原版配件自带的物理骨链**上（配件不能绑素体 `cf_j_sk_*`）：换顶点/UV/索引、按「列 × 层」生成权重、重烘 bindpose、归零摆位节点、重写 `rendNormal`。⚠️ 骨架**不动**，只适用于骨链本来就包得住网格的窄布片（披风/单侧裙摆）；环绕式裙片会被塌到中轴根骨、动起来撕开 |
 | `acc_rig_skirt2.py` | 同上，但**允许搬骨**：把模板链路按「每层裙片在弧上的分位质心」重新落位、逐级反算 local position，再烘 bindpose。`--mode single`（默认）只用一条链纵向 5 层——同一高度只有一根骨，跨链边恒为 0，结构上不可能撕裂；`--mode fan` 三列扇形，横向贴合但同层骨距 0.5 m，摆幅不一致就撕。⚠️ `--uv-from` 不能省（place json 的 uv0 全是 0） |
 | `acc_prune_dup.py` | 清掉包里不属于我们的渲染物：① root 子树之外的第二套 prefab（SMR `m_Enabled=0`、`ChaAccessoryComponent.rendNormal=[]`）；② **所有模板特效**（`ParticleSystem`/`TrailRenderer`/`LineRenderer` 所在 GameObject `m_IsActive=0`，粒子再 `playOnAwake/looping=0`）。⚠️ 模板的特效挂在会被搬动的骨上，不关就会从裙摆下方喷雾（`docs/parts/27-挂点-饰品与配饰.md`）。`--fx-only` 只做第 ② 项，刚性件用它 |
@@ -93,6 +93,8 @@
 | `head_acc_fix.py` | 头脸配件网格收口：清空**冗余配件副本**（睫/眉/牙/舌/犬齿，交付件里本就 `m_Enabled=0` 的重复件）的合成帧；坍缩眼睑改单骨 weight=1；可选关掉读错图集区域的件。**最接近点 delta 转移路线已弃**（会落到相邻壳层），不要再接回 |
 | `head_expr.py` | 表情通道表写入：源 `.blend` 的卡通表情键按语义组合成 HC 通道名，delta 按**源顶点索引**写入，入口强制 `index_gate`（顶点数 + 拟合后逐点残差 p50 阀值），焊接/合并/重排后拒绝执行 |
 | `face_card.py` | 角色卡容器读写：只改 Custom 组（rec0 脸部 40 键 / rec1 身体 23 键）+ `--dump` 回读；`--set`/`--set-rec1` 改任意字段。**服装槽在 Coordinate 组，不归它管**（见 `docs/common/11`） |
+| `head_part_export.py` | **源模型逐分区导出（Blender 无头）**：`--blend --object --out [--parts]`，按材质分出"纯分区"（所有相邻面同材质的顶点；跨材质顶点单独计数并另存位置），导出每分区 `pos/nrm/uv/tris` + 全局行号 + 逐 shape key 逐分区 delta（JSON + npz）。`--scale/--translate/--axis-map` 可一次换到交付空间（`p'=s·A·p+T`，`d'=s·A·d`，写出 `applied` 标记）；主 blend 无 UV 时 `--uv-fallback auto` 去同目录 Tpose 主 blend 按位置取 UV。`--list` 只看分区表 |
+| `head_part_fidelity.py` | **分区源忠实门禁**：`--bundle --mesh --src [--rows] [--channels] [--out]`，六类检查——分区几何残差（p50/p95/max/覆盖率，源侧退化三角形用顶点距离兜底）、逐分区逐通道 delta 源忠实（峰值比 / 非零集合 / 逐行差 ±0.01mm，对应关系走"重合窗口+重合重复点"）、副本网格声明清帧实测（逐帧 `vertexCount` + delta 池）、分区×分区相交对数 vs 源自身基线（相似变换不变量）、新出现相交的相切深度分级（≤0.05mm 记量化相切，>0.05mm = HARD）、布局（stride/缓冲长/权重和/骨索引/池切段/AABB）。退出码 0 PASS / 1 HARD / 2 REVIEW / 3 输入错误 |
 
 ## 离线验证（契约 → 内核 → 门禁 → 预览）
 
@@ -127,6 +129,7 @@
 | 脚本 | 作用 |
 | --- | --- |
 | `head_expr_field.py` | 表情位移场传递：同分区 + 法线对齐供体、精确行钉住、Laplacian 平滑、逐行分级；六道硬闸全过才允许 `--write`（"源侧静止分区整块置零"是硬规则） |
+| `head_part_export.py` / `head_part_fidelity.py` | 分区源忠实线的两端：前者从源 `.blend` 导出逐分区几何 + 逐键 delta（可一次换到交付空间）；后者对交付头包跑六类门禁（几何残差 / delta 源忠实 / 副本清帧 / 相交基线 / 相切深度 / 布局），退出码 0/1/2。配方见 [26C §C.5](../../docs/parts/26C-面部-路线定案与整头合并.md) |
 | `bs_channel_reorder.py` | blendshape 通道表重排/改名/合并（按名字与 `nameHash` 对齐，保持 frame 索引一致） |
 | `ab_manifest_build.py` | 从目录树生成 AssetBundle manifest（含依赖与容器键），供 manifest 注册门校验 |
 | `ab_list_manifest_patch.py` | 把列表行 / manifest 补丁写进 `abdata/list/characustom` 一类列表包（带备份与回读核对） |
