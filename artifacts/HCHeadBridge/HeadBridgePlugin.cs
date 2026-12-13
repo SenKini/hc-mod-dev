@@ -11,6 +11,34 @@ using UnityEngine;
 using Character;
 using CharacterCreation;
 
+// v65 bridge: abprobe direct-evidence upgrade - LoadedAssetBundle -> real UnityEngine.AssetBundle ->
+//             sync LoadAsset<TextAsset> per bundle (instance id, byte length, sha1 prefix: live MOD
+//             vs oo_base byte compare); LoadAsset type arg now via Il2CppType.Of mirror (the
+//             codebase's own idiom).
+// v64 bridge: visibility head-mode fix (A/B round: the MOD-card H AV is caused by head mode
+//             RE-ENABLING game-disabled renderers; new want = hVisInit && (face || HeadKeep),
+//             HeadKeep extended with the real vanilla tongue names o_tang/o_tango read from
+//             oo_base; maker ApplyVisibility gets the same init-guard; kept+initDisabledSkipped
+//             logged). v59 FixLoadAssetManifest global rewrite REMOVED (abprobe proved
+//             MAIN_MANIFEST_NAME=="abdata", so null->abdata was a no-op that polluted all loads).
+// v61 bridge: read-only 'abprobe' command -> runtime evidence for the ILLGames TextAsset lookup
+//             (ManifestBundlePack keys, _mainBundle.LoadedAssetBundles hits, AssetBundleData
+//             isSimulation/IsFile/AllAssetNames, LoadAsset op state per manifest). A/B survival runs
+//             (stock vs mod, subject=head vs body) use this to classify the TextAssetData-none cause.
+// v60 bridge: InitShapeFace bundle-rewrite for shape tables -> chara/oo_base.unity3d (MOD copies are
+//             invisible to HC's TextAssetData path; vanilla table is byte-identical); rebind fallback
+//             scans the HumanCustom transform hierarchy when the Human gameObject is dead.
+// v59 bridge: LoadAsset manifest-null -> 'abdata' rewrite (MOD-bundle TextAssets were invisible to
+//             HC's shape-table lookup: "TextAssetData none"); rebind diagnostics + 900-try window.
+// v58 bridge: LoadAsset postfix logs the RETURN value (null vs operation type) for watched assets -
+//             proves/disproves the runtime shape-table load; rebind tries counter reset on arm.
+// v57 bridge: card-rebind retry loop - a card op arms a pending rebind retried every tick until hc.Human
+//             (or FindObjectOfType<Human>) has a real skeleton incl. cf_j_head; fixes bones=0 dead bindings.
+// v56 bridge: card-load rebind - after cardNew/cardLoad the static human/boneCache/visRends are
+//             re-pointed at the live hc.Human (previs + preshot boundaries, never per-frame);
+//             fixes 'cf_j_head not found' / Transform.get_forward NRE on maker shots.
+// v55 bridge: shape-pipeline patches fixed - generic object[] __args prefixes (name-bound params and
+//             finalizers failed IL compile on this IL2CPP HarmonyX), LoadAsset watch = ShapeHead|hanabi|hz_hide.
 // v54 bridge: game-MCP — scene control (maker/freeh/title), character cards (new/save/load/edit/info),
 //             free-H entry (hstart), per-command result.json, action-only (shot:0) and keep-camera (frame:0).
 // v52 bridge: head AND body framing from bone anchors + cmd.json command interface.
@@ -28,7 +56,7 @@ using CharacterCreation;
 // inkTex=1 / inkTexBlack=1 rebind the brow+lash mask textures at runtime; bake dump proves which.
 // matFloats="name=value;name=value" writes float props (_BrowWidth, _Ligjht_influence, _AlphaCutoff, _Dither).
 // inkMpb=1 writes the ink into each renderer's MaterialPropertyBlock; 'mpb' lines dump every block.
-[BepInPlugin("senkini.hc.headbridge", "HC HeadBridge", "0.54.0")]
+[BepInPlugin("senkini.hc.headbridge", "HC HeadBridge", "0.65.0")]
 [BepInProcess("HoneyCome.exe")]
 public class HeadBridgePlugin : BasePlugin
 {
@@ -41,10 +69,36 @@ public class HeadBridgePlugin : BasePlugin
     public static readonly string[] HeadKeep =
     {
         "cf_O_face","cf_O_mayuge","cf_O_hitomi","cf_O_eyelash","cf_O_eyelid",
-        "cf_O_namida","cf_O_tooth","cf_O_canine","cf_O_tang","cf_O_tango","cf_O_nose"
+        "cf_O_namida","cf_O_tooth","cf_O_canine","cf_O_tang","cf_O_tango","cf_O_nose",
+        // vanilla H/oo_base renderer names read from the bundles themselves (UnityPy scan, not
+        // guessed): the tongue pieces are literally named o_tang / o_tango (o_tang also matches
+        // o_tango by prefix, both listed for clarity). HeadKeep without them re-enabled the
+        // tongue renderer in head mode from a game-disabled state.
+        "o_tang","o_tango"
     };
 
     // IL2CPP interop spreads game types over several assemblies; "Type, Assembly-CSharp" is not enough.
+    static Type FindBridgeType(string full, string nsFree)
+    {
+        var t = FindType(full);
+        if (t == null) t = FindType(nsFree);
+        if (t != null) return t;
+        // interop assemblies carry the game's namespace only in the .cs proxy layer; fall back to a
+        // unique short-name scan across the loaded interop set.
+        try
+        {
+            foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                Type[] ts;
+                try { ts = asm.GetTypes(); } catch { continue; }
+                foreach (var x in ts)
+                    if (x.Name == nsFree) return x;
+            }
+        }
+        catch { }
+        return null;
+    }
+
     static Type FindType(string fullName)
     {
         var t = Type.GetType(fullName);
@@ -82,7 +136,7 @@ public class HeadBridgePlugin : BasePlugin
         Directory.CreateDirectory(OutDir);
         CmdPath = Path.Combine(OutDir, "cmd.json");
         Active = HasBridgeFlag();
-        Append("Load ok v54 active=" + Active + " cmd=" + CmdPath);
+        Append("Load ok v65 active=" + Active + " cmd=" + CmdPath);;
         if (!Active)
         {
             Append("idle: not a bridge launch (need -hcbridge / HCBRIDGE=1 / enable.flag) -> game untouched");
@@ -109,27 +163,30 @@ public class HeadBridgePlugin : BasePlugin
     }
 
     // Instrument the shape pipeline so "the item's table is ignored" stops being a guess: every call
-    // the game itself makes to InitShapeFace / InitShapeInfo / LoadCategoryInfoList is logged with
-    // its real arguments, and exceptions are logged instead of swallowed.
+    // the game itself makes to InitShapeFace / InitShapeInfo / LoadAsset is logged with its real
+    // arguments. v55: all three use the generic object[] __args prefix - binding by parameter name broke
+    // (LoadAsset's real 4th param is manifestAssetBundleName, not 'manifest') and finalizers died in
+    // IL compile on this IL2CPP HarmonyX, so the patches are prefix-only.
     static void PatchShapeInit(HarmonyLib.Harmony h)
     {
         var hfT = FindType("Character.HumanFace");
         var m1 = hfT?.GetMethod("InitShapeFace", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-        if (m1 != null) TryPatch(h, "HumanFace.InitShapeFace", m1,
-            new HarmonyMethod(typeof(HeadBridgePlugin).GetMethod(nameof(PreInitShapeFace))), null,
-            new HarmonyMethod(typeof(HeadBridgePlugin).GetMethod(nameof(PostEx))));
+        if (m1 != null)
+        {
+            TryPatch(h, "HumanFace.InitShapeFace", m1,
+                new HarmonyMethod(typeof(HeadBridgePlugin).GetMethod(nameof(PreInitShapeFace))), null, null);
+        }
         else Append("ERR no HumanFace.InitShapeFace");
 
         var sbT = FindType("ShapeBodyInfoFemale");
         var m2 = sbT?.GetMethod("InitShapeInfo", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
         if (m2 != null) TryPatch(h, "ShapeBodyInfoFemale.InitShapeInfo", m2,
-            new HarmonyMethod(typeof(HeadBridgePlugin).GetMethod(nameof(PreInitShapeInfo))), null,
-            new HarmonyMethod(typeof(HeadBridgePlugin).GetMethod(nameof(PostEx))));
+            new HarmonyMethod(typeof(HeadBridgePlugin).GetMethod(nameof(PreInitShapeInfo))), null, null);
         else Append("ERR no ShapeBodyInfoFemale.InitShapeInfo");
 
         // LoadAsset(string,string,Type,string) is the single choke point for every asset the game reads.
-        // Its args are plain strings, so the patch is safe (the generic byref overload above is not);
-        // logging is filtered to shape tables so the volume stays tiny.
+        // v55: generic __args prefix (no name binding at all) + token filter + line budget so the
+        // volume stays tiny: only ShapeHead / hanabi / hz_hide traffic is logged.
         var abT = FindType("ILLGames.AssetBundleManager") ?? FindType("AssetBundleManager");
         MethodInfo m4 = null;
         if (abT != null)
@@ -141,18 +198,80 @@ public class HeadBridgePlugin : BasePlugin
                 if (ps.Length == 4 && ps[0].ParameterType == typeof(string) && ps[1].ParameterType == typeof(string)) { m4 = m; break; }
             }
         }
-        if (m4 != null) TryPatch(h, "AssetBundleManager.LoadAsset", m4,
-            new HarmonyMethod(typeof(HeadBridgePlugin).GetMethod(nameof(PreLoadAsset))), null, null);
+        if (m4 != null)
+        {
+            TryPatch(h, "AssetBundleManager.LoadAsset", m4,
+                new HarmonyMethod(typeof(HeadBridgePlugin).GetMethod(nameof(PreLoadAsset))),
+                new HarmonyMethod(typeof(HeadBridgePlugin).GetMethod(nameof(PostLoadAsset))), null);
+            // v64: the v59 "null manifest -> abdata" rewrite is REMOVED. abprobe measured
+            // MAIN_MANIFEST_NAME == "abdata", so routing null to abdata was a no-op on the happy
+            // path and a global behaviour change on every other LoadAsset call; it is not a fix.
+        }
         else Append("ERR no AssetBundleManager.LoadAsset (type=" + (abT == null ? "null" : abT.FullName) + ")");
     }
 
-    public static void PreLoadAsset(string assetBundleName, string assetName, object type, string manifest)
+    static int loadAssetBudget = 400;
+
+    // v58: postfix logs whether the game actually GOT the asset (null = load failure), not just the call.
+    // The shape-table mystery hinges on this: container key resolves offline, but is the runtime result null?
+    public static void PostLoadAsset(object[] __args, object __result)
     {
         try
         {
-            string a = assetName ?? "";
-            if (a.IndexOf("ShapeHead", StringComparison.OrdinalIgnoreCase) < 0) return;
-            Append("LoadAsset bundle=" + assetBundleName + " asset=" + a + " type=" + (type == null ? "null" : type.ToString()) + " manifest=" + manifest);
+            if (loadAssetBudget <= 0) return;
+            string b = ArgS(__args, 0);
+            string a = ArgS(__args, 1);
+            if (!WatchedAsset(a) && !WatchedAsset(b)) return;
+            loadAssetBudget--;
+            string rt = "null";
+            if (__result != null)
+            {
+                try
+                {
+                    var pt = __result.GetType();
+                    var prop = pt.GetProperty("IsDone");
+                    string done = prop != null ? "=" + prop.GetValue(__result) : "";
+                    rt = pt.Name + done;
+                }
+                catch { rt = "obj"; }
+            }
+            Append("LoadRet asset=" + a + " bundle=" + b + " -> " + rt);
+        }
+        catch { }
+    }
+
+    // Safe arg reader for the generic __args prefixes: never throws, never needs the game's
+    // parameter names or exact IL2CPP types.
+    static string ArgS(object[] a, int i)
+    {
+        try { return (a != null && i >= 0 && i < a.Length && a[i] != null) ? a[i].ToString() : "?"; }
+        catch { return "?"; }
+    }
+
+    static bool WatchedAsset(string s)
+    {
+        if (string.IsNullOrEmpty(s) || s == "?") return false;
+        return s.IndexOf("ShapeHead", StringComparison.OrdinalIgnoreCase) >= 0
+            || s.IndexOf("hanabi", StringComparison.OrdinalIgnoreCase) >= 0
+            || s.IndexOf("hz_hide", StringComparison.OrdinalIgnoreCase) >= 0;
+    }
+
+    // v63 probe: capture one real Il2CppSystem.Type instance from a game LoadAsset call so the
+    // abprobe can invoke LoadAsset with the exact interop type the game uses.
+    static Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase capturedType = null;
+
+    public static void PreLoadAsset(object[] __args)
+    {
+        try
+        {
+            if (loadAssetBudget <= 0) return;
+            if (capturedType == null && __args != null && __args.Length > 2)
+                capturedType = __args[2] as Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase;
+            string b = ArgS(__args, 0);
+            string a = ArgS(__args, 1);
+            if (!WatchedAsset(a) && !WatchedAsset(b)) return;
+            loadAssetBudget--;
+            Append("LoadAsset bundle=" + b + " asset=" + a + " type=" + ArgS(__args, 2) + " manifest=" + ArgS(__args, 3));
         }
         catch { }
     }
@@ -182,14 +301,24 @@ public class HeadBridgePlugin : BasePlugin
         try { return v == null ? "null" : v.ToString(); } catch { return "?"; }
     }
 
-    public static void PreInitShapeFace(string bundle, string asset, object trfBone, byte sex)
+    public static void PreInitShapeFace(object[] __args)
     {
-        Append("ShpCall InitShapeFace bundle=" + bundle + " asset=" + asset + " sex=" + sex);
+        try
+        {
+            Append("ShpCall InitShapeFace bundle=" + ArgS(__args, 0) + " asset=" + ArgS(__args, 1)
+                + " bone=" + ArgS(__args, 2) + " sex=" + ArgS(__args, 3));
+        }
+        catch (Exception e) { Append("ShpCall InitShapeFace logfail " + e.Message); }
     }
 
-    public static void PreInitShapeInfo(object animKey, object category, object trfObj, int sex)
+    public static void PreInitShapeInfo(object[] __args)
     {
-        Append("ShpCall InitShapeInfo animKey=" + Tup(animKey) + " category=" + Tup(category) + " sex=" + sex);
+        try
+        {
+            Append("ShpCall InitShapeInfo animKey=" + ArgS(__args, 0) + " category=" + ArgS(__args, 1)
+                + " trf=" + ArgS(__args, 2) + " sex=" + ArgS(__args, 3));
+        }
+        catch (Exception e) { Append("ShpCall InitShapeInfo logfail " + e.Message); }
     }
 
     public static void PreLoadCategory(object[] __args)
@@ -214,10 +343,8 @@ public class HeadBridgePlugin : BasePlugin
         Append("ShpRet LoadCategoryInfoList -> " + (__result == null ? "null" : __result.ToString()));
     }
 
-    public static void PostEx(Exception __exception)
-    {
-        if (__exception != null) Append("ShpERR " + __exception.GetType().Name + ": " + __exception.Message);
-    }
+    // v55: PostEx finalizer removed - finalizers failed IL compile on this HarmonyX/IL2CPP build
+    // ("Parameter count mismatch" in ILManipulator); the patches above are prefix-only.
 
     // The bridge must not change a normal launch in any way. Only an explicit opt-in (a command line
     // switch, an env var, or a flag file) turns it on; everything else means "load and do nothing".
@@ -241,7 +368,7 @@ public class HeadBridgePlugin : BasePlugin
 
     // FaceBlendShape.OnLateUpdate re-bakes every channel each frame, so a weight written earlier in the
     // frame is gone by render time. The postfix re-applies the sticky expression after it.
-    public static void PostFbs() { try { ApplyStickyExpr(); } catch { } }
+    public static void PostFbs() { try { ApplyStickyExpr(); ReapplyHideRend(); } catch { } }
     public static void PostGlobal() { try { GlobalTick(); } catch (Exception e) { Append("PostGlobal " + e.Message); } }
 
     public static void PostSound() { try { EnterMaker(); } catch (Exception e) { Append("PostSound " + e.Message); } try { GlobalTick(); } catch (Exception e) { Append("GlobalTick " + e.Message); } }
@@ -265,7 +392,7 @@ public class HeadBridgePlugin : BasePlugin
     // cmd.json without them behaves exactly as it did before these keys existed.
     class Cmd
     {
-        public string head = "default";
+        public string head = null; // omitted preserves current/card head
         public float yaw = 0f, pitch = 0f;
         public bool yawSet, pitchSet;             // distinguishes "explicit 0" from "unset" (dir preset fills)
         public float dist = 0f, fov = 0f;         // 0 = auto from bbox
@@ -353,7 +480,10 @@ public class HeadBridgePlugin : BasePlugin
         public int humanReload;                   // 1 = Human.Reload() after the head switch (rebuild whole human)
     public int faceRefl;                     // 1 = reflect-dump HumanFace / fileFace / infoHead (incl. dictionaries)
     public string createCharaId;             // "headId" -> set fileFace.headId then re-run the game's own char build
+    public string hideRend;                  // comma name-substrings -> force-disable matching renderers (sticky)
+    public string showRend;                  // comma name-substrings -> remove from the force-disable set
     public string probeStr;                  // "bundle|asset;bundle|asset" -> ListInfoBase.IsSuccess + sibFace state
+    public string abprobe;                   // v61: "bundle|asset;..." -> read-only ILLGames asset-bundle pipeline probe
     public int typeScan;                     // 1 = list every loaded type whose name looks like shape/list/assetbundle
         public int skinAlpha = -1;                // -1 keep, 0/1 = alpha to force on the two Alpha8 face masks
         public int[] skinAlphaRect;               // null = whole texture, else x0,y0,x1,y1 in pixels
@@ -409,6 +539,10 @@ public class HeadBridgePlugin : BasePlugin
         public string scene = null;               // maker | freeh | title  -> LoadSceneAsync then continue queue
         public string hstart = null;              // card path -> start free H with that card (HSceneManager route)
         public int hmap = 0;                      // map id for hstart
+        public string hprobe = null;              // free-H flow probe: freeh | hscene | anim | watch | types | state
+        public string hprobe2 = null;             // type-dump tokens for hprobe=types
+        public string hmale = null;               // male card for the direct start route (optional)
+        public float hwatch = 0f;                 // seconds of live H-scene state sampling after this command
         public int cardNew;                       // 1 = reset maker to a fresh default character
         public string cardSave = null;            // file name (female dir) or full path -> HumanData.SaveCharaFile
         public string cardLoad = null;            // file name or full path -> HumanData.LoadCharaFile + LoadChara
@@ -439,6 +573,8 @@ public class HeadBridgePlugin : BasePlugin
     static string sceneTarget = null;           // maker | freeh | hscene
     static volatile bool pending = false;
     static Human human;
+    static Human boneOwner;                   // v56: the Human instance boneCache was built from
+    static bool rebindPending;                // v56: a card op this command replaced the rig; rebind at use points
     static int headLayerMask = -1;
     static string curHead = null;
     static List<Cmd> queue;
@@ -448,7 +584,7 @@ public class HeadBridgePlugin : BasePlugin
 
     static void Run(HumanCustom hc)
     {
-        if (sceneWait != 0) return;                 // a scene transition owns the queue until arrival
+        if (sceneWait != 0 || SceneTag() != "maker") return; // non-maker scenes are driven by GlobalRun
         human = hc.Human;
         if (human == null) return;
         if (step < 0) { step = 0; stepAt = Time.realtimeSinceStartup; Append("seq start"); return; }
@@ -471,8 +607,14 @@ public class HeadBridgePlugin : BasePlugin
                 ClearCmdErrors();
                 if (string.IsNullOrEmpty(cur.expr) && string.IsNullOrEmpty(cur.exprSet)) ClearStickyExpr();
                 if (!string.IsNullOrEmpty(cur.scene)) { if (RequestScene(cur.scene)) { step = 97; stepAt = now; } else { WriteResult(cur); qi++; step = 1; } break; }
+                if (!string.IsNullOrEmpty(cur.hprobe)) { DoProbe(cur); step = 2; stepAt = now; break; }
+                if (!string.IsNullOrEmpty(cur.abprobe)) { ProbeAB(cur.abprobe); WriteResult(cur); qi++; step = 1; stepAt = now; break; }
                 if (!string.IsNullOrEmpty(cur.hstart)) { if (DoHStart(cur)) { step = 97; stepAt = now; } else { WriteResult(cur); qi++; step = 1; } break; }
                 ApplyCardOps(hc, cur);
+                // v56: LoadChara can destroy and recreate the Human (and always its skeleton).
+                // The static human/boneCache/visRends would stay bound to the dead instance:
+                // "bone 'cf_j_head' not found" fallback framing + Transform.get_forward NRE in FrameShot.
+                if (cur.cardNew != 0 || cur.cardLoad != null) { rebindPending = true; rebindTries = 0; Append("cardop: rebind armed"); }
                 LogSkinInit(hc, cur, "pre");
                 ApplyHead(hc, cur.head);
                 ApplyCloth(hc, cur);
@@ -481,6 +623,7 @@ public class HeadBridgePlugin : BasePlugin
                 ApplyReloadFirst(hc, cur);
                 ApplyMakeup(hc, cur);
                 ApplyShape(hc, cur);
+                ApplyCardSave(hc, cur);       // save after head/card edits, not the pre-command character
                 ApplyReloadHead(hc, cur);
                 RebuildFace(hc, cur);
                 ApplyMatTint(hc, cur);
@@ -494,8 +637,10 @@ public class HeadBridgePlugin : BasePlugin
                 ApplyEyeCol(hc, cur, "pre");
                 ApplyLashProps(hc, cur, "pre");
                 ApplyFaceProps(hc, cur, "pre");
+                RebindHuman(hc, "previs");    // v56: caches must belong to the live instance before rescan
                 RefreshVisCache();          // head / outfit swaps destroy renderers: re-scan before hiding
                 ApplyVisibility(hc, cur);
+                ApplyHideRend(hc, cur);
                 ApplyClothState(hc, cur);
                 ApplyClothMat(hc, cur);
                 if (cur.shaderDump == 1) DumpClothShader(hc);
@@ -508,6 +653,7 @@ public class HeadBridgePlugin : BasePlugin
                 RtRelease();
                 step = 2; stepAt = now; Append("shot[" + qi + "] head=" + cur.head + " view=" + cur.subject + "/" + (cur.part.Length == 0 ? "auto" : cur.part) + "/" + cur.dir + " out=" + cur.outName); break;
             case 2: // settle redraw then frame+capture
+                if (rebindPending) TryRebind(hc);   // v57: retry during the settle window, succeed or give up
                 if (now - stepAt < 3f + extraSettle) return;
                 LogSkinInit(hc, cur, "shot");
                 LogFaceDiag(hc);
@@ -881,7 +1027,7 @@ public class HeadBridgePlugin : BasePlugin
 
     static void ApplyHead(HumanCustom hc, string head)
     {
-        if (head == curHead) return;
+        if (string.IsNullOrEmpty(head) || head == curHead) return;
         try
         {
             int id;
@@ -1182,7 +1328,8 @@ public class HeadBridgePlugin : BasePlugin
 
             int mask = LayerMaskOfKeptRenderers();
             if (mask != 0) cam.cullingMask = mask;
-            Append("frame bone=" + boneUsed + " target=" + target + " size=" + size + " dist=" + dist.ToString("0.###")
+            Append("frame cam=" + cam.name + " actorFwd=" + (human != null ? human.transform.forward.ToString() : "null")
+                + " bone=" + boneUsed + " target=" + target + " size=" + size + " dist=" + dist.ToString("0.###")
                 + " fov=" + fov + " yaw=" + yaw + " pitch=" + pitch + " roll=" + c.roll + " mask=" + mask + " pos=" + pos);
         }
         catch (Exception e) { Append("FrameShot " + e.Message); }
@@ -1249,11 +1396,17 @@ public class HeadBridgePlugin : BasePlugin
         c.humanReload = 0;
         c.faceRefl = 0;
         c.createCharaId = null;
+        c.hideRend = null;
+        c.showRend = null;
         c.probeStr = null;
         c.typeScan = 0;
         c.scene = null;
         c.hstart = null;
         c.hmap = 0;
+        c.hprobe = null;
+        c.hprobe2 = null;
+        c.hmale = null;
+        c.hwatch = 0f;
         c.cardNew = 0;
         c.cardSave = null;
         c.cardLoad = null;
@@ -1335,6 +1488,10 @@ public class HeadBridgePlugin : BasePlugin
                 case "scene": c.scene = Unquote(v); break;
                 case "hstart": c.hstart = Unquote(v); break;
                 case "hmap": c.hmap = OptI(v) ?? 0; break;
+                case "hprobe": c.hprobe = Unquote(v); break;
+                case "hprobe2": c.hprobe2 = Unquote(v); break;
+                case "hmale": c.hmale = Unquote(v); break;
+                case "hwatch": c.hwatch = OptF(v) ?? 0f; break;
                 case "cardNew": c.cardNew = OptI(v) ?? 1; break;
                 case "cardSave": c.cardSave = Unquote(v); break;
                 case "cardLoad": c.cardLoad = Unquote(v); break;
@@ -1360,6 +1517,8 @@ public class HeadBridgePlugin : BasePlugin
                 case "margin": c.margin = F(v); break;
                 case "nsfw": c.nsfw = OptI(v) ?? 1; break;
                 case "hide": c.hide = Unquote(v); break;
+                case "hideRend": c.hideRend = Unquote(v); break;
+                case "showRend": c.showRend = Unquote(v); break;
                 case "show": c.show = Unquote(v); break;
                 case "size": { var a = Arr(v); if (a.Length >= 2) { c.w = (int)a[0]; c.h = (int)a[1]; } else if (a.Length == 1) { c.w = c.h = (int)a[0]; } break; }
                 case "expr": c.expr = Unquote(v); break;
@@ -1454,6 +1613,7 @@ public class HeadBridgePlugin : BasePlugin
             case "typeScan": c.typeScan = OptI(v) ?? 1; break;
             case "createChara": c.createCharaId = Unquote(v) ?? "0"; break;
             case "probeStr": c.probeStr = Unquote(v); break;
+            case "abprobe": c.abprobe = Unquote(v); break;
                 case "shapeFile": c.shapeFile = (Unquote(v) ?? "").Trim(); if (c.shapeFile.Length == 0) c.shapeFile = null; break;
                 case "skinAlpha": ParseSkinAlpha(c, v); break;
                 case "skinAlphaShot": c.skinAlphaShot = OptI(v) ?? 0; break;
@@ -3136,7 +3296,8 @@ public class HeadBridgePlugin : BasePlugin
     static void ApplyShape(HumanCustom hc, Cmd c)
     {
         if (string.IsNullOrEmpty(c.shapeSet) && c.shapeDump == 0 && c.shapeProbe == 0 && string.IsNullOrEmpty(c.shapeInit)
-            && c.faceRefl == 0 && c.typeScan == 0) return;
+            && string.IsNullOrEmpty(c.createCharaId) && string.IsNullOrEmpty(c.probeStr)
+            && c.humanReload == 0 && c.faceRefl == 0 && c.typeScan == 0) return;
         try
         {
             var hu = hc.Human;
@@ -6669,13 +6830,16 @@ public class HeadBridgePlugin : BasePlugin
                 Append("visibility cache " + visRends.Count + " renderers");
             }
             bool body = IsBody(c);
-            int keep = 0, hidden = 0; var nsfwHit = new List<string>();
+            int keep = 0, hidden = 0, skipInitDisabled = 0; var nsfwHit = new List<string>();
             for (int i = 0; i < visRends.Count; i++)
             {
                 var r = visRends[i];
                 if (r == null) continue;
                 string nm = r.name ?? "";
-                bool want = body ? visInit[i] : IsHeadPiece(nm);
+                // v64: same rule as the H path - head mode may only keep pieces the game itself
+                // had ENABLED; never resurrect a game-disabled renderer just because its name matches.
+                bool want = body ? visInit[i] : (visInit[i] && IsHeadPiece(nm));
+                if (!body && IsHeadPiece(nm) && !visInit[i]) skipInitDisabled++;
                 if (body && c != null && c.nsfw != 0)
                 {
                     string tok = NsfwToken(nm);
@@ -6690,6 +6854,7 @@ public class HeadBridgePlugin : BasePlugin
                 if (want) keep++; else hidden++;
             }
             Append("visibility mode=" + (body ? "body" : "head") + " keep=" + keep + " hidden=" + hidden
+                + " initDisabledSkipped=" + skipInitDisabled
                 + (nsfwHit.Count > 0 ? " nsfwFiltered=" + string.Join("/", nsfwHit.ToArray()) : ""));
         }
         catch (Exception e) { Append("ApplyVisibility " + e.Message); }
@@ -6708,11 +6873,87 @@ public class HeadBridgePlugin : BasePlugin
         return mask;
     }
 
+    // v57: LoadChara replaces the skeleton across many frames (async bundle loads), and hc.Human may
+    // stay bound to the destroyed old instance meanwhile. So a card op arms a pending rebind that is
+    // retried every tick until a Human with a real skeleton (>200 transforms incl. cf_j_head) is
+    // found - then, and only then, the caches are released from it. Never a per-frame rebuild once
+    // settled (pending is cleared).
+    static int rebindTries;
+    static void TryRebind(HumanCustom hc)
+    {
+        if (!rebindPending || hc == null) return;
+        var cands = new List<Human>();
+        try { var h0 = hc.Human; if (h0 != null) cands.Add(h0); } catch { }
+        try
+        {
+            foreach (var h2 in UnityEngine.Object.FindObjectsOfType<HumanCustom>())
+            {
+                try
+                {
+                    var hx = h2 != null ? h2.Human : null;
+                    if (hx != null && !cands.Contains(hx)) cands.Add(hx);
+                }
+                catch { }
+            }
+        }
+        catch { }
+        foreach (var hu in cands)
+        {
+            human = hu;
+            RebuildBoneCache();   // destroyed instance -> caught inside -> count stays 0
+            if (boneCache != null && boneCache.Count < 10)
+            {
+                // v60 fallback: the Human data object is alive but its gameObject is dead/incomplete;
+                // the skeleton actually hangs under the live HumanCustom hierarchy.
+                try
+                {
+                    foreach (var t in hc.GetComponentsInChildren<Transform>(true))
+                    {
+                        if (t == null) continue;
+                        string tn = t.name ?? "";
+                        if (tn.Length > 0) boneCache[tn] = t;
+                    }
+                }
+                catch { }
+            }
+            if (boneCache != null && boneCache.Count > 200 && boneCache.ContainsKey("cf_j_head"))
+            {
+                visRends = null;  // renderer set belonged to the old instance; RefreshVisCache re-scans
+                rebindPending = false; rebindTries = 0;
+                Append("rebind ok bones=" + boneCache.Count);
+                return;
+            }
+        }
+        if (rebindTries % 100 == 99)
+        {
+            string cd = "";
+            try { cd = " cnt=" + (boneCache == null ? -1 : boneCache.Count); } catch { }
+            Append("rebind try " + rebindTries + " cands=" + cands.Count + cd);
+        }
+        if (++rebindTries > 900) { rebindPending = false; Append("rebind give up after 900 tries"); }
+    }
+
+    // Cheap identity guard for the vis-refresh point: follow an instance swap without rebuilding
+    // unless hc.Human actually changed. A live pending rebind owns the caches instead.
+    static void RebindHuman(HumanCustom hc, string why)
+    {
+        if (hc == null || rebindPending) return;
+        Human hu = null;
+        try { hu = hc.Human; } catch { return; }
+        if (hu == null) return;
+        if (ReferenceEquals(hu, human) && ReferenceEquals(hu, boneOwner)) return;
+        human = hu;
+        RebuildBoneCache();
+        visRends = null;
+        Append("rebind " + why + " (instance swap) bones=" + (boneCache == null ? -1 : boneCache.Count));
+    }
+
     static void RebuildBoneCache()
     {
         try
         {
             boneCache = new Dictionary<string, Transform>(StringComparer.OrdinalIgnoreCase);
+            boneOwner = human;   // v56: remember which instance the cache belongs to
             if (human == null) return;
             foreach (var t in human.gameObject.GetComponentsInChildren<Transform>(true))
             {
@@ -7219,6 +7460,34 @@ public class HeadBridgePlugin : BasePlugin
     static List<SkinnedMeshRenderer> stickyFace;
 
     static void ClearStickyExpr() { stickyExpr = null; stickyFace = null; }
+
+    // Force-disable renderers by name substring (diagnostic isolation). The game re-enables head
+    // accessories every frame, so the set is reapplied from the FaceBlendShape LateUpdate postfix.
+    static readonly HashSet<string> hideRendSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    static void ApplyHideRend(HumanCustom hc, Cmd c)
+    {
+        if (!string.IsNullOrEmpty(c.showRend))
+            foreach (var s in c.showRend.Split(',')) { var t = s.Trim(); if (t.Length > 0) hideRendSet.Remove(t); }
+        if (!string.IsNullOrEmpty(c.hideRend))
+            foreach (var s in c.hideRend.Split(',')) { var t = s.Trim(); if (t.Length > 0) hideRendSet.Add(t); }
+        ReapplyHideRend();
+        Append("hideRend set=[" + string.Join(",", hideRendSet) + "]");
+    }
+    static void ReapplyHideRend()
+    {
+        if (hideRendSet.Count == 0 || human == null) return;
+        try
+        {
+            foreach (var r in human.gameObject.GetComponentsInChildren<Renderer>(true))
+            {
+                if (r == null) continue;
+                string nm = r.name ?? "";
+                foreach (var t in hideRendSet)
+                    if (nm.IndexOf(t, StringComparison.OrdinalIgnoreCase) >= 0) { try { r.enabled = false; } catch { } break; }
+            }
+        }
+        catch { }
+    }
 
     static void ApplyStickyExpr()
     {
@@ -8615,7 +8884,9 @@ public class HeadBridgePlugin : BasePlugin
         try { return UnityEngine.Object.FindObjectOfType<H.HScene>() != null; } catch { return false; }
     }
 
-    static string SceneTag() { return ctxMaker ? "maker" : (ctxH || InHScene()) ? "hscene" : ctxFreeH ? "freeh" : "other"; }
+    // H scenes keep a HumanCustom instance alive for their actors. Presence of HumanCustom therefore
+    // does not prove that the maker is active; the H scene flag must win or WaitScene times out at 90 s.
+    static string SceneTag() { return (ctxH || InHScene()) ? "hscene" : ctxFreeH ? "freeh" : ctxMaker ? "maker" : "other"; }
 
     static void GlobalTick()
     {
@@ -8629,8 +8900,9 @@ public class HeadBridgePlugin : BasePlugin
             try { ctxH = InHScene(); } catch { ctxH = false; }
         }
         if (sceneWait != 0) { WaitScene(); return; }
-        if (!ctxMaker) GlobalRun();
-        if (!ctxMaker && step == 99 && File.Exists(CmdPath))
+        bool makerCtx = SceneTag() == "maker";
+        if (!makerCtx) GlobalRun();
+        if (!makerCtx && step == 99 && File.Exists(CmdPath))
         {
             try
             {
@@ -8654,19 +8926,22 @@ public class HeadBridgePlugin : BasePlugin
                 ClearCmdErrors();
                 if (!string.IsNullOrEmpty(cur.scene)) { if (RequestScene(cur.scene)) { step = 97; stepAt = now; } else { WriteResult(cur); qi++; step = 1; } break; }
                 if (!string.IsNullOrEmpty(cur.hstart)) { if (DoHStart(cur)) { step = 97; stepAt = now; } else { WriteResult(cur); qi++; step = 1; } break; }
+                if (!string.IsNullOrEmpty(cur.abprobe)) { ProbeAB(cur.abprobe); WriteResult(cur); qi++; step = 1; stepAt = now; break; }
                 human = FindContextHuman();
+                RebuildBoneCache();
+                RefreshVisCache();
                 if (InHScene())
                 {
                     if (cur.nsfw != 1) { cur.nsfw = 1; Append("H scene: nsfw filter forced on"); }
                     ApplyVisibilityH(cur);
                 }
-                else if (human != null) { RebuildBoneCache(); RefreshVisCache(); ApplyVisibility(null, cur); }
+                else if (human != null) ApplyVisibility(null, cur);
                 step = 2; stepAt = now; Append("gshot[" + qi + "] scene=" + SceneTag() + " out=" + cur.outName); break;
             case 2:
                 if (now - stepAt < 3f + extraSettle) return;
                 if (InHScene()) ApplyVisibilityH(cur);   // H animation re-enables renderers every frame
                 if (cur.frame != 0) FrameShot(null, cur);
-                if (cur.shot != 0) ShootCam(cur.w, cur.h, cur.outName); else Append("action-only (no shot)");
+                if (cur.shot != 0) ShootCam(cur); else Append("action-only (no shot)");
                 WriteResult(cur);
                 extraSettle = 0f;
                 qi++; step = 1; stepAt = now; break;
@@ -8675,36 +8950,53 @@ public class HeadBridgePlugin : BasePlugin
 
     // ScreenshotHandlerBase only exists in the maker. Elsewhere capture the whole framebuffer
     // (ScreenCapture) so screen-space-overlay UI is included; fall back to camera.Render+ReadPixels.
-    static void ShootCam(int w, int h, string fname)
+    static void ShootCam(Cmd c)
     {
         Texture2D tex = null; RenderTexture rt = null;
+        int w = c.w, h = c.h;
+        string fname = c.outName;
         try
         {
-            try { tex = ScreenCapture.CaptureScreenshotAsTexture(); } catch (Exception e) { Append("ScreenCapture fail " + e.Message); }
-            if (tex != null)
+            // frame:0 means "the current game screen", including overlay UI. A framed head/body shot
+            // instead renders the selected camera directly so the H choice panel cannot cover the face.
+            if (c.frame == 0)
             {
-                byte[] png = tex.EncodeToPNG();
-                File.WriteAllBytes(Path.Combine(OutDir, fname), png);
-                Append("WROTE(screen) " + fname + " " + tex.width + "x" + tex.height + " " + png.Length + "B");
-                return;
+                try { tex = ScreenCapture.CaptureScreenshotAsTexture(); } catch (Exception e) { Append("ScreenCapture fail " + e.Message); }
+                if (tex != null)
+                {
+                    byte[] png = tex.EncodeToPNG();
+                    File.WriteAllBytes(Path.Combine(OutDir, fname), png);
+                    Append("WROTE(screen) " + fname + " " + tex.width + "x" + tex.height + " " + png.Length + "B");
+                    return;
+                }
             }
             var cam = Camera.main != null ? Camera.main : UnityEngine.Object.FindObjectOfType<Camera>();
             if (cam == null) { Err("ShootCam: no camera"); return; }
             int rw = Mathf.Max(64, w), rh = Mathf.Max(64, h);
-            rt = new RenderTexture(rw, rh, 24, RenderTextureFormat.ARGB32);
-            var prev = cam.targetTexture;
-            var prevActive = RenderTexture.active;
-            cam.targetTexture = rt;
-            cam.Render();
-            RenderTexture.active = rt;
-            tex = new Texture2D(rw, rh, TextureFormat.RGB24, false);
-            tex.ReadPixels(new Rect(0, 0, rw, rh), 0, 0);
-            tex.Apply();
-            cam.targetTexture = prev;
-            RenderTexture.active = prevActive;
-            byte[] png2 = tex.EncodeToPNG();
-            File.WriteAllBytes(Path.Combine(OutDir, fname), png2);
-            Append("WROTE(cam) " + fname + " " + rw + "x" + rh + " " + png2.Length + "B");
+            GameObject captureGo = new GameObject("HeadBridgeCaptureCamera");
+            try
+            {
+                var captureCam = captureGo.AddComponent<Camera>();
+                captureCam.CopyFrom(cam);
+                captureCam.transform.SetPositionAndRotation(cam.transform.position, cam.transform.rotation);
+                captureCam.enabled = false;
+                captureCam.clearFlags = CameraClearFlags.SolidColor;
+                captureCam.backgroundColor = c.bg;
+                rt = new RenderTexture(rw, rh, 24, RenderTextureFormat.ARGB32);
+                var prevActive = RenderTexture.active;
+                captureCam.targetTexture = rt;
+                RenderTexture.active = rt;
+                captureCam.Render();
+                tex = new Texture2D(rw, rh, TextureFormat.RGB24, false);
+                tex.ReadPixels(new Rect(0, 0, rw, rh), 0, 0);
+                tex.Apply();
+                captureCam.targetTexture = null;
+                RenderTexture.active = prevActive;
+                byte[] png2 = tex.EncodeToPNG();
+                File.WriteAllBytes(Path.Combine(OutDir, fname), png2);
+                Append("WROTE(cam) " + fname + " " + rw + "x" + rh + " " + png2.Length + "B src=" + cam.name);
+            }
+            finally { UnityEngine.Object.Destroy(captureGo); }
         }
         catch (Exception e) { Err("ShootCam " + e.Message); }
         finally
@@ -8725,27 +9017,288 @@ public class HeadBridgePlugin : BasePlugin
         return null;
     }
 
-    // NSFW filtering across the WHOLE H scene (every actor), not just one character root.
+    // Filtering across the WHOLE H scene (every actor). subject=head is a safe inspection mode:
+    // only the selected female's face pieces remain visible, with no body or overlay UI in the capture.
+    static int hNsfwFiltered = -1;
+    static readonly Dictionary<int, bool> hVisInit = new Dictionary<int, bool>();
     static void ApplyVisibilityH(Cmd c)
     {
         try
         {
-            int hit = 0; var tokens = new List<string>();
+            int hit = 0, total = 0, kept = 0, skipInitDisabled = 0; var tokens = new List<string>();
+            bool headOnly = c != null && !IsBody(c);
+            var faceIds = new HashSet<int>();
+            if (headOnly)
+                foreach (var fr in FaceRenderers())
+                    if (fr != null) faceIds.Add(fr.GetInstanceID());
             foreach (var r in UnityEngine.Object.FindObjectsOfType<Renderer>())
             {
                 if (r == null) continue;
+                total++;
+                int id = r.GetInstanceID();
+                if (!hVisInit.ContainsKey(id)) hVisInit[id] = r.enabled;
                 string nm = r.name ?? "";
-                bool want = r.enabled;
                 string tok = NsfwToken(nm);
+                // v64: head mode must NEVER re-enable a renderer the game had disabled (hidden outfit
+                // slots / duplicate pieces) - resurrecting those across the H per-frame pipeline is the
+                // confirmed AV trigger. want = was-enabled-at-first-sight AND (face OR head-piece).
+                bool match = faceIds.Contains(id) || IsHeadPiece(nm);
+                bool want = headOnly ? (hVisInit[id] && match) : hVisInit[id];
+                if (headOnly && match && !hVisInit[id]) skipInitDisabled++;
                 if (tok != null) { want = false; if (!tokens.Contains(tok)) tokens.Add(tok); }
-                if (c != null && MatchList(nm, c.show)) want = true;
+                if (c != null && tok == null && MatchList(nm, c.show)) want = true;
                 if (c != null && MatchList(nm, c.hide)) want = false;
                 if (r.enabled != want) { try { r.enabled = want; } catch { } }
                 if (!want && tok != null) hit++;
+                if (want) kept++;
             }
-            Append("H visibility nsfwFiltered=" + hit + (tokens.Count > 0 ? " [" + string.Join("/", tokens.ToArray()) + "]" : ""));
+            hNsfwFiltered = hit;
+            Append("H visibility mode=" + (headOnly ? "head" : "body") + " kept=" + kept
+                + " nsfwFiltered=" + hit + " initDisabledSkipped=" + skipInitDisabled
+                + " of " + total + (tokens.Count > 0 ? " [" + string.Join("/", tokens.ToArray()) + "]" : ""));
         }
         catch (Exception e) { Append("ApplyVisibilityH " + e.Message); }
+    }
+
+    // v61 read-only probe of the ILLGames asset-bundle pipeline. Answers, with runtime evidence, why a
+    // MOD-bundle TextAsset load logs "TextAssetData none": which manifest names exist in
+    // ManifestBundlePack, whether the MOD bundle is in _mainBundle.LoadedAssetBundles, whether the
+    // AssetBundleData for (bundle,asset) is a *simulation* entry, and what LoadAsset returns
+    // (isDone + GetAsset<TextAsset> bytes) per manifest value. No scene mutation besides a real
+    // idempotent LoadAsset call with the same arguments the game itself uses.
+    static void ProbeAB(string spec)
+    {
+        try
+        {
+            var abm = FindBridgeType("ILLGames.AssetBundleManager", "AssetBundleManager");
+            if (abm == null) { Append("abprobe: no AssetBundleManager type"); return; }
+            Type abdT = FindBridgeType("ILLGames.AssetBundleData", "AssetBundleData");
+            const BindingFlags FS = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
+            const BindingFlags FI = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+            string mainName = "?";
+            try
+            {
+                var pm = abm.GetProperty("MAIN_MANIFEST_NAME", FS);
+                if (pm != null) mainName = "" + pm.GetValue(null, null);
+                else { var fm = abm.GetField("MAIN_MANIFEST_NAME", FS); if (fm != null) mainName = "" + fm.GetValue(null); }
+            }
+            catch (Exception e) { mainName = "threw " + e.Message; }
+            Append("abprobe MAIN_MANIFEST_NAME=" + mainName);
+            try
+            {
+                var pp = abm.GetProperty("ManifestBundlePack", FS);
+                var d = pp == null ? null : pp.GetValue(null, null) as System.Collections.IDictionary;
+                if (d == null) Append("abprobe ManifestBundlePack = null");
+                else
+                {
+                    var ks = new List<string>();
+                    foreach (var k in d.Keys) ks.Add("" + k);
+                    Append("abprobe ManifestBundlePack keys(" + ks.Count + ")=[" + string.Join(",", ks.ToArray()) + "]");
+                }
+            }
+            catch (Exception e) { Append("abprobe ManifestBundlePack threw " + e.Message); }
+            try
+            {
+                var pmb = abm.GetProperty("_mainBundle", FS);
+                object mb = pmb == null ? null : pmb.GetValue(null, null);
+                if (mb == null) Append("abprobe _mainBundle = null");
+                else
+                {
+                    var pl = mb.GetType().GetProperty("LoadedAssetBundles", FI);
+                    var dd = pl == null ? null : pl.GetValue(mb, null) as System.Collections.IDictionary;
+                    if (dd == null) Append("abprobe mainBundle.LoadedAssetBundles = null");
+                    else
+                    {
+                        int tot = dd.Count, han = 0;
+                        var hanKeys = new List<string>();
+                        foreach (System.Collections.DictionaryEntry de in dd)
+                        {
+                            string k = "" + de.Key;
+                            if (k.IndexOf("hanabi", StringComparison.OrdinalIgnoreCase) >= 0) { han++; hanKeys.Add(k); }
+                            if (k.IndexOf("oo_base", StringComparison.OrdinalIgnoreCase) >= 0) hanKeys.Add("[oo]" + k);
+                        }
+                        Append("abprobe mainBundle.loaded total=" + tot + " hits(" + han + ")=[" + string.Join(",", hanKeys.ToArray()) + "]");
+                    }
+                }
+            }
+            catch (Exception e) { Append("abprobe mainBundle threw " + e.Message); }
+            var mGl = abm.GetMethod("GetLoadedAssetBundle", FS, null, new[] { typeof(string), typeof(string) }, null);
+            MethodInfo mLoad = null;
+            foreach (var mm in abm.GetMethods(FS))
+            {
+                if (mm.Name != "LoadAsset") continue;
+                var ps = mm.GetParameters();
+                if (ps.Length == 4 && ps[0].ParameterType == typeof(string) && ps[1].ParameterType == typeof(string))
+                { mLoad = mm; break; }
+            }
+            Type taT = typeof(UnityEngine.TextAsset);
+            foreach (var pairRaw in spec.Split(';'))
+            {
+                string pair = pairRaw.Trim();
+                if (pair.Length == 0) continue;
+                var kv = pair.Split('|');
+                string b = kv[0], an = kv.Length > 1 ? kv[1] : "";
+                Append("abprobe == " + b + " / " + an);
+                foreach (var man in new[] { null, "abdata", mainName })
+                {
+                    if (mGl == null) { Append("   no GetLoadedAssetBundle"); break; }
+                    try
+                    {
+                        object lb = mGl.Invoke(null, new object[] { b, man });
+                        Append("   GetLoadedAssetBundle(manifest=" + (man == null ? "<null>" : man) + ") -> "
+                            + (lb == null ? "NULL" : lb.GetType().Name));
+                    }
+                    catch (Exception e) { Append("   GetLoadedAssetBundle(manifest=" + (man == null ? "<null>" : man) + ") threw " + e.Message); }
+                }
+                if (abdT != null)
+                {
+                    try
+                    {
+                        var ctor = abdT.GetConstructor(new[] { typeof(string), typeof(string) });
+                        object bd = ctor == null ? null : ctor.Invoke(new object[] { b, an });
+                        if (bd == null) Append("   no AssetBundleData(string,string) ctor");
+                        else
+                        {
+                            string rep = "";
+                            foreach (var pn in new[] { "IsEmpty", "IsFile", "isSimulation" })
+                                try { var p = abdT.GetProperty(pn, FI); if (p != null) rep += pn + "=" + p.GetValue(bd, null) + " "; } catch { rep += pn + "=threw "; }
+                            try { var p = abdT.GetProperty("bundlePath", FI); if (p != null) rep += "bundlePath=" + p.GetValue(bd, null); } catch { }
+                            try
+                            {
+                                var p = abdT.GetProperty("AllAssetNames", FI);
+                                object a = p == null ? null : p.GetValue(bd, null);
+                                string nrep;
+                                if (a == null) nrep = "NULL";
+                                else
+                                {
+                                    try
+                                    {
+                                        var lp = a.GetType().GetProperty("Length");
+                                        nrep = "" + (lp == null ? "?" : lp.GetValue(a, null));
+                                    }
+                                    catch (Exception e2) { nrep = "len-threw"; }
+                                }
+                                rep += " AllAssetNames=" + nrep;
+                            }
+                            catch (Exception e) { rep += " AllAssetNames=threw(" + e.Message + ")"; }
+                            Append("   AssetBundleData: " + rep);
+                        }
+                    }
+                    catch (Exception e) { Append("   AssetBundleData probe threw " + e.Message); }
+                }
+                foreach (var man in new[] { null, "abdata" })
+                {
+                    if (mGl == null) break;
+                    object lb = null;
+                    try { lb = mGl.Invoke(null, new object[] { b, man }); } catch { }
+                    if (lb == null) continue;
+                    // v65 direct evidence:UnityEngine.AssetBundle -> sync LoadAsset<TextAsset>, with
+                    // instance id + byte length + sha1 prefix (live MOD vs vanilla byte compare).
+                    try
+                    {
+                        object abundle = null;
+                        foreach (var pn in new[] { "AssetBundle", "assetBundle", "Bundle" })
+                        {
+                            var pab = lb.GetType().GetProperty(pn, FI);
+                            if (pab != null) { try { abundle = pab.GetValue(lb, null); } catch { }
+                                if (abundle != null) break; }
+                        }
+                        if (abundle == null) { Append("   AB-fetch(manifest=" + (man ?? "<null>") + "): no AssetBundle prop on " + lb.GetType().Name); continue; }
+                        var abT2 = abundle.GetType();
+                        MethodInfo mLA = null;
+                        foreach (var mm in abT2.GetMethods(BindingFlags.Public | BindingFlags.Instance))
+                        {
+                            var ps = mm.GetParameters();
+                            if (mm.Name == "LoadAsset" && ps.Length == 2 && ps[0].ParameterType == typeof(string) && ps[1].ParameterType == typeof(Type))
+                            { mLA = mm; break; }
+                        }
+                        if (mLA == null) { Append("   AB-fetch: no LoadAsset(string,Type) on " + abT2.Name); continue; }
+                        object asst = mLA.Invoke(abundle, new object[] { an, taT });
+                        var taj = asst as UnityEngine.TextAsset;
+                        if (taj == null) { Append("   AB.LoadAsset(manifest=" + (man ?? "<null>") + ") -> NULL"); continue; }
+                        byte[] by = null;
+                        try { by = taj.bytes; } catch { }
+                        // FNV-1a (pure arithmetic - BepInEx runtime lacks Crypto primitives assembly)
+                        string sha = "?";
+                        try
+                        {
+                            if (by != null)
+                            {
+                                ulong fv = 14695981039346656037UL;
+                                for (int zi = 0; zi < by.Length; zi++)
+                                { fv ^= by[zi]; fv *= 1099511628211UL; }
+                                sha = fv.ToString("x16");
+                            }
+                        }
+                        catch { }
+                        Append("   AB.LoadAsset(manifest=" + (man ?? "<null>") + ") -> TextAsset inst="
+                            + taj.GetInstanceID() + " len=" + (by == null ? -1 : by.Length) + " fnv=" + sha);
+                    }
+                    catch (Exception e) { Append("   AB-fetch threw " + e.Message); }
+                    break; // first successful manifest is enough
+                }
+                foreach (var man in new[] { null, "abdata" })
+                {
+                    if (mLoad == null) { Append("   no LoadAsset(4-arg)"); break; }
+                    try
+                    {
+                        // the game signature's Type parameter is the il2cpp mirror of System.Type
+                        object typeArg = taT;
+                        var pt = mLoad.GetParameters()[2].ParameterType;
+                        if (pt.FullName != "System.Type")
+                        {
+                            // v65: the codebase's own idiom (Il2CppType.Of<TextAsset>) is the proper
+                            // System.Type -> il2cpp mirror; captured game Type is the fallback.
+                            object mir = null;
+                            try
+                            {
+                                var cppT = Type.GetType("Il2CppInterop.Runtime.Il2CppType, Il2CppInterop.Runtime");
+                                var ofm = cppT == null ? null : cppT.GetMethod("Of", Type.EmptyTypes);
+                                if (ofm != null) mir = ofm.MakeGenericMethod(taT).Invoke(null, null);
+                            }
+                            catch { }
+                            if (mir != null && pt.IsInstanceOfType(mir)) typeArg = mir;
+                            else if (capturedType != null && pt.IsInstanceOfType(capturedType)) typeArg = capturedType;
+                            else
+                            {
+                                object conv = null;
+                                foreach (var om in pt.GetMethods(BindingFlags.Public | BindingFlags.Static))
+                                {
+                                    if (om.Name != "op_Implicit") continue;
+                                    var op2 = om.GetParameters();
+                                    if (op2.Length == 1 && (op2[0].ParameterType == typeof(Type) || op2[0].ParameterType.FullName == "System.Type"))
+                                    { conv = om.Invoke(null, new object[] { taT }); break; }
+                                }
+                                if (conv != null) typeArg = conv;
+                            }
+                        }
+                        object op = mLoad.Invoke(null, new object[] { b, an, typeArg, man });
+                        if (op == null) { Append("   LoadAsset(manifest=" + (man ?? "<null>") + ") -> NULL op"); continue; }
+                        string st = "LoadAsset(manifest=" + (man ?? "<null>") + ") op=" + op.GetType().Name;
+                        var pi = op.GetType().GetProperty("isDone", FI) ?? op.GetType().GetProperty("IsDone", FI);
+                        if (pi != null) { try { st += " isDone=" + pi.GetValue(op, null); } catch { }
+                        }
+                        MethodInfo ga = null;
+                        foreach (var mm in op.GetType().GetMethods(FI))
+                            if (mm.Name == "GetAsset" && mm.IsGenericMethod && mm.GetParameters().Length == 0) { ga = mm; break; }
+                        if (ga == null) st += " no GetAsset<T>";
+                        else
+                        {
+                            try
+                            {
+                                object asst = ga.MakeGenericMethod(taT).Invoke(op, null);
+                                var ta = asst as UnityEngine.TextAsset;
+                                st += " GetAsset=" + (ta == null ? "null" : (ta.bytes == null ? "obj-nullbytes" : "bytes=" + ta.bytes.Length));
+                            }
+                            catch (Exception e) { st += " GetAsset threw " + e.Message; }
+                        }
+                        Append("   " + st);
+                    }
+                    catch (Exception e) { Append("   LoadAsset(manifest=" + (man ?? "<null>") + ") threw " + e.Message); }
+                }
+            }
+        }
+        catch (Exception e) { Append("abprobe FAIL " + e.Message + Inn(e)); }
     }
 
     static bool RequestScene(string name)
@@ -8768,36 +9321,71 @@ public class HeadBridgePlugin : BasePlugin
         catch (Exception e) { Err("scene " + e.Message + Inn(e)); return false; }
     }
 
+    static float hCoreAt = 0f;
+
     static void WaitScene()
     {
         float now = Time.realtimeSinceStartup;
         bool arrived = false;
         if (sceneTarget == "maker") { try { var hc = UnityEngine.Object.FindObjectOfType<HumanCustom>(); arrived = hc != null && hc.Human != null; } catch { } }
-        else if (sceneTarget == "freeh") arrived = ctxFreeH;
+        else if (sceneTarget == "freeh") arrived = ctxFreeH && SceneTag() == "freeh";
         else if (sceneTarget == "title") arrived = !ctxMaker && !ctxFreeH && !ctxH;
         else if (sceneTarget == "hscene")
         {
+            // The H scene appears in stages: the female Human spawns first (still parked under
+            // ________Stashing at the origin), then the game's own HScene.Start coroutine finishes
+            // the male load, picks the start animation and moves everyone into place. Reporting at
+            // the first stage would show pos=(0,0,0) and an unwired character-choice panel, so wait
+            // for the panel to fill (with a bounded fallback) before declaring the scene arrived.
             try
             {
                 var hm = UnityEngine.Object.FindObjectOfType<Manager.HSceneManager>();
-                arrived = ctxH && hm != null && hm.Females != null && hm.Females.Length > 0 && hm.Females[0] != null;
+                bool core = ctxH && SceneTag() == "hscene" && hm != null
+                    && hm.Females != null && hm.Females.Length > 0 && hm.Females[0] != null;
+                if (core && hCoreAt == 0f) hCoreAt = now;
+                bool wired = false, placed = false;
+                try
+                {
+                    var cc = hm != null && hm.Hscene != null ? hm.Hscene._chaChoice : null;
+                    wired = cc != null && cc._females != null && cc._females.Length > 0;
+                }
+                catch { wired = false; }
+                try
+                {
+                    var f0 = hm != null && hm.Females.Length > 0 ? hm.Females[0] : null;
+                    if (f0 != null && f0.transform != null)
+                    {
+                        var p = f0.transform.position;
+                        placed = p.x * p.x + p.z * p.z > 1e-4f || (p.y > 0.001f || p.y < -0.001f);
+                    }
+                }
+                catch { placed = false; }
+                arrived = core && wired && placed;
             }
             catch { }
         }
         if (arrived)
         {
             DumpHFields();
-            if (sceneTarget == "hscene") extraSettle = 6f;   // let the H character finish instantiating
+            if (sceneTarget == "hscene")
+            {
+                human = FindContextHuman();
+                RebuildBoneCache();
+                RefreshVisCache();
+                cur.nsfw = 1;
+                ApplyVisibilityH(cur);
+                extraSettle = 6f; hCoreAt = 0f; // let the H character finish instantiating
+            }
             Append("scene arrived " + sceneTarget + " @+" + (int)(now - stepAt) + "s");
             WriteResult(cur); qi++;
-            step = ctxMaker ? 0 : 1; stepAt = now; sceneWait = 0; sceneTarget = null;
+            step = SceneTag() == "maker" ? 0 : 1; stepAt = now; sceneWait = 0; sceneTarget = null;
         }
         else if (now - stepAt > 90f)
         {
             DumpHFields();
             Err("scene timeout 90s waiting for " + sceneTarget + " (scene=" + SceneTag() + ")");
             WriteResult(cur); qi++;
-            step = ctxMaker ? 0 : 1; stepAt = now; sceneWait = 0; sceneTarget = null;
+            step = SceneTag() == "maker" ? 0 : 1; stepAt = now; sceneWait = 0; sceneTarget = null;
         }
     }
 
@@ -8811,100 +9399,679 @@ public class HeadBridgePlugin : BasePlugin
                 + " Females.len=" + (hm.Females != null ? hm.Females.Length : -1)
                 + " F0=" + (hm.Females != null && hm.Females.Length > 0 && hm.Females[0] != null)
                 + " Hscene=" + (hm.Hscene != null) + " MapID=" + hm.MapID);
+            var hs = hm.Hscene;
+            if (hs != null)
+            {
+                int cf = hs._chaFemales != null ? hs._chaFemales.Length : -1;
+                bool cf0 = hs._chaFemales != null && hs._chaFemales.Length > 0 && hs._chaFemales[0] != null;
+                var cc = hs._chaChoice;
+                int ccf = cc != null && cc._females != null ? cc._females.Length : -1;
+                bool ccf0 = cc != null && cc._females != null && cc._females.Length > 0 && cc._females[0] != null;
+                Append("hscene inner _chaFemales.len=" + cf + " cf0=" + cf0 + " chaChoice._females.len=" + ccf + " ccf0=" + ccf0);
+                if (hm.Females != null && hm.Females.Length > 0 && hm.Females[0] != null)
+                {
+                    var h0 = hm.Females[0];
+                    Append("hscene F0 go=" + (h0.gameObject != null ? h0.gameObject.name : "null")
+                        + " active=" + (h0.gameObject != null && h0.gameObject.activeInHierarchy)
+                        + " pos=" + (h0.transform != null ? VP(h0.transform.position) : "?")
+                        + " parent=" + (h0.transform != null && h0.transform.parent != null ? h0.transform.parent.name : "<none>"));
+                }
+            }
         }
         catch (Exception e) { Append("DumpHFields " + e.Message); }
     }
 
-    // Free H start: direct manager entry (set card fields + load HScene), UI-mimic fallback.
+    // Free H start through the game's own manager. The card arrays must retain their slot count and
+    // the partner card must exist; otherwise HScene.Start aborts silently before placement/UI setup.
     static bool DoHStart(Cmd c)
     {
         try
         {
             string path = ResolveCardPath(c.hstart);
             if (!File.Exists(path)) { Err("hstart card missing " + path); return false; }
-            // direct route: set the manager's card fields then load the HScene scene (the FreeH start
-            // button's effect). Diagnosed via the field dump in WaitScene.
-            var hmD = UnityEngine.Object.FindObjectOfType<Manager.HSceneManager>();
-            if (hmD != null)
-            {
-                try
-                {
-                    var arrD = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStringArray(1);
-                    arrD[0] = path;
-                    hmD.PngFemales = arrD;
-                    hmD.MapID = c.hmap;   // leave PngMale at the game's default (empty string stalls the male load)
-                    Append("hstart set PngFemales=" + path + " MapID=" + c.hmap + " Females.len=" + (hmD.Females != null ? hmD.Females.Length : -1));
-                    hmD.LoadHScene();   // does the H resource-table setup a bare LoadSceneAsync(HScene) skips
-                    sceneWait = 1; sceneTarget = "hscene";
-                    Append("hstart direct(LoadHScene) card=" + path);
-                    return true;
-                }
-                catch (Exception e) { Append("hstart direct fail " + e.Message + Inn(e) + " -> UI route"); }
-            }
-            var fh = UnityEngine.Object.FindObjectOfType<HC.Scene.FreeHScene>();
-            if (fh != null)
-            {
-                try
-                {
-                    HC.Scene.FreeH.CharaInfoItem item = null;
-                    var infos = fh._charaInfos;
-                    if (infos != null)
-                        for (int i = 0; i < infos.Length; i++) { var it = infos[i]; if (it != null && it.Sex == 1) { item = it; break; } }
-                    if (item == null && infos != null && infos.Length > 0) item = infos[0];
-                    HC.Scene.FreeH.FreeHCharaSelectUI sui = null;
-                    var suis = fh._charaSelectUI;
-                    if (suis != null)
-                        for (int i = 0; i < suis.Length; i++) { var s = suis[i]; if (s != null && s._sex == 1) { sui = s; break; } }
-                    if (sui == null && suis != null && suis.Length > 0) sui = suis[0];
-                    if (item != null && sui != null && fh._btnStart != null)
-                    {
-                        fh.OpenCharaSelect(item);
-                        try { sui.CreateList(); } catch (Exception e) { Append("hstart CreateList " + e.Message); }
-                        HC.GameLoadCharaFileSystem.GameCharaFileInfo found = null;
-                        var list = sui._charaFemaleList;
-                        if (list != null)
-                            for (int i = 0; i < list.Count; i++)
-                            {
-                                var fi = list[i];
-                                if (fi == null) continue;
-                                string fp = fi.FullPath;
-                                if (fp != null && fp.Replace("\\", "/").Equals(path.Replace("\\", "/"), StringComparison.OrdinalIgnoreCase)) { found = fi; break; }
-                            }
-                        Append("hstart list=" + (list != null ? list.Count : -1) + " found=" + (found != null));
-                        if (found != null)
-                        {
-                            CallAuto(sui, sui.GetType(), "Entry", new object[] { found });
-                            fh._btnStart.onClick.Invoke();
-                            sceneWait = 1; sceneTarget = "hscene";
-                            Append("hstart UI-mimic route card=" + path);
-                            return true;
-                        }
-                        // card not in the list: register a minimal info directly on the slot
-                        var info = new HC.GameLoadCharaFileSystem.GameCharaFileInfo();
-                        info.FullPath = path; info.FileName = Path.GetFileNameWithoutExtension(path);
-                        info.Name = Path.GetFileNameWithoutExtension(path); info.Sex = 1;
-                        item.Set(info);
-                        fh._btnStart.onClick.Invoke();
-                        sceneWait = 1; sceneTarget = "hscene";
-                        Append("hstart UI-set route card=" + path);
-                        return true;
-                    }
-                    Append("hstart UI route: missing item/sui/button -> direct route");
-                }
-                catch (Exception e) { Append("hstart UI route fail " + e.Message + Inn(e) + " -> direct route"); }
-            }
             var hm = UnityEngine.Object.FindObjectOfType<Manager.HSceneManager>();
             if (hm == null) { Err("hstart: no HSceneManager"); return false; }
-            var arr = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStringArray(1);
-            arr[0] = path;
-            hm.PngFemales = arr;
+            string malePath = string.IsNullOrEmpty(c.hmale) ? FirstMaleCard() : ResolveMalePath(c.hmale);
+            if (string.IsNullOrEmpty(malePath) || !File.Exists(malePath))
+            {
+                Err("hstart male card missing " + (malePath ?? "<none>"));
+                return false;
+            }
+
+            int nf = 2;
+            try { if (hm.PngFemales != null && hm.PngFemales.Length > nf) nf = hm.PngFemales.Length; } catch { }
+            var females = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStringArray(nf);
+            females[0] = path;
+            for (int i = 1; i < nf; i++) females[i] = "";
+            hm.PngFemales = females;
             hm.MapID = c.hmap;
-            hm.LoadHScene();
-            sceneWait = 1; sceneTarget = "hscene";
-            Append("hstart direct route card=" + path + " map=" + c.hmap);
+            SetMemberVal(hm, "PngMale", malePath);
+            SetMemberVal(hm, "PngMaleSecond", "");
+            Append("hstart set PngMale=" + malePath);
+            Append("hstart set PngFemales(len=" + nf + ")[0]=" + path + " MapID=" + c.hmap);
+            hVisInit.Clear();
+            hNsfwFiltered = -1;
+            hm.LoadHScene(); // also initializes H resources; a bare LoadSceneAsync(HScene) hangs
+            sceneWait = 1; sceneTarget = "hscene"; hCoreAt = 0f;
             return true;
         }
         catch (Exception e) { Err("hstart " + e.Message + Inn(e)); return false; }
+    }
+
+    // =====================================================================================
+    // v55 free-H flow: the bare HSceneManager.LoadHScene() route spawns the character but leaves it
+    // at the world origin with HSceneSpriteChaChoice._females null, so the FreeH start button clearly
+    // does more. This block measures that instead of guessing:
+    //   * TraceInstall()   - Harmony postfixes on the H-scene init methods, one log line per hit
+    //   * WatchTick()      - one compact live-state line per second while a start is in flight
+    //   * ProbeFreeH()     - the FreeH screen's slots / map selector / start button, as the game set them
+    //   * ProbeHScene()    - every HScene field that could explain a missing position or dropdown
+    //   * TryAnim()        - call the start-animation steps by hand after a bare LoadHScene
+    // =====================================================================================
+    static float watchUntil = -1f;
+    static float watchLast = -1f;
+    static int watchSeq = 0;
+    static bool tracesOn = false;
+
+    static string VP(Vector3 v)
+    {
+        return "(" + v.x.ToString("0.###", CultureInfo.InvariantCulture) + ", "
+                   + v.y.ToString("0.###", CultureInfo.InvariantCulture) + ", "
+                   + v.z.ToString("0.###", CultureInfo.InvariantCulture) + ")";
+    }
+
+    static void WatchOn(float secs)
+    {
+        watchUntil = Time.realtimeSinceStartup + secs;
+        watchLast = -1f;
+        watchSeq = 0;
+        Append("watch on " + (int)secs + "s");
+    }
+
+    static void WatchTick()
+    {
+        if (watchUntil < 0f) return;
+        float now = Time.realtimeSinceStartup;
+        if (now > watchUntil) { Append("watch end [" + HStateLine() + "]"); watchUntil = -1f; return; }
+        if (now - watchLast < 1f) return;
+        watchLast = now;
+        Append("watch[" + (watchSeq++) + "] " + HStateLine());
+    }
+
+    // Compact live state of the H scene. Every field here is one of the steps the start button takes.
+    static string HStateLine()
+    {
+        var sb = new System.Text.StringBuilder();
+        try
+        {
+            var hm = UnityEngine.Object.FindObjectOfType<Manager.HSceneManager>();
+            if (hm == null) return "mgr=null";
+            sb.Append("mgr=1 F=" + (hm.Females != null ? hm.Females.Length : -1));
+            sb.Append(" f0=" + (hm.Females != null && hm.Females.Length > 0 && hm.Females[0] != null));
+            sb.Append(" map=" + hm.MapID);
+            var hs = hm.Hscene;
+            if (hs == null) { sb.Append(" hs=0"); return sb.ToString(); }
+            sb.Append(" hs=1 anim=" + (hs.StartAnimInfo != null) + " aInfo=" + (hs._aInfo != null)
+                + " nowStart=" + hs._nowStart + " mode=" + hs._mode + " modeCtrl=" + hs._modeCtrl
+                + " ended=" + hs.IsEnded + " lstAnim=" + (hs._lstAnimInfo != null ? hs._lstAnimInfo.Length : -1));
+            var cc = hs._chaChoice;
+            sb.Append(" ccFem=" + (cc != null && cc._females != null ? cc._females.Length : -1));
+            try
+            {
+                var f = hm.Females[0];
+                sb.Append(" headId=" + f.fileFace.headId);
+                var smr = f.face != null && f.face.rendFace != null ? AsSMR(f.face.rendFace) : null;
+                var mesh = smr != null ? smr.sharedMesh : null;
+                sb.Append(" face=" + (mesh != null ? mesh.name : "null") + " verts=" + (mesh != null ? mesh.vertexCount : -1));
+            }
+            catch (Exception e) { sb.Append(" faceErr=" + e.Message); }
+            if (hs._chaFemales != null)
+                for (int i = 0; i < hs._chaFemales.Length && i < 2; i++)
+                {
+                    var hu = hs._chaFemales[i];
+                    sb.Append(" cf" + i + "=" + (hu == null ? "null" : VP(hu.transform.position)));
+                }
+            if (hs._chaFemalesTrans != null)
+                for (int i = 0; i < hs._chaFemalesTrans.Length && i < 2; i++)
+                {
+                    var t = hs._chaFemalesTrans[i];
+                    sb.Append(" ft" + i + "=" + (t == null ? "null" : t.name + VP(t.position)));
+                }
+            if (hs._chaMales != null && hs._chaMales.Length > 0 && hs._chaMales[0] != null)
+                sb.Append(" cm0=" + VP(hs._chaMales[0].transform.position));
+            if (hs._autoMotion != null) sb.Append(" autoM=" + hs._autoMotion.Mode + "/" + hs._autoMotion.ID);
+        }
+        catch (Exception e) { sb.Append(" stateErr=" + e.Message); }
+        return sb.ToString();
+    }
+
+    // ---- reflection helpers that survive unknown interop types -------------------------
+    static bool SkipMember(string n)
+    {
+        return n.StartsWith("Native", StringComparison.OrdinalIgnoreCase)
+            || n.Equals("isWrapped", StringComparison.OrdinalIgnoreCase)
+            || n.Equals("pooledPtr", StringComparison.OrdinalIgnoreCase)
+            || n.Equals("m_CachedPtr", StringComparison.OrdinalIgnoreCase)
+            || n.Equals("ObjectClass", StringComparison.OrdinalIgnoreCase)
+            || n.Equals("Pointer", StringComparison.OrdinalIgnoreCase)
+            || n.Equals("WasCollected", StringComparison.OrdinalIgnoreCase);
+    }
+
+    // Scalars inline, arrays as counts, objects by name: the part of a dump worth putting in the log.
+    static void Scalars(System.Text.StringBuilder sb, object o, string label)
+    {
+        if (o == null) { sb.AppendLine(label + " = null"); return; }
+        var t = o.GetType();
+        sb.AppendLine("== " + label + " : " + t.FullName);
+        for (var q = t; q != null && q != typeof(object); q = q.BaseType)
+        {
+            FieldInfo[] fs;
+            try { fs = q.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly); }
+            catch { continue; }
+            foreach (var fi in fs)
+            {
+                if (SkipMember(fi.Name)) continue;
+                object v = null;
+                try { v = fi.GetValue(o); } catch (Exception e) { sb.AppendLine("   ." + fi.Name + " THREW " + e.Message); continue; }
+                sb.AppendLine("   ." + fi.Name + " : " + fi.FieldType.Name + " = " + ShortVal(v));
+            }
+            PropertyInfo[] ps;
+            try { ps = q.GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly); }
+            catch { continue; }
+            foreach (var pi in ps)
+            {
+                if (SkipMember(pi.Name) || !pi.CanRead || pi.GetIndexParameters().Length > 0) continue;
+                object v = null;
+                try { v = pi.GetValue(o); } catch { continue; }
+                if (v == null) continue;
+                if (v is string || v.GetType().IsPrimitive || v.GetType().IsEnum)
+                    sb.AppendLine("   P" + pi.Name + " = " + v);
+                else if (v is Array)
+                    sb.AppendLine("   P" + pi.Name + " : " + pi.PropertyType.Name + " len=" + ((Array)v).Length);
+            }
+        }
+    }
+
+    static void MethodsOf(System.Text.StringBuilder sb, Type t, string label)
+    {
+        if (t == null) { sb.AppendLine(label + " : null type"); return; }
+        sb.AppendLine("-- methods of " + label + " : " + t.FullName);
+        try
+        {
+            foreach (var m in t.GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+            {
+                if (m.Name.StartsWith("get_") || m.Name.StartsWith("set_") || m.Name.StartsWith("add_") || m.Name.StartsWith("remove_")) continue;
+                sb.AppendLine("   " + m.ReturnType.Name + " " + m.Name + Sig(m));
+            }
+        }
+        catch (Exception e) { sb.AppendLine("   FAIL " + e.Message); }
+    }
+
+    // ---- harmony trace of the game's own H init path ----------------------------------
+    static void TraceMethod(HarmonyLib.Harmony h, Type t, string name, string handler, bool allOverloads)
+    {
+        if (t == null) { Append("trace: no type for " + name); return; }
+        MethodInfo mi = null;
+        try { mi = typeof(HeadBridgePlugin).GetMethod(handler, BindingFlags.Static | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic); }
+        catch { mi = null; }
+        if (mi == null) { Append("trace: no handler " + handler); return; }
+        int n = 0;
+        foreach (var m in t.GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic))
+        {
+            if (m.Name != name || m.IsGenericMethod) continue;
+            var hm = new HarmonyLib.HarmonyMethod(mi);
+            TryPatch(h, "TRACE " + t.Name + "." + name + Sig(m), m, null, hm, null);
+            n++;
+            if (!allOverloads) break;
+        }
+        if (n == 0) Append("trace: no method " + t.Name + "." + name);
+    }
+
+    static void TraceInstall()
+    {
+        if (tracesOn) return;
+        tracesOn = true;
+        var h = new HarmonyLib.Harmony("senkini.hc.headbridge.hflow");
+        var hsT = FindType("H.HScene");
+        var ccT = FindType("H.HSceneSpriteChaChoice");
+        var spT = FindType("H.HSceneSprite");
+        var smT = FindType("Manager.HSceneManager");
+        var fhT = FindType("HC.Scene.FreeHScene");
+        TraceMethod(h, smT, "LoadHScene", "TrgMgrLoad", false);
+        TraceMethod(h, smT, "Initialize", "TrgMgrInit", false);
+        TraceMethod(h, smT, "HClear", "TrgMgrClear", false);
+        TraceMethod(h, hsT, "Start", "TrgHsStart", false);
+        // HScene.Initialize is a per-frame lazy-init guard that runs in the FreeH scene too (where its
+        // manager is null). Patching it spammed 38k log lines and then an NRE storm -> not traced.
+        TraceMethod(h, hsT, "SetStartAnimationInfo", "TrgHsSetAnim", false);
+        TraceMethod(h, hsT, "StartAnim", "TrgHsStartAnim", false);
+        TraceMethod(h, hsT, "GetAutoAnimation", "TrgHsAutoAnim", false);
+        TraceMethod(h, hsT, "ChangeModeCtrl", "TrgHsModeCtrl", false);
+        TraceMethod(h, hsT, "SetPosition", "TrgHsSetPos", true);
+        TraceMethod(h, hsT, "PositionShift", "TrgHsPosShift", false);
+        TraceMethod(h, hsT, "CreateListAnimationFileName", "TrgHsCreateList", false);
+        TraceMethod(h, ccT, "Init", "TrgCcInit", false);
+        TraceMethod(h, ccT, "UpdateVisible", "TrgCcUpdVis", false);
+        TraceMethod(h, ccT, "ChangeChaOptions", "TrgCcChange", false);
+        TraceMethod(h, ccT, "SetMale", "TrgCcSetMale", false);
+        TraceMethod(h, spT, "Initialize", "TrgSpInit", false);
+        TraceMethod(h, spT, "Start", "TrgSpStart", false);
+        TraceMethod(h, spT, "Setting", "TrgSpSetting", false);
+        TraceMethod(h, spT, "Init", "TrgSpInitCo", false);
+        TraceMethod(h, spT, "SetAnimationList", "TrgSpSetAnimList", false);
+        TraceMethod(h, hsT, "ConfigEnd", "TrgHsConfigEnd", false);
+        TraceMethod(h, hsT, "EndProc", "TrgHsEndProc", false);
+        TraceMethod(h, hsT, "SetCameraLoad", "TrgHsCamLoad", false);
+        if (fhT != null)
+        {
+            TraceMethod(h, fhT, "_Start_b__7_1", "TrgFh71", false);
+            TraceMethod(h, fhT, "_Start_b__7_2", "TrgFh72", false);
+            TraceMethod(h, fhT, "_Start_b__7_3", "TrgFh73", false);
+        }
+    }
+
+    static void TrgMgrLoad() { Tr("HSceneManager.LoadHScene", false); }
+    static void TrgMgrInit() { Tr("HSceneManager.Initialize", true); }
+    static void TrgMgrClear() { Tr("HSceneManager.HClear", false); }
+    static void TrgHsInit() { Tr("HScene.Initialize", true); }
+    static void TrgHsStart() { Tr("HScene.Start (coroutine began)", true); }
+    static void TrgHsSetAnim() { Tr("HScene.SetStartAnimationInfo", true); }
+    static void TrgHsStartAnim() { Tr("HScene.StartAnim", true); }
+    static void TrgHsAutoAnim() { Tr("HScene.GetAutoAnimation", true); }
+    static void TrgHsModeCtrl() { Tr("HScene.ChangeModeCtrl", true); }
+    static void TrgHsSetPos() { Tr("HScene.SetPosition", false); }
+    static void TrgHsPosShift() { Tr("HScene.PositionShift", false); }
+    static void TrgHsCreateList() { Tr("HScene.CreateListAnimationFileName", true); }
+    static void TrgCcInit() { Tr("ChaChoice.Init", true); }
+    static void TrgCcUpdVis() { Tr("ChaChoice.UpdateVisible", false); }
+    static void TrgCcChange() { Tr("ChaChoice.ChangeChaOptions", false); }
+    static void TrgCcSetMale() { Tr("ChaChoice.SetMale", false); }
+    static void TrgSpInit() { Tr("HSceneSprite.Initialize", false); }
+    static void TrgSpStart() { Tr("HSceneSprite.Start", true); }
+    static void TrgFh71() { Tr("FreeHScene._Start_b__7_1", false); }
+    static void TrgFh72() { Tr("FreeHScene._Start_b__7_2 (start button)", false); }
+    static void TrgFh73() { Tr("FreeHScene._Start_b__7_3", false); }
+    static void TrgSpSetting() { Tr("HSceneSprite.Setting", true); }
+    static void TrgSpInitCo() { Tr("HSceneSprite.Init (IEnumerator)", true); }
+    static void TrgSpSetAnimList() { Tr("HSceneSprite.SetAnimationList", true); }
+    static void TrgHsConfigEnd() { Tr("HScene.ConfigEnd", false); }
+    static void TrgHsEndProc() { Tr("HScene.EndProc", false); }
+    static void TrgHsCamLoad() { Tr("HScene.SetCameraLoad", true); }
+
+    // Some of these run every frame; one capped line each keeps the log usable (an uncapped postfix
+    // that rebuilt a full state line 38k times stalled the whole load).
+    static readonly Dictionary<string, int> traceHits = new Dictionary<string, int>();
+
+    static void Tr(string key, bool withState)
+    {
+        int n;
+        traceHits.TryGetValue(key, out n);
+        traceHits[key] = n + 1;
+        if (n == 12) { Append("TRACE " + key + " (further hits silenced)"); return; }
+        if (n > 12) return;
+        Append("TRACE " + key + (withState ? " :: " + HStateLine() : ""));
+    }
+
+    // ---- probe: the FreeH screen exactly as the game left it ---------------------------
+    static void ProbeFreeH()
+    {
+        var sb = new System.Text.StringBuilder();
+        try
+        {
+            var fh = UnityEngine.Object.FindObjectOfType<HC.Scene.FreeHScene>();
+            if (fh == null) { Append("probe freeh: no FreeHScene"); return; }
+            sb.AppendLine("FreeHScene go=" + fh.gameObject.name + " active=" + fh.gameObject.activeInHierarchy);
+            var infos = fh._charaInfos;
+            int n = infos != null ? infos.Length : -1;
+            sb.AppendLine("_charaInfos len=" + n);
+            for (int i = 0; i < n; i++)
+            {
+                var it = infos[i];
+                if (it == null) { sb.AppendLine(" item[" + i + "] = null"); continue; }
+                sb.AppendLine(" item[" + i + "] idx=" + it.Index + " sex=" + it.Sex + " futanari=" + it.IsFutanari
+                    + " FilePath=" + ShortVal(it.FilePath) + " _filePath=" + ShortVal(it._filePath)
+                    + " state=" + ShortVal(GetMemberVal(it, "CurrentState"))
+                    + " go=" + it.gameObject.name + "/" + it.gameObject.activeInHierarchy);
+                DumpObj(sb, it, " item[" + i + "]", 1, 12);
+            }
+            var suis = fh._charaSelectUI;
+            int sn = suis != null ? suis.Length : -1;
+            sb.AppendLine("_charaSelectUI len=" + sn);
+            for (int i = 0; i < sn; i++)
+            {
+                var s = suis[i];
+                if (s == null) { sb.AppendLine(" sui[" + i + "] = null"); continue; }
+                sb.AppendLine(" sui[" + i + "] sex=" + s._sex + " go=" + s.gameObject.name + "/" + s.gameObject.activeInHierarchy
+                    + " list=" + (s._charaList != null ? s._charaList.Count : -1)
+                    + " male=" + (s._charaMaleList != null ? s._charaMaleList.Count : -1)
+                    + " fem=" + (s._charaFemaleList != null ? s._charaFemaleList.Count : -1)
+                    + " currentItem=" + (s._currentItem != null ? s._currentItem.Index : -99));
+            }
+            var ms = fh._mapSelectUI;
+            Scalars(sb, ms, "_mapSelectUI");
+            MethodsOf(sb, ms != null ? ms.GetType() : null, "_mapSelectUI");
+            var sc = GetMemberVal(ms, "_scrollCtrl");
+            Scalars(sb, sc, "_mapSelectUI._scrollCtrl");
+            MethodsOf(sb, sc != null ? sc.GetType() : null, "_scrollCtrl");
+            var sd = GetMemberVal(ms, "_scrollData");
+            sb.AppendLine("_scrollData = " + ShortVal(sd));
+            DumpObj(sb, sd, "_scrollData", 2, 6);
+            Scalars(sb, GetMemberVal(ms, "_itemUIStart"), "_mapSelectUI._itemUIStart");
+            ButtonInfo(sb, fh._btnStart, "_btnStart");
+            ButtonInfo(sb, fh._btnTitle, "_btnTitle");
+            var hm = UnityEngine.Object.FindObjectOfType<Manager.HSceneManager>();
+            Scalars(sb, hm, "HSceneManager@freeh");
+            MethodsOf(sb, hm != null ? hm.GetType() : null, "HSceneManager");
+            if (hm != null)
+            {
+                sb.AppendLine(" PngFemales=" + (hm.PngFemales != null ? hm.PngFemales.Length : -1)
+                    + " PngMales=" + ShortVal(GetMemberVal(hm, "PngMales"))
+                    + " MapID=" + hm.MapID);
+                var pf = hm.PngFemales;
+                if (pf != null) for (int i = 0; i < pf.Length && i < 4; i++) sb.AppendLine("  PngFemales[" + i + "]=" + ShortVal(pf[i]));
+            }
+            File.WriteAllText(Path.Combine(OutDir, "probe_freeh.txt"), sb.ToString());
+            Append("probe freeh -> probe_freeh.txt chars=" + sb.Length);
+            Append("probe freeh slots: " + SlotLine());
+            Append("probe hsm " + HsmBrief());
+        }
+        catch (Exception e) { Append("ProbeFreeH " + e.Message + Inn(e)); try { File.WriteAllText(Path.Combine(OutDir, "probe_freeh.txt"), sb.ToString() + "\nFAIL " + e); } catch { } }
+    }
+
+    static void ButtonInfo(System.Text.StringBuilder sb, UnityEngine.UI.Button b, string label)
+    {
+        if (b == null) { sb.AppendLine(label + " = null"); return; }
+        sb.AppendLine(label + " go=" + b.gameObject.name + " active=" + b.gameObject.activeInHierarchy
+            + " interactable=" + b.interactable);
+        try
+        {
+            var oc = b.onClick;
+            sb.AppendLine("  onClick : " + oc.GetType().FullName);
+            DumpObj(sb, oc, "  onClick", 2, 10);
+        }
+        catch (Exception e) { sb.AppendLine("  onClick FAIL " + e.Message); }
+    }
+
+    static string SlotStateLine()
+    {
+        try
+        {
+            var fh = UnityEngine.Object.FindObjectOfType<HC.Scene.FreeHScene>();
+            if (fh == null || fh._charaInfos == null) return "no freeh";
+            var l = new List<string>();
+            for (int i = 0; i < fh._charaInfos.Length; i++)
+            {
+                var it = fh._charaInfos[i];
+                if (it == null) { l.Add(i + ":null"); continue; }
+                l.Add(i + ":sex" + it.Sex + ":" + ShortVal(GetMemberVal(it, "CurrentState"))
+                    + ":" + (it.FilePath != null && it.FilePath.Length > 0 ? Path.GetFileName(it.FilePath) : "-"));
+            }
+            return string.Join(" ", l.ToArray());
+        }
+        catch (Exception e) { return "slotstate err " + e.Message; }
+    }
+
+    static string SlotLine()
+    {
+        try
+        {
+            var fh = UnityEngine.Object.FindObjectOfType<HC.Scene.FreeHScene>();
+            if (fh == null || fh._charaInfos == null) return "no freeh";
+            var l = new List<string>();
+            for (int i = 0; i < fh._charaInfos.Length; i++)
+            {
+                var it = fh._charaInfos[i];
+                l.Add(i + ":sex" + (it != null ? it.Sex : -1) + ":" + (it != null && it.FilePath != null ? Path.GetFileName(it.FilePath) : "-"));
+            }
+            return string.Join(" ", l.ToArray());
+        }
+        catch (Exception e) { return "slot err " + e.Message; }
+    }
+
+    // ---- probe: why is the character not placed ---------------------------------------
+    static void ProbeHScene()
+    {
+        var sb = new System.Text.StringBuilder();
+        try
+        {
+            var hm = UnityEngine.Object.FindObjectOfType<Manager.HSceneManager>();
+            if (hm == null) { Append("probe hscene: no HSceneManager"); return; }
+            var hs = hm.Hscene;
+            Append("probe hscene " + HStateLine());
+            Append("probe hsm " + HsmBrief());
+            var hs0 = hm.Hscene;
+            if (hs0 == null) { Append("probe hscene: Hscene null"); return; }
+            sb.AppendLine("HState " + HStateLine());
+            Scalars(sb, hm, "HSceneManager@hscene");
+            Scalars(sb, hs, "HScene");
+            var pf = hm.PngFemales;
+            sb.AppendLine("PngFemales=" + (pf != null ? pf.Length : -1));
+            if (pf != null) for (int i = 0; i < pf.Length && i < 4; i++) sb.AppendLine(" [" + i + "]=" + ShortVal(pf[i]));
+            sb.AppendLine("PngMales=" + ShortVal(GetMemberVal(hm, "PngMales")));
+            if (hs._objMap != null)
+                sb.AppendLine("_objMap=" + hs._objMap.name + " active=" + hs._objMap.activeInHierarchy
+                    + " children=" + hs._objMap.transform.childCount + " pos=" + VP(hs._objMap.transform.position));
+            int cnt = 0;
+            try { cnt = UnityEngine.Object.FindObjectsOfType<Renderer>().Length; } catch { cnt = -1; }
+            sb.AppendLine("scene renderers=" + cnt);
+            ArrLine(sb, hs._chaFemalesTrans, "_chaFemalesTrans", 4);
+            ArrLine(sb, hs._chaMalesTrans, "_chaMalesTrans", 4);
+            if (hs._chaFemales != null)
+                for (int i = 0; i < hs._chaFemales.Length && i < 2; i++)
+                {
+                    var hu = hs._chaFemales[i];
+                    if (hu == null) { sb.AppendLine(" _chaFemales[" + i + "]=null"); continue; }
+                    var tr = hu.transform;
+                    sb.AppendLine(" _chaFemales[" + i + "] go=" + hu.gameObject.name + " active=" + hu.gameObject.activeInHierarchy
+                        + " world=" + VP(tr.position) + " local=" + VP(tr.localPosition)
+                        + " parent=" + (tr.parent != null ? tr.parent.name + VP(tr.parent.position) : "<none>")
+                        + " root=" + (tr.root != null ? tr.root.name : "?")
+                        + " renderers=" + SafeCount(hu));
+                }
+            var ai = hs.StartAnimInfo;
+            AnimInfo(sb, ai, "StartAnimInfo");
+            AnimInfo(sb, hs._aInfo, "_aInfo");
+            var la = hs._lstAnimInfo;
+            sb.AppendLine("_lstAnimInfo len=" + (la != null ? la.Length : -1));
+            if (la != null)
+                for (int i = 0; i < la.Length && i < 6; i++)
+                {
+                    var li = la[i];
+                    if (li == null) { sb.AppendLine("  lst[" + i + "] = null"); continue; }
+                    sb.AppendLine("  lst[" + i + "] count=" + li.Count);
+                    if (li.Count > 0) AnimInfo(sb, li[0], "    lst[" + i + "][0]");
+                }
+            DumpObj(sb, hs._chaChoice, "_chaChoice", 2, 14);
+            DumpObj(sb, hs._sprite, "_sprite", 1, 10);
+            File.WriteAllText(Path.Combine(OutDir, "probe_hscene.txt"), sb.ToString());
+            Append("probe hscene -> probe_hscene.txt chars=" + sb.Length);
+        }
+        catch (Exception e) { Append("ProbeHScene " + e.Message + Inn(e)); try { File.WriteAllText(Path.Combine(OutDir, "probe_hscene.txt"), sb.ToString() + "\nFAIL " + e); } catch { } }
+    }
+
+    static int SafeCount(Human hu)
+    {
+        try { return hu.gameObject.GetComponentsInChildren<Renderer>(true).Length; } catch { return -1; }
+    }
+
+    static void ArrLine(System.Text.StringBuilder sb, Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<Transform> a, string label, int max)
+    {
+        sb.AppendLine(label + " len=" + (a != null ? a.Length : -1));
+        if (a == null) return;
+        for (int i = 0; i < a.Length && i < max; i++)
+        {
+            var t = a[i];
+            sb.AppendLine("  [" + i + "]=" + (t == null ? "null" : t.name + " pos=" + VP(t.position) + " rot=" + VP(t.eulerAngles) + " parent=" + (t.parent != null ? t.parent.name : "-") + " kids=" + t.childCount));
+        }
+    }
+
+    static void AnimInfo(System.Text.StringBuilder sb, H.HScene.AnimationListInfo info, string label)
+    {
+        if (info == null) { sb.AppendLine(label + " = null"); return; }
+        try
+        {
+            sb.AppendLine(label + " ID=" + info.ID + " Name=" + ShortVal(info.NameAnimation)
+                + " FileFemale=" + ShortVal(info.FileFemale) + " FileMale=" + ShortVal(info.FileMale)
+                + " NPositons=" + (info.NPositons != null ? info.NPositons.Count : -1)
+                + " LstOffset=" + (info.LstOffset != null ? info.LstOffset.Count : -1)
+                + " NameCamera=" + ShortVal(info.NameCamera) + " NStatePtns=" + (info.NStatePtns != null ? info.NStatePtns.Count : -1)
+                + " AdjustHeightFemale=" + info.AdjustHeightFemale);
+        }
+        catch (Exception e) { sb.AppendLine(label + " FAIL " + e.Message); }
+    }
+
+    // ---- after a bare LoadHScene: run the steps the button would have run --------------
+    // HScene.Start() is a coroutine; if it bails early the character is instantiated but never
+    // positioned (StartAnim / GetAutoAnimation) and the in-H dropdown stays unwired
+    // (HSceneSprite.Setting is what hands the arrays to HSceneSpriteChaChoice).
+    static void TryAnim(Cmd c)
+    {
+        var sb = new System.Text.StringBuilder();
+        try
+        {
+            var hm = UnityEngine.Object.FindObjectOfType<Manager.HSceneManager>();
+            var hs = hm != null ? hm.Hscene : null;
+            if (hs == null) { Err("anim: no HScene"); return; }
+            Append("anim pre :: " + HStateLine());
+            var before = hs.StartAnimInfo;
+            CallM(hs, "SetStartAnimationInfo");
+            Append("anim1 SetStartAnimationInfo -> StartAnimInfo=" + (hs.StartAnimInfo != null)
+                + " changed=" + !ReferenceEquals(before, hs.StartAnimInfo) + " :: " + HStateLine());
+            var la = hs._lstAnimInfo;
+            Append("anim _lstAnimInfo len=" + (la != null ? la.Length : -1)
+                + (la != null && la.Length > 0 && la[0] != null ? " [0].count=" + la[0].Count : ""));
+            if (hs.StartAnimInfo != null) AnimInfo(sb, hs.StartAnimInfo, "StartAnimInfo now");
+            var au = CallM(hs, "GetAutoAnimation", 1);
+            Append("anim2 GetAutoAnimation(true) -> " + ShortVal(au) + " :: " + HStateLine());
+            if (hs.StartAnimInfo != null)
+            {
+                CallAuto(hs, hs.GetType(), "ChangeModeCtrl", new object[] { hs.StartAnimInfo });
+                Append("anim3 ChangeModeCtrl :: " + HStateLine());
+                var r = CallM(hs, "StartAnim", hs.StartAnimInfo);
+                if (r != null) CallAuto(hs, hs.GetType(), "StartCoroutine", new object[] { r });
+                Append("anim4 StartAnim -> " + (r == null ? "null" : r.GetType().Name) + " :: " + HStateLine());
+            }
+            var sp = hs._sprite;
+            if (sp != null)
+            {
+                CallAuto(sp, sp.GetType(), "Setting", new object[] { hs._chaFemales, hs._chaMales });
+                var cc = hs._chaChoice;
+                Append("anim5 sprite.Setting -> ccFem="
+                    + (cc != null && cc._females != null ? cc._females.Length : -1) + " :: " + HStateLine());
+                var ir = CallM(sp, "Init");
+                if (ir != null) CallAuto(sp, sp.GetType(), "StartCoroutine", new object[] { ir });
+                Append("anim6 sprite.Init -> " + (ir == null ? "null" : ir.GetType().Name) + " :: " + HStateLine());
+            }
+            else Append("anim5 no _sprite");
+            var sv = CallM(hs, "SetStartVoice");
+            Append("anim7 SetStartVoice -> " + ShortVal(sv) + " :: " + HStateLine());
+            File.AppendAllText(Path.Combine(OutDir, "probe_hscene.txt"), (sb.Length > 0 ? sb.ToString() + "\n" : "") + "-- after anim --\n" + HStateLine() + "\n");
+            if (c.hwatch > 0) WatchOn(c.hwatch);
+        }
+        catch (Exception e) { Append("TryAnim " + e.Message + Inn(e)); }
+    }
+
+    static bool DoProbe(Cmd c)
+    {
+        string m = (c.hprobe ?? "").Trim().ToLowerInvariant();
+        try
+        {
+            switch (m)
+            {
+                case "freeh": TraceInstall(); ProbeFreeH(); return true;
+                case "hscene": ProbeHScene(); return true;
+                case "anim": TryAnim(c); return true;
+                case "auto":
+                    // one command that fits either outcome: fix the running H scene, or start the bare
+                    // LoadHScene route when no H scene is running yet
+                    if (ctxH || InHScene()) { TryAnim(c); return true; }
+                    return DoHStart(c);
+                case "watch": WatchOn(c.hwatch > 0 ? c.hwatch : 30f); Append("watch state :: " + HStateLine()); return true;
+                case "types": WriteTypeDump(string.IsNullOrEmpty(c.hprobe2) ? "HSceneManager,MapSelectUI,GameCharaFileInfo,FreeHScene" : c.hprobe2); return true;
+                case "end":
+                {
+                    var hmE = UnityEngine.Object.FindObjectOfType<Manager.HSceneManager>();
+                    if (hmE == null) { Err("end: no HSceneManager"); return true; }
+                    CallM(hmE, "EndHScene");
+                    Append("end EndHScene -> " + HStateLine());
+                    return RequestScene("freeh");
+                }
+                case "maps":
+                {
+                    var fhM = UnityEngine.Object.FindObjectOfType<HC.Scene.FreeHScene>();
+                    if (fhM == null) { Append("maps skip: not in the FreeH scene"); return true; }
+                    var msM = fhM._mapSelectUI;
+                    if (msM == null) { Err("maps: no _mapSelectUI"); return true; }
+                    CallAuto(msM, msM.GetType(), "InitList", new object[] { null, false });
+                    Append("maps InitList(null,false) -> scrollData=" + ShortVal(GetMemberVal(msM, "_scrollData"))
+                        + " isMapLoadEnd=" + ShortVal(GetMemberVal(msM, "_isMapLoadEnd"))
+                        + " ready=" + ShortVal(GetMemberVal(msM, "Ready")));
+                    return true;
+                }
+                case "state": Append("state :: " + HStateLine()); return true;
+                default: Err("hprobe unknown '" + m + "'"); return true;
+            }
+        }
+        catch (Exception e) { Err("hprobe " + m + " " + e.Message + Inn(e)); return true; }
+    }
+
+    // The card/flag fields the FreeH start button fills on the manager. Read-only summary for the log.
+    static string HsmBrief()
+    {
+        try
+        {
+            var hm = UnityEngine.Object.FindObjectOfType<Manager.HSceneManager>();
+            if (hm == null) return "mgr=null";
+            return "Player=" + (hm.Player != null) + " PngMale=" + ShortVal(hm.PngMale)
+                + " PngMale2=" + ShortVal(hm.PngMaleSecond) + " HMainKind=" + hm.HMainKind
+                + " Height=" + hm.Height + " IsForce=" + hm.IsForce + " UrineType=" + hm.UrineType
+                + " MaleFinish=" + hm.MaleFinish + " FemaleFinish=" + hm.FemaleFinish
+                + " IsCtrl=" + hm.IsCtrl + " EndStatus=" + hm.EndStatus
+                + " SecondConcierge=" + ShortVal(GetMemberVal(hm, "SecondConcierge"))
+                + " _isH=" + ShortVal(GetMemberVal(hm, "_isH"))
+                + " tables=" + (GetMemberVal(hm, "HResourceTables") != null)
+                + " Personality=" + ShortVal(GetMemberVal(hm, "Personality"))
+                + " _femaleState=" + ShortVal(GetMemberVal(hm, "_femaleState"));
+        }
+        catch (Exception e) { return "hsm err " + e.Message; }
+    }
+
+    // The H scene always needs a male partner: with PngMale empty HScene.Start() waits forever on
+    // the male load, so no start animation runs and the characters stay parked at the origin.
+    static string FirstMaleCard()
+    {
+        try
+        {
+            string d = MaleDir();
+            if (!Directory.Exists(d)) return null;
+            foreach (var f in Directory.GetFiles(d, "*.png")) return f;
+        }
+        catch (Exception e) { Append("FirstMaleCard " + e.Message); }
+        return null;
+    }
+
+    static bool SetMemberVal(object o, string name, object v)
+    {
+        if (o == null) return false;
+        var t = o.GetType();
+        var p = t.GetProperty(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        if (p != null && p.CanWrite)
+        {
+            try
+            {
+                if (v is string && p.PropertyType == typeof(Il2CppSystem.String)) v = (Il2CppSystem.String)(string)v;
+                p.SetValue(o, v, null);
+                return true;
+            }
+            catch (Exception e) { Append("SetMemberVal P" + name + " " + e.Message); return false; }
+        }
+        var fi = t.GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        if (fi != null)
+        {
+            try { fi.SetValue(o, v); return true; } catch (Exception e) { Append("SetMemberVal F" + name + " " + e.Message); return false; }
+        }
+        Append("SetMemberVal: no writable member " + name);
+        return false;
     }
 
     static string FemaleDir()
@@ -8933,9 +10100,29 @@ public class HeadBridgePlugin : BasePlugin
         return Path.Combine(FemaleDir(), name);
     }
 
+    static string MaleDir()
+    {
+        try
+        {
+            string f = (FemaleDir() ?? "").TrimEnd('\\', '/');
+            string d = Path.GetDirectoryName(f);
+            if (string.IsNullOrEmpty(d)) d = f;
+            return Path.Combine(d, "male");
+        }
+        catch { return FemaleDir(); }
+    }
+
+    static string ResolveMalePath(string name)
+    {
+        if (string.IsNullOrEmpty(name)) return name;
+        if (Path.IsPathRooted(name)) return name;
+        if (!name.ToLowerInvariant().EndsWith(".png")) name += ".png";
+        return Path.Combine(MaleDir(), name);
+    }
+
     static void ApplyCardOps(HumanCustom hc, Cmd c)
     {
-        if (c.cardNew == 0 && c.cardLoad == null && c.cardEdit == null && c.cardSave == null && c.cardInfo == 0) return;
+        if (c.cardNew == 0 && c.cardLoad == null && c.cardEdit == null) return;
         try
         {
             var hu = hc.Human;
@@ -8952,6 +10139,7 @@ public class HeadBridgePlugin : BasePlugin
                     try { CallAuto(data, data.GetType(), "LoadFromPreset", new object[] { (byte)0, 511, 0 }); }
                     catch (Exception e2) { Err("cardNew " + e2.Message + Inn(e2)); }
                 }
+                curHead = null;
                 try { CallAuto(hc, hc.GetType(), "LoadChara", new object[0]); extraSettle = 5f; Append("cardNew: LoadChara fired"); }
                 catch (Exception e) { Err("cardNew LoadChara " + e.Message); }
             }
@@ -8963,22 +10151,32 @@ public class HeadBridgePlugin : BasePlugin
                 {
                     object r = CallAuto(data, data.GetType(), "LoadCharaFile", new object[] { path, sex, 511 });
                     Append("cardLoad " + path + " -> " + Tup(r));
+                    curHead = null;
                     try { CallAuto(hc, hc.GetType(), "LoadChara", new object[0]); extraSettle = 5f; Append("cardLoad: LoadChara fired"); }
                     catch (Exception e) { Err("cardLoad LoadChara " + e.Message); }
                 }
             }
             if (c.cardEdit != null) ApplyCardEdit(hc, data, c.cardEdit);
-            if (c.cardSave != null)
-            {
-                string path = ResolveCardPath(c.cardSave);
-                try { Directory.CreateDirectory(Path.GetDirectoryName(path)); } catch { }
-                object r = CallAuto(data, data.GetType(), "SaveCharaFile", new object[] { path, sex, true });
-                Append("cardSave " + path + " -> " + Tup(r));
-                if (r is bool && (bool)r) lastCardJson = "{\"saved\":\"" + JEsc(path) + "\"}";
-                else Err("cardSave returned " + Tup(r));
-            }
         }
         catch (Exception e) { Err("cardOps " + e.Message + Inn(e)); Append("cardOps stack " + e); }
+    }
+
+    static void ApplyCardSave(HumanCustom hc, Cmd c)
+    {
+        if (c.cardSave == null) return;
+        try
+        {
+            var data = hc.Human.data;
+            byte sex = 1;
+            try { sex = (byte)data.Parameter.sex; } catch { }
+            string path = ResolveCardPath(c.cardSave);
+            try { Directory.CreateDirectory(Path.GetDirectoryName(path)); } catch { }
+            object r = CallAuto(data, data.GetType(), "SaveCharaFile", new object[] { path, sex, true });
+            Append("cardSave " + path + " -> " + Tup(r) + " headId=" + hc.Human.fileFace.headId);
+            if (r is bool && (bool)r) lastCardJson = "{\"saved\":\"" + JEsc(path) + "\",\"headId\":" + hc.Human.fileFace.headId + "}";
+            else Err("cardSave returned " + Tup(r));
+        }
+        catch (Exception e) { Err("cardSave " + e.Message + Inn(e)); }
     }
 
     static void ApplyCardEdit(HumanCustom hc, object data, string spec)
@@ -9063,7 +10261,24 @@ public class HeadBridgePlugin : BasePlugin
             sb.Append(",\"card\":").Append(card ?? "null");
             sb.Append(",\"errors\":[");
             for (int i = 0; i < cmdErrors.Count; i++) sb.Append((i > 0 ? "," : "") + "\"" + JEsc(cmdErrors[i]) + "\"");
-            sb.Append("],\"ts\":\"").Append(DateTime.Now.ToString("HH:mm:ss")).Append("\"}");
+            sb.Append("],\"ts\":\"").Append(DateTime.Now.ToString("HH:mm:ss")).Append("\"");
+            // H-scene evidence: F0 world position + the live H state line (start animation, placement,
+            // character-choice panel). Lets the caller check pos!=origin and chaChoice wired from text alone.
+            string hpos = "", hstate = "";
+            try
+            {
+                var hmR = UnityEngine.Object.FindObjectOfType<Manager.HSceneManager>();
+                if (hmR != null && hmR.Hscene != null)
+                {
+                    hstate = HStateLine();
+                    if (hmR.Females != null && hmR.Females.Length > 0 && hmR.Females[0] != null
+                        && hmR.Females[0].transform != null) hpos = VP(hmR.Females[0].transform.position);
+                }
+            }
+            catch { }
+            sb.Append(",\"pos\":\"").Append(JEsc(hpos)).Append("\"");
+            sb.Append(",\"hstate\":\"").Append(JEsc(hstate)).Append("\"");
+            sb.Append(",\"nsfwFiltered\":").Append(hNsfwFiltered).Append("}");
             File.WriteAllText(Path.Combine(OutDir, "result.json"), sb.ToString());
             Append("result seq=" + resultSeq + " ok=" + (cmdErrors.Count == 0) + " scene=" + SceneTag());
         }

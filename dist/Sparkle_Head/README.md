@@ -85,6 +85,19 @@ abdata/list/characustom/000_845050_hanabi_head01.unity3d   列表行（ID 845050
 
 **结果**：新颈环 ↔ 身体领口 **p50 0.0100 / max 0.0163 mm**（反向 p50 0.0078 / max 0.0163）→ **几何台阶 0**（与 stock 头↔身体的原生值完全相同）；边界边 1058→**1066（+8，正好是插入的 8 条环边）**，开环 **30→30（无新增）**，0 新退化三角，8 个新三角 min 面积 1.059 mm²。
 
+## 配件网格修复（眨眼爆刺 / 表情共形变）
+
+一次性构建把脸皮/睫毛/牙/舌几何换成源网格时只写了通道**声明**没写 delta 帧，眼睑被写成 152 顶点坍到一点却仍带多骨权重→眨眼时骨骼动画把重合顶点扇成尖刺、睫毛/眉/牙/舌不随脸皮动。修复（`tools/head_acc_fix.py`，只动配件网格与眼睑，脸皮 51523 帧 delta 逐字节不变）：
+
+| 网格 | 做法 | 读数 |
+| --- | --- | --- |
+| `cf_O_eyelash_up`/`cf_O_mayuge`/`cf_O_tooth`/`o_tango`/`cf_O_canine` | 这些副本在交付件里本就 `m_Enabled=0` + 隐藏材质（可见的同类几何是 `cf_O_face` 的子网格，跟脸皮自己的通道动）→ **清空副本的合成帧**（不留 delta），避免被游戏重新启用时双画 | 逐网格 `vertexCount=0`（清帧后）；可见几何集中在 `cf_O_face` |
+| `cf_O_eyelid` | 坍缩到单点 + 全顶点绑单骨 weight=1、清空帧（零面积三角恒不可见、单骨不扇形；painted 脸皮已提供眼睑） | 152 v → bbox min==max，骨 22 |
+
+> 早期版本曾把脸皮 delta 按“与脸皮最近顶点”转移到这些副本上；审计证明副本是同源区域的偏移副本（未走整体归一化），最近点会落到相邻壳层（睫→情绪贴花块、眉→眼睑幅 14.66 mm、犬齿→唇肤），该路线已移除，不要再接回。
+
+验收：桥接眨眼连拍 `eye_f00_def_cl=0/50/100` 全程无尖刺、睫毛随睑下合；`smile` 口型开合见牙。方法论见 `docs/common/10-头脸配件网格-死通道与坍缩网格.md`。
+
 ## 验收
 
 只认游戏内桥接实拍（`artifacts/HCHeadBridge/`，口径见 `docs/preview/13-桥接API.md`），离线预览器不覆盖面部管线。
@@ -159,7 +172,7 @@ abdata/list/characustom/000_845050_hanabi_head01.unity3d   列表行（ID 845050
 
 | 文件 | 大小 |
 | --- | --- |
-| `abdata/chara/MOD/hanabi/hanabi_head01.unity3d` | **4756738 B**（SHA256 `6D3777C1…63CB9B1`） |
+| `abdata/chara/MOD/hanabi/hanabi_head01.unity3d` | **4786096 B**（SHA256 `A745DBCC…3B311EFD`） |
 | `abdata/chara/MOD/hanabi/hanabi_eye.unity3d` | 33799 B |
 | `abdata/chara/MOD/hanabi/hanabi_face_tx.unity3d` | 151912 B |
 | `abdata/list/characustom/000_845050_hanabi_head01.unity3d` | 1477 B |

@@ -216,9 +216,10 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {"spec": {"type": "string"}}, "required": ["spec"]}},
     {"name": "scene_enter", "description": "Enter a scene: maker | freeh | title.",
      "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}},
-    {"name": "freeh_start", "description": "Start free H with a character card (enters H scene). NSFW filtering forced on. Optional follow-up screenshot.",
+    {"name": "freeh_start", "description": "Start free H with a character card (enters the H scene, male partner auto-filled so the game places the characters). NSFW filtering forced on. result.json carries pos + hstate.",
      "inputSchema": {"type": "object", "properties": {
          "card": {"type": "string"}, "map": {"type": "integer"},
+         "male": {"type": "string", "description": "male card name under UserData/chara/male (default: first male card)"},
          "shot": {"type": "boolean"}, "out": {"type": "string"}}, "required": ["card"]}},
     {"name": "screenshot", "description": "Take a screenshot with arbitrary cmd.json keys (subject/part/dir/expr/head/...).",
      "inputSchema": {"type": "object", "properties": {"params": {"type": "object"}}, "required": ["params"]}},
@@ -255,7 +256,8 @@ def call_tool(name, args):
         cmds = []
         if cur.get("scene") not in ("freeh", "hscene"):
             cmds.append({"scene": "freeh", "shot": 0})   # avoid a redundant FreeH reload (race)
-        cmds.append({"hstart": args["card"], "hmap": args.get("map", 0), "shot": 0})
+        cmds.append({"hstart": args["card"], "hmap": args.get("map", 0),
+                     "hmale": args.get("male") or "", "shot": 0})
         if args.get("shot", True):
             cmds.append({"subject": "full", "frame": 0, "out": args.get("out", "freeh.png"),
                          "size": [1280, 720]})

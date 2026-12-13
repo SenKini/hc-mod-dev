@@ -109,7 +109,7 @@ pos   = target + dist * (cos(pitch)sin(yaw), sin(pitch), cos(pitch)cos(yaw))
 
 | 键 | 类型/默认 | 含义 |
 | --- | --- | --- |
-| `cloth` | `"top:845010,bot:845011"` | 按列表行穿衣服：`<槽>:<行 id>`，槽名 `top`/`bot`/`bra`/`shorts`/`gloves`/`panst`/`socks`/`shoes`，值 `-1` = 脱掉。走游戏自己的 `ChangeClothes*`，等价于在 maker 里点那件 |
+| `cloth` | `"top:<行id>,bot:<行id>"` | 按列表行穿衣服：`<槽>:<行 id>`，槽名 `top`/`bot`/`bra`/`shorts`/`gloves`/`panst`/`socks`/`shoes`，值 `-1` = 脱掉。走游戏自己的 `ChangeClothes*`，等价于在 maker 里点那件 |
 | `clothPath` | `reload` | 穿不上时的备选路径：`reload` = 重读 coordinate（`ReloadCoordinate`）再把 `cloth` 的槽逐个套上 |
 | `cstate` | `"top:half"`、`"all:clothing"` | 驱动 `ChaFileDefine.ClothesState`：`clothing`(=`0`，全着衣) / `half`(=`1`，半脱) / `naked`(=`2`，脱掉)；`all`/`*` 走 `SetClothesStateAll`，日志回读 `GetClothesStateType` |
 | `clothRend` | 名字子串，如 `o_cf_top_parker01` | 把下面三个键的改动**只**限到名字含该子串的渲染器；不给 = 全身上所有穿着材质（会误伤内衣） |
@@ -119,13 +119,14 @@ pos   = target + dist * (cos(pitch)sin(yaw), sin(pitch), cos(pitch)cos(yaw))
 | `shaderDump` | 1 | 把穿着材质的 shader 属性表落日志：`props=N keywords=[...]` 加逐条 `prop 名 f=值` / `TEX=名/宽x高`。**改材质前先跑它**——属性名以它为准（例：`lif_main_cloth` 有 `_BumpMapScale`、没有 `_Smoothness`） |
 | `dumpTypes` / `liveDump` | 类型名或字段名 | 枚举 `Append`/`Change` 系列成员、或把某个 live 对象的字段打出来 |
 | `scene` | `maker`/`freeh`/`title` | 切场景（`Manager.Game.LoadSceneAsync`，等场景就绪再回执） |
-| `hstart` / `hmap` | 卡路径 / int | 自由H开局：设 `HSceneManager.PngFemales`+`MapID` 调 `LoadHScene()`；`hmap` 默认 0 |
+| `hstart` / `hmap` / `hmale` | 卡路径 / int / 男卡路径 | 自由H开局：填 `HSceneManager.PngFemales[0]`+`PngMale`+`MapID` 调 `LoadHScene()`；`hmap` 默认 0，`hmale` 不给则自动取 `UserData/chara/male` 第一张 |
 | `cardNew` | 1 | 新建默认角色（`HumanData` 重置） |
 | `cardLoad` / `cardSave` | 卡路径 | 加载（`LoadCharaFile`，Edit flags）/ 保存（`SaveCharaFile`，目录相对 `UserData`） |
 | `cardEdit` | `"姓,名,性格"` | 改 `Parameter`（性格 -1=不改） |
 | `cardInfo` | 1 | 把 `Parameter` 快照写进 `result.json` 的 `card` |
 | `shot` | 0 | 0=只做动作不截图（纯场景/卡操作） |
 | `frame` | 0 | 0=不架相机、保留游戏当前画面（拍 UI） |
+| `hideRend` / `showRend` | 名字子串串 | 按名子串强制禁用/恢复渲染器（sticky，每帧重贴）；逐件隔离爆面/配件来源 |
 
 口径提醒：
 
@@ -137,10 +138,15 @@ pos   = target + dist * (cos(pitch)sin(yaw), sin(pitch), cos(pitch)cos(yaw))
 ## 3b. 场景控制、角色卡与机器回执
 
 - **全局驱动**：`Manager.Sound.Update` 的 postfix 驱动 `GlobalTick`，maker 之外（title/freeh/hscene）也能跑队列；maker 内仍由 `HumanCustom.Update` 驱动。切场景用 step 97 挂起队列、`WaitScene` 轮询就绪（90s 超时写错误回执）。
-- **`result.json`**：每条命令处理完写 `{seq,i,out,ok,scene,card,errors,ts}`。`scene`∈maker/freeh/hscene/title/boot/…；`card` 是卡操作时的 `Parameter` 快照；`errors` 收集命令级异常。**外部工具按 `seq` 等回执，不要只数 PNG**。
+- **`result.json`**：每条命令处理完写 `{seq,i,out,ok,scene,card,errors,ts,pos,hstate}`。`scene`∈maker/freeh/hscene/title/boot/…；`card` 是卡操作时的 `Parameter` 快照；`errors` 收集命令级异常；H 场景下 `pos` = 女角色 0 号的世界坐标、`hstate` = 一行 H 运行时状态（`mode/modeCtrl/ccFem/cf0/ft0/cm0`…），**不看图也能判定开局是否真的摆好位**。**外部工具按 `seq` 等回执，不要只数 PNG**。
 - **非 maker 截图**：`ShootCam` 优先 `ScreenCapture.CaptureScreenshotAsTexture()`（含 UI），失败回退 `camera.Render`+`ReadPixels`；`frame:0` 保留游戏相机，适合拍 FreeH/标题界面。
 - **角色卡 API 口径**：`SaveCharaFile`/`LoadCharaFile` 的 `Nullable<byte> sex` **不能传 null**（会 NRE），传卡内 `Parameter.sex`（女=1）；路径相对 `UserData`（`UserData/chara/female`）。
-- **自由H开局坑**：`hstart` 只设 `PngFemales`+`MapID`，**不要动 `PngMale`**（置空串会让男角色加载卡死）；用 `LoadHScene()`（它做 H 资源表初始化，**裸 `LoadSceneAsync(HScene)` 会无限加载**）；**不要 Harmony-patch `H.HScene.Update`**（会让 H 场景加载挂起）；已在 freeh 时不要再发 `scene:freeh`（重复加载竞态）。
+- **自由H开局坑**（三条都会让角色停在原点，且**都不报错**）：
+  1. `PngFemales` 要保持管理器预分配的长度（女角色 2 格），只写 `[0]`、其余留空串。建成 1 长度数组会让 `HScene.Start()` 越界，协程直接中止。
+  2. `PngMale` 必须是**真实存在的男卡**。留空串男角色永远加载不完 → `SetStartAnimationInfo`/`StartAnim`/`ChangeModeCtrl`/`HSceneSpriteChaChoice.Init` 一个都不跑，`_chaFemales[0]` 停在 `________Stashing` 下 `(0,0,0)`、`_chaChoice._females` 为 null。
+  3. 用 `LoadHScene()`（它做 H 资源表初始化，**裸 `LoadSceneAsync(HScene)` 会无限加载**）；**不要 Harmony-patch `H.HScene.Update`**（会让 H 场景加载挂起）；已在 freeh 时不要再发 `scene:freeh`（重复加载竞态）。
+  就绪判据见 `WaitScene`：`Females[0]` 非空 **且** `_chaChoice._females.Length>0` **且** 世界坐标非零（25s 兜底），否则回执会拍到“角色还没摆位”的瞬间。
+- **不要走 FreeH 的 UI 开局**：`_btnStart.onClick` 处理器 `await` 地图选择面板（`MapSelectUI`）给出的 `ScrollData`，而 `_scrollData` 在没有人真的点选地图时恒为 null（`_isMapLoadEnd=False`），异步链永不续跑；`CharaInfoItem.Entry()` 能把卡选中（卡的 `FullPath` 形如 `D:/.../HoneyCome_Data/../UserData/chara/female/x.png`，**按文件名匹配**才靠得住），但按钮依然不动作。开局只用管理器直连；这条 UI 模拟路线（`startui`/`click` 两个 hprobe 子模式）已从插件删除，不要再接回。
 - **NSFW 过滤**：H 场景强制 `nsfw=1`，`ApplyVisibilityH` 对全场景 Renderer 按名单关生殖/乳首部件。
 
 ## 3c. 游戏 MCP

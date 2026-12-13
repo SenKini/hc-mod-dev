@@ -33,19 +33,19 @@ MCP 客户端配置（command 用本机 Python 启动器）：
 | `card_info` | — | 读 `Parameter` 快照 |
 | `card_edit` | `lastname`,`firstname`,`personality` | 改角色信息 |
 | `scene_enter` | `scene` | `maker`/`freeh`/`title` |
-| `freeh_start` | `card`,`map` | 进自由H并开局（自动按需先切 freeh） |
+| `freeh_start` | `card`,`map`,`male` | 进自由H并开局（自动按需先切 freeh；`male` 不给则自动取第一张男卡） |
 | `screenshot` | `out`,`w`,`h`,`frame` | 截图（`frame:0` 拍游戏当前画面/UI） |
 
 返回统一为 `{ok, results[], pngs[], log_tail}`；`results` 是本轮各命令的 `result.json` 回执。
 
 ## 3. 回执协议
 
-每条命令处理完，插件写 `result.json`：`{seq,i,out,ok,scene,card,errors,ts}`。服务器按 **seq 累积**等到本轮全部命令回执（不是只数 PNG），纯动作命令（`shot:0`）也有回执。`scene` 标明命令执行时所在场景，`card` 是卡操作时的字段快照。
+每条命令处理完，插件写 `result.json`：`{seq,i,out,ok,scene,card,errors,ts,pos,hstate}`。服务器按 **seq 累积**等到本轮全部命令回执（不是只数 PNG），纯动作命令（`shot:0`）也有回执。`scene` 标明命令执行时所在场景，`card` 是卡操作时的字段快照；H 开局后 `pos` 是女角色世界坐标、`hstate` 一行给出 `ccFem`（局内换人面板长度）等状态，**验收开局是否真的摆好位只看这两个字段 + `nsfwFiltered`，不需要看图**。
 
 ## 4. 口径与坑
 
 - **启动判据用日志基线**：`game_launch` 记录启动前 `bridge.log` 行数，只认其后新出现的 `ALL DONE`，避免读到上一轮旧标记误判就绪。
 - **角色卡 sex 不能 null**：`SaveCharaFile`/`LoadCharaFile` 的 `Nullable<byte>` 传 null 会 NRE，服务器统一传卡内 `Parameter.sex`。
-- **自由H开局**：只设 `PngFemales`+`MapID` 调 `LoadHScene()`；不动 `PngMale`（空串卡死男角色加载）；不裸调 `LoadSceneAsync(HScene)`（无限加载）；不 patch `H.HScene.Update`（挂起 H 加载）；已在 freeh 不重复切（竞态）。
+- **自由H开局**：`PngFemales` 保持管理器预分配长度（2 格）只填 `[0]`，`PngMale` **必须给真实男卡路径**（空串 / 不给都会让男角色加载不完，`StartAnim` 与 `_chaChoice.Init` 全体不跑，角色停在 `________Stashing` 的 `(0,0,0)`）；调 `LoadHScene()` 而不是裸 `LoadSceneAsync(HScene)`（无限加载）；不 patch `H.HScene.Update`（挂起 H 加载）；已在 freeh 不重复切（竞态）；**不要模拟点 FreeH 的开局按钮**（它 `await` 地图面板的 `ScrollData`，无真人点选时永不返回；插件里该路线已删）。详见 13-桥接API §3b。
 - **测毕必杀**：`game_kill` 后核对进程数 0、`enable.flag` 已删，避免门控残留让下次启动自动生效。
 - **NSFW**：H 场景强制过滤，服务器不暴露任何生殖/乳首部件的可见性开关。

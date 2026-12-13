@@ -5,12 +5,18 @@ The source model is a painted face - eyes, brows and mouth are drawn into one at
 carries HC's channel names (face.eye_f00_def_cl, face.kuti_f00_def_op, ...) with no deltas at all:
 every shape has vertexCount 0 and the game's expression weights move nothing. The .blend it came
 from does have a full toon expression set (75 keys: ウインク, じと目, あいうえお, 怒り, 困る, ...),
-exported into out\\scratch\\src_head.npz as `shapes`/`D`. Those keys were drawn for this face, so
-each HC channel is a weighted sum of them (see CHANNELS) rather than something transferred from the
-vanilla topology, which lands deltas on the wrong art and smears the painted eyes.
+exported by tools\\head_src_export.py as `V`/`shapes`/`D`; those keys were drawn for this face, so
+each HC channel is a weighted sum of them (see CHANNELS).
+
+A delta is written at the source vertex index, so the bundle has to still carry the exported
+ordering: `index_gate` refuses any mesh whose vertex count differs from len(V) or whose positions
+do not match the fitted source at the same index. Welding UV seams, merging meshes or reordering
+triangles breaks that identity, so run this step on the bundle produced by `head_fix --src-face`
+and before any merge or reorder.
 
 Usage
 -----
+  blender --background <head.blend> --python tools\\head_src_export.py -- out\\scratch\\src_head.npz
   python tools\\head_expr.py --bundle out\\scratch\\h67.unity3d --out out\\scratch\\h68.unity3d
   python tools\\head_expr.py --bundle ... --out ... --list      # print the channel table only
 """
@@ -27,15 +33,11 @@ sys.path.insert(0, os.path.join(_HERE, "ab"))
 import head_fix  # noqa: E402
 
 SCRATCH = os.path.join(_HERE, "..", "out", "scratch")
-SRC_NPZ = os.path.join(SCRATCH, "src_head.npz")
+SRC_NPZ = os.path.join(SCRATCH, "src_head.npz")     # written by tools\\head_src_export.py
 
-# Eye patches that sit in front of the painted lid: when a channel shuts the eye they sink into the
-# head, otherwise the iris art (and the violet band at its top) stays visible inside the closed lid.
-SINK = {"face.eye_f00_def_cl": 0.015,
-        "face.eye_f00_winkL": 0.015,
-        "face.eye_f00_winkR": 0.015,
-        "face.eye_f00_egao_cl": 0.015}
-EYE_GROUPS = ("眼白", "眼睛", "眼睛1", "眼睛2")
+# A mesh that still carries the exported order fits the source to the micrometre, while a welded or
+# reordered one is off by millimetres, so the threshold only has to sit between the two.
+INDEX_RESIDUAL_MM = 0.05
 
 # HC channel -> [(source shape key, weight)]. The keys are the model's own toon expressions; the
 # sums follow what the channel means (def_cl = both eyes shut, egao_op = grin with the mouth open,
@@ -116,18 +118,58 @@ def positions(t):
                     dtype=np.float64)
 
 
+def require_src(npz_path):
+    """The source dump is an input; never invent it."""
+    if not os.path.isfile(npz_path):
+        sys.exit("source npz not found: %s\n"
+                 "Export it from the source .blend first (V/UV/T/mats/shapes/D):\n"
+                 "  blender --background <source.blend> --python tools\\head_src_export.py -- %s\n"
+                 "or pass --src <npz> pointing at an equivalent dump."
+                 % (npz_path, SRC_NPZ))
+    z = np.load(npz_path, allow_pickle=True)
+    missing = [k for k in ("V", "shapes", "D") if k not in z.files]
+    if missing:
+        sys.exit("%s lacks %s; it is not a head_src_export dump" % (npz_path, ", ".join(missing)))
+    return z
+
+
+def index_gate(V, base, npz_path):
+    """Fit the source onto the package mesh, then require index identity between the two."""
+    _name, s, R, tr = head_fix.src_face_transform(V, base)
+    print("EXPR> source -> package: s=%.6f R=%s t=(%.6f, %.6f, %.6f)"
+          % (s, R.tolist(), tr[0], tr[1], tr[2]))
+    if len(base) != len(V):
+        sys.exit("EXPR> REFUSED: the package mesh has %d vertices, the source dump %d (%s).\n"
+                 "         Deltas are stored by source vertex index, so this step has to run on the"
+                 " bundle straight after\n"
+                 "         `head_fix --src-face`, before welding UV seams, merging meshes or"
+                 " reordering triangles\n"
+                 "         (all of which change the vertex count)."
+                 % (len(base), len(V), os.path.basename(npz_path)))
+    res = np.linalg.norm(base - (s * (V @ R.T) + tr), axis=1) * 1e3
+    p50 = float(np.median(res))
+    print("EXPR> index gate: %d verts, residual p50 %.4f mm  p95 %.3f mm  max %.3f mm"
+          % (len(base), p50, float(np.percentile(res, 95)), float(res.max())))
+    if p50 > INDEX_RESIDUAL_MM:
+        sys.exit("EXPR> REFUSED: vertex %d is %.1f mm away from the fitted source position"
+                 " (median %.2f mm, max %.1f mm).\n"
+                 "         The mesh has the source vertex count but not the source order, so source"
+                 " index i is not\n"
+                 "         package index i and the deltas would land on the wrong art. Run this step"
+                 " before any\n"
+                 "         weld / merge / reorder of cf_O_face."
+                 % (int(np.argmax(res)), res.max(), p50, res.max()))
+    return s, R, tr
+
+
 def build_table(npz_path, mesh_t, verbose=True):
     """Per HC channel: (vertex indices, deltas) in the package's own space."""
-    z = np.load(npz_path, allow_pickle=True)
+    z = require_src(npz_path)
     V = z["V"].astype(np.float64)
     D = z["D"].astype(np.float64)
     names = [str(s) for s in z["shapes"]]
     key = {n: i for i, n in enumerate(names)}
-    mats = [str(m) for m in z["mats"]]
-    eye = np.array([mats[int(i)] in EYE_GROUPS for i in z["vmat"]], dtype=bool)
-    _name, s, R, tr = head_fix.src_face_transform(V, positions(mesh_t))
-    print("EXPR> source -> package: s=%.6f R=%s t=(%.6f, %.6f, %.6f)"
-          % (s, R.tolist(), tr[0], tr[1], tr[2]))
+    s, R, tr = index_gate(V, positions(mesh_t), npz_path)
     moved = (np.linalg.norm(D, axis=2).max(1) > 1e-6).sum()
     print("EXPR> %s: %d keys, %d of them displacing vertices" % (os.path.basename(npz_path), len(names), moved))
     out = []
@@ -143,8 +185,6 @@ def build_table(npz_path, mesh_t, verbose=True):
                 sys.exit("shape key %r is not in %s" % (key_name, npz_path))
             delta += w * D[i]
         delta = s * (delta @ R.T)
-        if want in SINK:
-            delta[eye, 2] -= SINK[want]
         mag = np.linalg.norm(delta, axis=1)
         idx = np.where(mag > 1e-6)[0]
         out.append((want, idx, delta[idx], float(mag.max() * 1000) if len(idx) else 0.0))
@@ -195,7 +235,7 @@ def main():
     t = _tree(obj)
     if not t["m_Shapes"]["channels"]:
         sys.exit("%s carries no channel list to fill" % a.mesh)
-    table = build_table(a.src, t)
+    table = build_table(a.src, t)   # index_gate inside: refuses a non-source-order mesh
     if a.list:
         return
     if not a.out:

@@ -85,6 +85,15 @@
 > 饰品的网格没有骨骼、顶点在外置 `.resS` 流里、通道里没有 tangent——这三条让它和服装线工具不通用，
 > 具体坑与判据见 `docs/parts/27-挂点-饰品与配饰.md`。配件的互穿验收仍用 `cloth_pair.py`（见 docs/parts/27-挂点-饰品与配饰.md）。
 
+## 头部线（外来整头 / 脸壳）
+
+| 脚本 | 作用 |
+| --- | --- |
+| `head_container_sync.py` | **按名加载的一致性门禁**：把 container 键重写成对象的 `m_Name`（Material/TextAsset），给无条目的改名/克隆对象补裸名键 + 真实依赖闭包 preload（不借用切片）；`--ab-name` 同时写 `m_Name`/`m_AssetBundleName`（资源表按它索引）；写完 `--require` 逐个重读校验，幂等 |
+| `head_acc_fix.py` | 头脸配件网格收口：清空**冗余配件副本**（睫/眉/牙/舌/犬齿，交付件里本就 `m_Enabled=0` 的重复件）的合成帧；坍缩眼睑改单骨 weight=1；可选关掉读错图集区域的件。**最接近点 delta 转移路线已弃**（会落到相邻壳层），不要再接回 |
+| `head_expr.py` | 表情通道表写入：源 `.blend` 的卡通表情键按语义组合成 HC 通道名，delta 按**源顶点索引**写入，入口强制 `index_gate`（顶点数 + 拟合后逐点残差 p50 阀值），焊接/合并/重排后拒绝执行 |
+| `face_card.py` | 角色卡容器读写：只改 Custom 组（rec0 脸部 40 键 / rec1 身体 23 键）+ `--dump` 回读；`--set`/`--set-rec1` 改任意字段。**服装槽在 Coordinate 组，不归它管**（见 `docs/common/11`） |
+
 ## 离线验证（契约 → 内核 → 门禁 → 预览）
 
 装进游戏之前的完整验证链（方案、命令、失败模式与能证 / 不能证边界）见 [`docs/common/06-验证与门禁.md`](../docs/common/06-验证与门禁.md)。
