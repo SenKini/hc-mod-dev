@@ -118,6 +118,42 @@ def positions(t):
                     dtype=np.float64)
 
 
+def index_gate_map(V, base, mapping, npz_path):
+    """Same gate as index_gate, applied through a source->package vertex map.
+
+    The map must be a bijection onto a subset of the source (one source vertex per package vertex,
+    each used once), and the mapped positions must still fit the source to the micrometre - i.e. the
+    map has to be provably right, not merely plausible.
+    """
+    m = np.asarray(mapping, dtype=np.int64)
+    if len(m) != len(base):
+        sys.exit("EXPR> REFUSED: index map has %d entries for a %d-vertex mesh." % (len(m), len(base)))
+    if (m >= len(V)).any() or (m < -1).any():
+        sys.exit("EXPR> REFUSED: index map points outside the source (%d..%d)." % (int(m.min()),
+                                                                                  int(m.max())))
+    mapped = m >= 0
+    used = m[mapped]
+    if len(np.unique(used)) != len(used):
+        sys.exit("EXPR> REFUSED: the index map reuses source vertices (%d entries, %d unique); "
+                 "deltas would be written twice." % (len(used), len(np.unique(used))))
+    src = V[used]
+    pkg = base[mapped]
+    _name, s, R, tr = head_fix.src_face_transform(src, pkg)
+    print("EXPR> source -> package: s=%.6f R=%s t=(%.6f, %.6f, %.6f)"
+          % (s, R.tolist(), tr[0], tr[1], tr[2]))
+    res = np.linalg.norm(pkg - (s * (src @ R.T) + tr), axis=1) * 1e3
+    p50, p95 = float(np.median(res)), float(np.percentile(res, 95))
+    print("EXPR> index gate (mapped): %d/%d verts mapped, residual p50 %.6f mm p95 %.6f mm max %.6f mm"
+          % (len(used), len(base), p50, p95, float(res.max())))
+    if p50 > INDEX_RESIDUAL_MM or p95 > 5 * INDEX_RESIDUAL_MM:
+        sys.exit("EXPR> REFUSED: the mapped positions sit %.3f mm (p50) / %.3f mm (p95) from the "
+                 "fitted source.\n         The map does not describe this mesh, so the deltas would "
+                 "land on the wrong art." % (p50, p95))
+    print("EXPR> unmapped package vertices: %d (these keep a zero delta: cap / zipper / neck ring)"
+          % int((~mapped).sum()))
+    return s, R, tr, m
+
+
 def require_src(npz_path):
     """The source dump is an input; never invent it."""
     if not os.path.isfile(npz_path):
@@ -195,6 +231,41 @@ def build_table(npz_path, mesh_t, verbose=True):
     return out
 
 
+def build_table_mapped(npz_path, mesh_t, s, R, mapping, verbose=True):
+    """Per HC channel (vertex indices, deltas) on the merged package mesh, via the index map."""
+    z = require_src(npz_path)
+    names = [str(x) for x in z["shapes"]]
+    key = {n: i for i, n in enumerate(names)}
+    D = z["D"].astype(np.float64)
+    mapped = mapping >= 0
+    used = mapping[mapped]
+    out = []
+    for want in [c["name"] for c in mesh_t["m_Shapes"]["channels"]]:
+        summands = CHANNELS.get(want)
+        if summands is None:
+            print("EXPR> WARN %s: no mapping, left empty" % want)
+            summands = []
+        if not summands:
+            out.append((want, np.zeros(0, dtype=int), np.zeros((0, 3)), 0.0))
+            continue
+        dsrc = np.zeros((len(z["V"]), 3), dtype=np.float64)
+        for key_name, w in summands:
+            i = key.get(key_name)
+            if i is None:
+                sys.exit("shape key %r is not in %s" % (key_name, npz_path))
+            dsrc += w * D[i]
+        delta = np.zeros((len(mapping), 3), dtype=np.float64)
+        delta[mapped] = s * (dsrc[used] @ R.T)      # unmapped package vertices keep zero
+        mag = np.linalg.norm(delta, axis=1)
+        idx = np.where(mag > 1e-6)[0]
+        out.append((want, idx, delta[idx], float(mag.max() * 1000) if len(idx) else 0.0))
+        if verbose:
+            print("EXPR>   %-28s %4d verts  peak %5.2f mm  <- %s"
+                  % (want, len(idx), out[-1][3],
+                     ", ".join("%s*%.1f" % (k, w) for k, w in summands) or "-"))
+    return out
+
+
 def apply_table(mesh_obj, mesh_t, table):
     verts, shapes, weights = [], [], []
     for name, idx, delta, _peak in table:
@@ -221,6 +292,7 @@ def main():
     ap.add_argument("--out")
     ap.add_argument("--mesh", default="cf_O_face")
     ap.add_argument("--src", default=SRC_NPZ)
+    ap.add_argument("--map", dest="vmap", help="source->package vertex index map (.npy, -1 = unmapped)")
     ap.add_argument("--list", action="store_true", help="print the table without writing a bundle")
     a = ap.parse_args()
 
@@ -235,7 +307,15 @@ def main():
     t = _tree(obj)
     if not t["m_Shapes"]["channels"]:
         sys.exit("%s carries no channel list to fill" % a.mesh)
-    table = build_table(a.src, t)   # index_gate inside: refuses a non-source-order mesh
+    if a.vmap:
+        import numpy as _np
+        mapping = _np.load(a.vmap)
+        # mapped mode: the package mesh is the merged head (source face + cap + zipper + neck ring)
+        z = require_src(a.src)
+        s, R, tr, m = index_gate_map(z["V"], positions(t), mapping, a.src)
+        table = build_table_mapped(a.src, t, s, R, m)
+    else:
+        table = build_table(a.src, t)   # index_gate inside: refuses a non-source-order mesh
     if a.list:
         return
     if not a.out:

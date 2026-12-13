@@ -49,3 +49,11 @@ MCP 客户端配置（command 用本机 Python 启动器）：
 - **自由H开局**：`PngFemales` 保持管理器预分配长度（2 格）只填 `[0]`，`PngMale` **必须给真实男卡路径**（空串 / 不给都会让男角色加载不完，`StartAnim` 与 `_chaChoice.Init` 全体不跑，角色停在 `________Stashing` 的 `(0,0,0)`）；调 `LoadHScene()` 而不是裸 `LoadSceneAsync(HScene)`（无限加载）；不 patch `H.HScene.Update`（挂起 H 加载）；已在 freeh 不重复切（竞态）；**不要模拟点 FreeH 的开局按钮**（它 `await` 地图面板的 `ScrollData`，无真人点选时永不返回；插件里该路线已删）。详见 13-桥接API §3b。
 - **测毕必杀**：`game_kill` 后核对进程数 0、`enable.flag` 已删，避免门控残留让下次启动自动生效。
 - **NSFW**：H 场景强制过滤，服务器不暴露任何生殖/乳首部件的可见性开关。
+
+## 5. 头发验色的标准动作
+
+1. 进 H 后对插件发 `hfix` 落槽位 + `hairtex:1` 转储绑定；
+2. 同一机位拍两张：`anchorRend=hair_f_o_*` + `showRend=hair_o_*`（有头发），再 `hideRend=hair_o_*`（没头发）；
+3. 两张求差得到头发像素掩膜，掩膜内取"有头发"那张的平均 RGB —— 这就是发色签名，不依赖固定裁切、不用看图；
+4. 与 bundle 内主图贴图的平均 RGB 对照，判断是"贴图没绑/绑错"还是"贴图本身就这样"。
+   `hideRend` 是粘性的，恢复用 `showRend=<同一子串>`。

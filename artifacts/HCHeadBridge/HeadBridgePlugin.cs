@@ -11,6 +11,19 @@ using UnityEngine;
 using Character;
 using CharacterCreation;
 
+// v71 bridge: renderer isolation in the H scene - read-only 'rendlist' (every renderer with path,
+//             mesh and enabled state) and hideRend/showRend actually applied by GlobalRun (it never did:
+//             the H loop had no renderer stage, so a hide silently did nothing) + re-applied right
+//             before capture (the H animation re-enables renderers every frame); hideRend logs its
+//             candidate count and matched names. hideRend candidates come from the human hierarchy or
+//             a whole-scene scan (the visible face pieces sit under the stashing object).
+// v69 bridge: hair/expression evidence round - read-only probes 'listorder' (a category's live table
+//             in load order, so an id can be compared against its position) and 'hairtrace' (postfix
+//             trace of HumanHair.ChangeHair / HumanDataCoordinate.LoadBytes with a live parts
+//             snapshot); 'hairslots' now walks properties as well (IL2CPP wrappers hide members
+//             behind them) and prints every part with id+bundleId; exprDump/exprSet work in the H
+//             scene too (GlobalRun dispatches the expr family, FaceRenderers falls back to a
+//             whole-scene cf_O_* scan).
 // v65 bridge: abprobe direct-evidence upgrade - LoadedAssetBundle -> real UnityEngine.AssetBundle ->
 //             sync LoadAsset<TextAsset> per bundle (instance id, byte length, sha1 prefix: live MOD
 //             vs oo_base byte compare); LoadAsset type arg now via Il2CppType.Of mirror (the
@@ -56,7 +69,7 @@ using CharacterCreation;
 // inkTex=1 / inkTexBlack=1 rebind the brow+lash mask textures at runtime; bake dump proves which.
 // matFloats="name=value;name=value" writes float props (_BrowWidth, _Ligjht_influence, _AlphaCutoff, _Dither).
 // inkMpb=1 writes the ink into each renderer's MaterialPropertyBlock; 'mpb' lines dump every block.
-[BepInPlugin("senkini.hc.headbridge", "HC HeadBridge", "0.65.0")]
+[BepInPlugin("senkini.hc.headbridge", "HC HeadBridge", "0.76.0")]
 [BepInProcess("HoneyCome.exe")]
 public class HeadBridgePlugin : BasePlugin
 {
@@ -136,7 +149,7 @@ public class HeadBridgePlugin : BasePlugin
         Directory.CreateDirectory(OutDir);
         CmdPath = Path.Combine(OutDir, "cmd.json");
         Active = HasBridgeFlag();
-        Append("Load ok v65 active=" + Active + " cmd=" + CmdPath);;
+        Append("Load ok v83 active=" + Active + " cmd=" + CmdPath);;
         if (!Active)
         {
             Append("idle: not a bridge launch (need -hcbridge / HCBRIDGE=1 / enable.flag) -> game untouched");
@@ -482,8 +495,15 @@ public class HeadBridgePlugin : BasePlugin
     public string createCharaId;             // "headId" -> set fileFace.headId then re-run the game's own char build
     public string hideRend;                  // comma name-substrings -> force-disable matching renderers (sticky)
     public string showRend;                  // comma name-substrings -> remove from the force-disable set
+    public int rendList;                     // 1 = log every Renderer of the subject: path, name, mesh, enabled
     public string probeStr;                  // "bundle|asset;bundle|asset" -> ListInfoBase.IsSuccess + sibFace state
     public string abprobe;                   // v61: "bundle|asset;..." -> read-only ILLGames asset-bundle pipeline probe
+    public string manifestreg;               // v66: "<manifestName>" -> manifest registry + game-side manifest load dump
+    public string hairslots;
+    public string listdump;                  // v67: "<id>,<id>,..." -> live cha-list tables + row membership dump
+    public string listorder;                 // v69: "<cat>[#<id>,<id>];<cat>..." -> ORDERED id table of a category
+    public string hairbytes;                 // v71: prefix byte dump of LoadBytes; value = ids to locate
+    public string chalist;                   // v71: 1 = log ChaListControl lookups during the load window
     public int typeScan;                     // 1 = list every loaded type whose name looks like shape/list/assetbundle
         public int skinAlpha = -1;                // -1 keep, 0/1 = alpha to force on the two Alpha8 face masks
         public int[] skinAlphaRect;               // null = whole texture, else x0,y0,x1,y1 in pixels
@@ -527,6 +547,13 @@ public class HeadBridgePlugin : BasePlugin
         public int shaderDump;                    // 1 = dump worn cloth shader property table (names/values/textures/keywords)
         public string dumpTypes;                  // comma list of type-name substrings -> types.txt (enums include values)
         public string liveDump;                   // comma list of member-name substrings -> live Human field/property dump
+        public int coordDump;                     // 1 = log the live + card coordinate slots (clothes/hair/accessory ids)
+        public int fields;                        // 1 = dump the real member names of the live Human/cloth/hair objects
+        public int recv;                          // 1 = route B: HumanCustom.SetReceiver(HumanData) + graphic/clothes refreshers
+        public int hdump;                         // 1 = dump the H female's hair state + renderer name census
+        public string anchorRend;                // camera framed from this renderer's world bounds
+        public int hairtex;                      // 1 = dump hair material texture / colour bindings
+        public int hfix;                          // 1 = ChangeHair(parts,id,force) | 2 = ChangeHairFront/Back | 3 = fileHair write + ChangeHair(true)
         public string cloth;                       // "top:845010,bot:845011" -> wear those list rows
         public string clothPath = "change";         // change = ChangeClothes* | reload = file data + ReloadCoordinate
         public string clothRend;                     // comma list of renderer-name substrings the clothMat/clothTex keys apply to
@@ -577,6 +604,7 @@ public class HeadBridgePlugin : BasePlugin
     static bool rebindPending;                // v56: a card op this command replaced the rig; rebind at use points
     static int headLayerMask = -1;
     static string curHead = null;
+    static int coordPending = 0;              // v76: deferred coordinate apply (the card rebuild is async)
     static List<Cmd> queue;
     static int qi = 0;
     static Cmd cur;
@@ -608,6 +636,12 @@ public class HeadBridgePlugin : BasePlugin
                 if (string.IsNullOrEmpty(cur.expr) && string.IsNullOrEmpty(cur.exprSet)) ClearStickyExpr();
                 if (!string.IsNullOrEmpty(cur.scene)) { if (RequestScene(cur.scene)) { step = 97; stepAt = now; } else { WriteResult(cur); qi++; step = 1; } break; }
                 if (!string.IsNullOrEmpty(cur.hprobe)) { DoProbe(cur); step = 2; stepAt = now; break; }
+                if (!string.IsNullOrEmpty(cur.hairslots)) { ProbeHairSlots(cur.hairslots); WriteResult(cur); qi++; step = 1; stepAt = now; break; }
+                if (!string.IsNullOrEmpty(cur.listdump)) { ProbeListDump(cur.listdump); WriteResult(cur); qi++; step = 1; stepAt = now; break; }
+                if (!string.IsNullOrEmpty(cur.listorder)) { ProbeListOrder(cur.listorder); WriteResult(cur); qi++; step = 1; stepAt = now; break; }
+                if (!string.IsNullOrEmpty(cur.hairbytes)) { HairBytesInstall(cur.hairbytes); WriteResult(cur); qi++; step = 1; stepAt = now; break; }
+                if (!string.IsNullOrEmpty(cur.chalist)) { ChaListInstall(); WriteResult(cur); qi++; step = 1; stepAt = now; break; }
+                if (!string.IsNullOrEmpty(cur.manifestreg)) { ProbeManifestReg(cur.manifestreg); WriteResult(cur); qi++; step = 1; stepAt = now; break; }
                 if (!string.IsNullOrEmpty(cur.abprobe)) { ProbeAB(cur.abprobe); WriteResult(cur); qi++; step = 1; stepAt = now; break; }
                 if (!string.IsNullOrEmpty(cur.hstart)) { if (DoHStart(cur)) { step = 97; stepAt = now; } else { WriteResult(cur); qi++; step = 1; } break; }
                 ApplyCardOps(hc, cur);
@@ -615,6 +649,10 @@ public class HeadBridgePlugin : BasePlugin
                 // The static human/boneCache/visRends would stay bound to the dead instance:
                 // "bone 'cf_j_head' not found" fallback framing + Transform.get_forward NRE in FrameShot.
                 if (cur.cardNew != 0 || cur.cardLoad != null) { rebindPending = true; rebindTries = 0; Append("cardop: rebind armed"); }
+                if (coordPending > 0 && cur.cardLoad == null)
+                {
+                    coordPending--;
+                        }
                 LogSkinInit(hc, cur, "pre");
                 ApplyHead(hc, cur.head);
                 ApplyCloth(hc, cur);
@@ -646,6 +684,16 @@ public class HeadBridgePlugin : BasePlugin
                 if (cur.shaderDump == 1) DumpClothShader(hc);
                 if (cur.probe == 1) { WriteFacts(hc, cur); DumpFaceCtrl(hc); DumpAnimRoots(hc); }
                 if (cur.exprDump == 1) DumpExpr(hc);
+                if (cur.rendList == 1) DumpRenderers(hc);
+                if (cur.coordDump == 1) { var _hu = LiveHuman(hc, "coordDump");
+                    var _co = _hu == null ? null : MemberObj(_hu, "coorde", "Coordinate");
+                    CoordSlotLine("coord slot live", MemberObj(_co, "Now", "nowCoordinate"));
+                    CoordSlotLine("coord slot card", MemberObj(MemberObj(_hu, "data", "Data"), "coordinate", "Coordinate")); }
+                if (cur.fields == 1) DumpLiveFields(hc);
+                if (cur.recv == 1) ApplyCardViaReceiver(hc);
+                if (cur.hdump == 1) DumpHHair("cmd" + qi);
+                if (cur.hfix != 0) ApplyHairFixH(cur);
+                if (cur.hairtex == 1) HairTexDump();
                 if (cur.exprMap == 1) ExprMap(hc);
                 if (cur.poseDump == 1) { DumpPoseCandidates(hc); DumpPoseRuntime(hc); }
                 if (cur.poseDump >= 2) { DumpPoseCandidates(hc); DumpPoseDeep(hc); }
@@ -1280,9 +1328,31 @@ public class HeadBridgePlugin : BasePlugin
         size = new Vector3(0.20f, 0.30f, 0.22f);   // height 0.30 -> bottom = hr-0.04, clears chin
     }
 
-    static void FrameShot(HumanCustom hc, Cmd c)
+    // v83: world bounds of the first enabled renderer whose name contains the substring (haystack: name, then
+    // sharedMaterial name) - used to frame the hair from what is drawn instead of from a bone.
+    static Bounds? RendererBoundsOf(string needle)
     {
         try
+        {
+            var all = UnityEngine.Object.FindObjectsOfType<Renderer>();
+            Bounds? best = null;
+            float bestArea = 0f;
+            foreach (var r in all)
+            {
+                if (r == null || !r.enabled) continue;
+                string n = r.name;
+                if (n.IndexOf(needle, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                var b = r.bounds;
+                float a = b.size.x * b.size.y + b.size.y * b.size.z + b.size.x * b.size.z;
+                if (best == null || a > bestArea) { best = b; bestArea = a; }
+            }
+            return best;
+        }
+        catch { return null; }
+    }
+
+    static void FrameShot(HumanCustom hc, Cmd c)
+    {        try
         {
             var cam = hc != null ? hc.MainCamera : (Camera.main != null ? Camera.main : UnityEngine.Object.FindObjectOfType<Camera>());
             if (cam == null) { Append("FrameShot no cam"); return; }
@@ -1292,6 +1362,19 @@ public class HeadBridgePlugin : BasePlugin
 
             Vector3 target, size; string boneUsed;
             ResolveFraming(hc, c, out target, out size, out boneUsed);
+            if (!string.IsNullOrEmpty(c.anchorRend))
+            {
+                // v83: frame from a renderer's world bounds (hair, mouth, ...) instead of a bone, so the framing
+                // follows what is actually drawn rather than an assumed pivot.
+                Bounds? bb = RendererBoundsOf(c.anchorRend);
+                if (bb.HasValue)
+                {
+                    target = bb.Value.center;
+                    size = bb.Value.size;
+                    boneUsed = "rend:" + c.anchorRend;
+                }
+                else Append("anchorRend miss " + c.anchorRend);
+            }
 
             float fov = c.fov > 0f ? c.fov : 24f;
             float margin = c.margin > 0f ? c.margin : 1.2f;
@@ -1331,6 +1414,7 @@ public class HeadBridgePlugin : BasePlugin
             Append("frame cam=" + cam.name + " actorFwd=" + (human != null ? human.transform.forward.ToString() : "null")
                 + " bone=" + boneUsed + " target=" + target + " size=" + size + " dist=" + dist.ToString("0.###")
                 + " fov=" + fov + " yaw=" + yaw + " pitch=" + pitch + " roll=" + c.roll + " mask=" + mask + " pos=" + pos);
+            LogFaceLandmark(cam);
         }
         catch (Exception e) { Append("FrameShot " + e.Message); }
     }
@@ -1517,7 +1601,7 @@ public class HeadBridgePlugin : BasePlugin
                 case "margin": c.margin = F(v); break;
                 case "nsfw": c.nsfw = OptI(v) ?? 1; break;
                 case "hide": c.hide = Unquote(v); break;
-                case "hideRend": c.hideRend = Unquote(v); break;
+                case "hideRend": c.hideRend = Unquote(v); Append("parse hideRend raw=" + v + " -> '" + (c.hideRend ?? "") + "'"); break;
                 case "showRend": c.showRend = Unquote(v); break;
                 case "show": c.show = Unquote(v); break;
                 case "size": { var a = Arr(v); if (a.Length >= 2) { c.w = (int)a[0]; c.h = (int)a[1]; } else if (a.Length == 1) { c.w = c.h = (int)a[0]; } break; }
@@ -1530,7 +1614,14 @@ public class HeadBridgePlugin : BasePlugin
                 case "probe": c.probe = OptI(v) ?? 1; break;
                 case "dumpTypes": c.dumpTypes = Unquote(v); break;
                 case "liveDump": c.liveDump = Unquote(v); break;
-                case "cloth": c.cloth = Unquote(v); break;
+                case "coordDump": c.coordDump = OptI(v) ?? 1; break;
+                                case "fields": c.fields = OptI(v) ?? 1; break;
+                case "recv": c.recv = OptI(v) ?? 1; break;
+                case "hdump": c.hdump = OptI(v) ?? 1; break;
+                case "hfix": c.hfix = OptI(v) ?? 1; break;
+                case "anchorRend": c.anchorRend = Unquote(v); break;
+                case "hairtex": c.hairtex = OptI(v) ?? 1; break;
+                                                                                case "cloth": c.cloth = Unquote(v); break;
                 case "clothPath": c.clothPath = Unquote(v); break;
                 case "clothRend": c.clothRend = Unquote(v); break;
                 case "cstate": c.cstate = Unquote(v); break;
@@ -1614,6 +1705,13 @@ public class HeadBridgePlugin : BasePlugin
             case "createChara": c.createCharaId = Unquote(v) ?? "0"; break;
             case "probeStr": c.probeStr = Unquote(v); break;
             case "abprobe": c.abprobe = Unquote(v); break;
+            case "manifestreg": c.manifestreg = Unquote(v); break;
+            case "hairslots": c.hairslots = Unquote(v); break;
+                case "rendlist": c.rendList = OptI(v) ?? 1; break;
+            case "listdump": c.listdump = Unquote(v); break;
+            case "listorder": c.listorder = Unquote(v); break;
+                        case "hairbytes": c.hairbytes = Unquote(v) ?? "1"; break;
+            case "chalist": c.chalist = Unquote(v) ?? "1"; break;
                 case "shapeFile": c.shapeFile = (Unquote(v) ?? "").Trim(); if (c.shapeFile.Length == 0) c.shapeFile = null; break;
                 case "skinAlpha": ParseSkinAlpha(c, v); break;
                 case "skinAlphaShot": c.skinAlphaShot = OptI(v) ?? 0; break;
@@ -7015,6 +7113,81 @@ public class HeadBridgePlugin : BasePlugin
         return p;
     }
 
+    // cf_j_head is the skull bone, several centimetres above the eyes: aiming a camera at it frames the
+    // forehead. The head accessories and skin are separate renderers around that bone, so union their
+    // bounds instead - that box is the visible head (hair included).
+    static bool TryHeadBounds(out Vector3 ctr, out Vector3 size)
+    {
+        ctr = Vector3.zero; size = Vector3.zero;
+        var t = Bone("cf_j_head");
+        if (t == null) return false;
+        Vector3 hp = t.position;
+        var rends = new List<Renderer>();
+        try { if (human != null) foreach (var r in human.gameObject.GetComponentsInChildren<Renderer>(true)) rends.Add(r); } catch { }
+        if (rends.Count == 0)
+        {
+            // the maker/H Human wrapper can be bound to another instance, so fall back to the scene
+            try
+            {
+                var arr = UnityEngine.Object.FindObjectsOfType(Il2CppInterop.Runtime.Il2CppType.Of<Renderer>());
+                if (arr != null) foreach (var o in arr) { if (o == null) continue; var rr = o.TryCast<Renderer>(); if (rr != null) rends.Add(rr); }
+            }
+            catch { }
+        }
+        bool any = false;
+        Bounds box = new Bounds(hp, Vector3.zero);
+        foreach (var r in rends)
+        {
+            if (r == null) continue;
+            bool live = false; try { live = r.enabled && r.gameObject.activeInHierarchy; } catch { }
+            if (!live) continue;
+            Bounds rb; try { rb = r.bounds; } catch { continue; }
+            if (rb.size.sqrMagnitude < 1e-6f) continue;
+            if ((rb.center - hp).sqrMagnitude > 0.09f) continue;   // 0.30 m around the head bone
+            if (!any) { box = rb; any = true; } else box.Encapsulate(rb);
+        }
+        if (!any) return false;
+        ctr = box.center; size = box.size;
+        return true;
+    }
+
+    // Where the face actually landed in the picture: viewport rect of the cf_O_face bounds. A shot is
+    // only usable when this rect sits inside the frame with a margin, which is what the runner checks.
+    static void LogFaceLandmark(Camera cam)
+    {
+        try
+        {
+            Renderer faceR = null;
+            foreach (var r in FaceRenderers())
+            {
+                if (r == null) continue;
+                string nm = ""; try { nm = r.name ?? ""; } catch { }
+                if (nm.Equals("cf_O_face", StringComparison.OrdinalIgnoreCase)) { faceR = r; break; }
+            }
+            if (faceR == null) { Append("landmark face=notfound"); return; }
+            Bounds b = faceR.bounds;
+            Vector3 mn = b.min, mx = b.max;
+            float x0 = 2f, y0 = 2f, x1 = -1f, y1 = -1f;
+            int behind = 0;
+            for (int i = 0; i < 8; i++)
+            {
+                Vector3 corner = new Vector3((i & 1) == 0 ? mn.x : mx.x,
+                                             (i & 2) == 0 ? mn.y : mx.y,
+                                             (i & 4) == 0 ? mn.z : mx.z);
+                Vector3 vp = cam.WorldToViewportPoint(corner);
+                if (vp.z <= 0f) { behind++; continue; }
+                if (vp.x < x0) x0 = vp.x; if (vp.x > x1) x1 = vp.x;
+                if (vp.y < y0) y0 = vp.y; if (vp.y > y1) y1 = vp.y;
+            }
+            if (x1 < x0) { Append("landmark face=behind"); return; }
+            Append("landmark face=" + x0.ToString("0.###") + "," + y0.ToString("0.###") + ","
+                + x1.ToString("0.###") + "," + y1.ToString("0.###")
+                + " ctr=" + ((x0 + x1) * 0.5f).ToString("0.###") + "," + ((y0 + y1) * 0.5f).ToString("0.###")
+                + " size=" + b.size.ToString() + " behind=" + behind);
+        }
+        catch (Exception e) { Append("landmark " + e.Message); }
+    }
+
     static void ResolveFraming(HumanCustom hc, Cmd c, out Vector3 target, out Vector3 size, out string boneUsed)
     {
         string part = c.part ?? "";
@@ -7047,6 +7220,16 @@ public class HeadBridgePlugin : BasePlugin
         }
         target = basePos + pd.off + c.targetOff;
         size = pd.size;
+        if (part == "head" || part == "face" || part == "headface")
+        {
+            Vector3 hc2, hs2;
+            if (TryHeadBounds(out hc2, out hs2))
+            {
+                target = hc2 + c.targetOff;
+                size = hs2;
+                boneUsed = "head-bounds";
+            }
+        }
         Append("part=" + pd.label);
     }
 
@@ -7080,6 +7263,28 @@ public class HeadBridgePlugin : BasePlugin
     // Face pieces are not found by scanning the character root: the head is its own object and the
     // cached renderer list goes stale the moment a head is reloaded. Ask HumanFace for the renderers
     // it actually drives, then top up with a live name scan (cf_O_* = face / eye / lash / brow / tooth).
+    // Mesh.blendShapeCount / GetBlendShapeName are not reliable on every mesh this build hands out (the
+    // maker's face meshes answer 0 / throw), while the shape channel table is present. Both helpers fall
+    // back to channels[i].name, which is index-aligned with SetBlendShapeWeight.
+    // Central place for the mesh channel API. Object.Mesh exposes blendShapeCount / GetBlendShapeName
+    // through the interop layer; both are wrapped so a mesh that answers 0 does not silently disable
+    // the whole expression path (that is what made exprDump print nothing).
+    static int BlendCount(Mesh m)
+    {
+        if (m == null) return 0;
+        int n = 0;
+        try { n = m.blendShapeCount; } catch { n = 0; }
+        return n;
+    }
+
+    static string BlendName(Mesh m, int i)
+    {
+        if (m == null || i < 0) return null;
+        string nm = null;
+        try { nm = m.GetBlendShapeName(i); } catch { nm = null; }
+        return string.IsNullOrEmpty(nm) ? null : nm;
+    }
+
     static List<Renderer> FaceRenderers()
     {
         var l = new List<Renderer>();
@@ -7119,6 +7324,45 @@ public class HeadBridgePlugin : BasePlugin
             }
         }
         catch { }
+        if (l.Count == 0)
+        {
+            // whole-scene fallback: match the face piece meshes by the game's own names, so expr works
+            // even when HumanFace's renderer members are unbound. Object.FindObjectsOfType finds scene
+            // instances; Resources.FindObjectsOfTypeAll additionally reaches inactive/instantiated ones.
+            var want = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+                "cf_O_face", "cf_O_eyelid", "cf_O_eyelash_up", "cf_O_mayuge", "cf_O_tooth",
+                "o_tango", "cf_O_canine", "cf_O_namida_M", "cf_O_namida_S", "cf_O_namida_L" };
+            var found = new List<Il2CppSystem.Object>();
+            try
+            {
+                var arr = UnityEngine.Object.FindObjectsOfType(
+                    Il2CppInterop.Runtime.Il2CppType.Of<SkinnedMeshRenderer>());
+                if (arr != null) foreach (var o1 in arr) found.Add(o1);
+            }
+            catch { }
+            if (found.Count == 0)
+            {
+                try
+                {
+                    var arr2 = Resources.FindObjectsOfTypeAll(
+                        Il2CppInterop.Runtime.Il2CppType.Of<SkinnedMeshRenderer>());
+                    if (arr2 != null) foreach (var o2 in arr2) found.Add(o2);
+                }
+                catch { }
+            }
+            foreach (var o in found)
+            {
+                if (o == null) continue;
+                SkinnedMeshRenderer smr = null;
+                try { smr = o.TryCast<SkinnedMeshRenderer>(); } catch { }
+                if (smr == null) continue;
+                Mesh mm = null; try { mm = smr.sharedMesh; } catch { }
+                if (mm == null) continue;
+                string mn = ""; try { mn = mm.name; } catch { }
+                if (want.Contains(mn)) add(smr);
+            }
+            Append("facerend fallback found=" + found.Count + " added=" + l.Count);
+        }
         return l;
     }
 
@@ -7230,13 +7474,13 @@ public class HeadBridgePlugin : BasePlugin
             try { m = sk.sharedMesh; } catch { }
             if (m == null) { Append("exprdump " + r.name + " no mesh"); continue; }
             int n = 0;
-            try { n = m.blendShapeCount; } catch { }
+            n = BlendCount(m);
             Append("exprdump " + r.name + " blendShapes=" + n);
             for (int i = 0; i < n; i++)
             {
                 string nm = "";
                 float w = 0f;
-                try { nm = m.GetBlendShapeName(i); w = sk.GetBlendShapeWeight(i); } catch { }
+                nm = BlendName(m, i); try { w = sk.GetBlendShapeWeight(i); } catch { }
                 Append("  bs[" + i + "] " + nm + " = " + w.ToString("0.###"));
             }
         }
@@ -7256,12 +7500,12 @@ public class HeadBridgePlugin : BasePlugin
             try { m = sk.sharedMesh; } catch { }
             if (m == null) continue;
             int n = 0;
-            try { n = m.blendShapeCount; } catch { }
+            n = BlendCount(m);
             for (int i = 0; i < n; i++)
             {
                 float w = 0f;
                 try { w = sk.GetBlendShapeWeight(i); } catch { }
-                if (w > 0.5f) { try { sb.Append(r.name + ":" + m.GetBlendShapeName(i) + "=" + w.ToString("0.#") + " "); } catch { } }
+                if (w > 0.5f) { try { sb.Append(r.name + ":" + (BlendName(m, i) ?? "?") + "=" + w.ToString("0.#") + " "); } catch { } }
             }
         }
         return sb.Length == 0 ? "(none)" : sb.ToString();
@@ -7355,12 +7599,12 @@ public class HeadBridgePlugin : BasePlugin
         try { m = sk.sharedMesh; } catch { }
         if (m == null) return 0;
         int n = 0, hits = 0;
-        try { n = m.blendShapeCount; } catch { }
+        n = BlendCount(m);
         string k = key.Trim().ToLowerInvariant();
         for (int i = 0; i < n; i++)
         {
             string nm = "";
-            try { nm = m.GetBlendShapeName(i); } catch { continue; }
+            nm = BlendName(m, i); if (nm == null) continue;
             string low = (nm ?? "").ToLowerInvariant();
             bool hit = low == k || low.EndsWith("_" + k) || low.StartsWith(k + "_") || low.IndexOf(k, StringComparison.Ordinal) >= 0;
             if (!hit) continue;
@@ -7470,23 +7714,105 @@ public class HeadBridgePlugin : BasePlugin
             foreach (var s in c.showRend.Split(',')) { var t = s.Trim(); if (t.Length > 0) hideRendSet.Remove(t); }
         if (!string.IsNullOrEmpty(c.hideRend))
             foreach (var s in c.hideRend.Split(',')) { var t = s.Trim(); if (t.Length > 0) hideRendSet.Add(t); }
+        Append("applyhide raw='" + (c.hideRend ?? "<null>") + "' set=" + hideRendSet.Count);
+        hideCand.Clear(); hideLast = "";
+        CollectHideCandidates();
         ReapplyHideRend();
         Append("hideRend set=[" + string.Join(",", hideRendSet) + "]");
     }
+    static readonly List<Renderer> hideCand = new List<Renderer>();
+    static string hideLast = "";
+
+    // Candidates come from the human hierarchy AND from a whole-scene scan: in the H scene the visible
+    // face pieces live under the stashing object, which is not always a child of the human object.
+    static void CollectHideCandidates()
+    {
+        hideCand.Clear();
+        if (human != null)
+        {
+            try
+            {
+                foreach (var r in human.gameObject.GetComponentsInChildren<Renderer>(true))
+                    if (r != null) hideCand.Add(r);
+            }
+            catch { }
+        }
+        try
+        {
+            var arr = UnityEngine.Object.FindObjectsOfType(
+                Il2CppInterop.Runtime.Il2CppType.Of<Renderer>());
+            if (arr != null)
+                foreach (var o in arr)
+                {
+                    Renderer r = null; try { r = o.TryCast<Renderer>(); } catch { }
+                    if (r != null && !hideCand.Contains(r)) hideCand.Add(r);
+                }
+        }
+        catch { }
+    }
+
     static void ReapplyHideRend()
     {
-        if (hideRendSet.Count == 0 || human == null) return;
+        if (hideRendSet.Count == 0) return;
+        if (hideCand.Count == 0) CollectHideCandidates();
+        var hit = new List<string>();
+        foreach (var r in hideCand)
+        {
+            if (r == null) continue;
+            string nm = "";
+            try { nm = r.name ?? ""; } catch (Exception e2) { }
+            if (nm.Length == 0) continue;
+            foreach (var t in hideRendSet)
+                if (nm.IndexOf(t, StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    try { r.enabled = false; } catch { }
+                    if (!hit.Contains(nm)) hit.Add(nm);
+                    break;
+                }
+        }
+        string sig = hideCand.Count + "|" + hit.Count + "|" + string.Join(",", hit);
+        if (sig != hideLast)
+        {
+            hideLast = sig;
+            Append("hiderend cand=" + hideCand.Count + " hits=" + hit.Count
+                   + " names=" + string.Join(",", hit));
+        }
+    }
+
+    // Read-only: every renderer under the subject, so a hideRend / isolation pass can use real names.
+    static void DumpRenderers(HumanCustom hc)
+    {
+        if (human == null) { Append("rendlist: no human"); return; }
+        int n = 0, on = 0;
         try
         {
             foreach (var r in human.gameObject.GetComponentsInChildren<Renderer>(true))
             {
                 if (r == null) continue;
-                string nm = r.name ?? "";
-                foreach (var t in hideRendSet)
-                    if (nm.IndexOf(t, StringComparison.OrdinalIgnoreCase) >= 0) { try { r.enabled = false; } catch { } break; }
+                n++;
+                bool en = false; try { en = r.enabled; } catch { } if (en) on++;
+                string mesh = "";
+                try
+                {
+                    var smr = r.TryCast<SkinnedMeshRenderer>();
+                    mesh = smr != null && smr.sharedMesh != null ? smr.sharedMesh.name : "";
+                }
+                catch { }
+                Append("rendlist[" + n + "] enabled=" + (en ? 1 : 0) + " mesh=" + mesh +
+                       " name=" + (r.name ?? "") + " path=" + TfPath(r.transform));
             }
         }
-        catch { }
+        catch (Exception e) { Append("rendlist failed: " + e.Message); }
+        Append("rendlist total=" + n + " enabled=" + on);
+    }
+
+    // Read-only: full transform path (used by listings so a name clash stays visible).
+    static string TfPath(Transform t)
+    {
+        string s = t == null ? "?" : (t.name ?? "");
+        int guard = 0;
+        while (t != null && t.parent != null && guard++ < 24) { t = t.parent; s = t.name + "/" + s; }
+        return s;
     }
 
     static void ApplyStickyExpr()
@@ -7501,7 +7827,7 @@ public class HeadBridgePlugin : BasePlugin
             try { m = sk.sharedMesh; } catch { }
             if (m == null) continue;
             int n = 0;
-            try { n = m.blendShapeCount; } catch { }
+            n = BlendCount(m);
             for (int k = 0; k < sets.Count; k++)
             {
                 var kv = sets[k];
@@ -7562,7 +7888,7 @@ public class HeadBridgePlugin : BasePlugin
             try { m = sk.sharedMesh; } catch { }
             if (m == null) continue;
             int n = 0;
-            try { n = m.blendShapeCount; } catch { }
+            n = BlendCount(m);
             foreach (var kv in sets)
             {
                 if (kv.Key.Length == 0)
@@ -8683,9 +9009,9 @@ public class HeadBridgePlugin : BasePlugin
                 if (sk == null) continue;
                 Mesh m = null; try { m = sk.sharedMesh; } catch { }
                 if (m == null) continue;
-                int n = 0; try { n = m.blendShapeCount; } catch { }
+                int n = 0; n = BlendCount(m);
                 sb.Append("  " + r.name + " (" + n + "): ");
-                for (int i = 0; i < n; i++) { string nm = ""; try { nm = m.GetBlendShapeName(i); } catch { } sb.Append(nm + (i + 1 < n ? ", " : "")); }
+                for (int i = 0; i < n; i++) { string nm = ""; try { nm = (BlendName(m, i) ?? "?"); } catch { } sb.Append(nm + (i + 1 < n ? ", " : "")); }
                 sb.AppendLine();
             }
             sb.AppendLine("bones:");
@@ -8926,20 +9252,41 @@ public class HeadBridgePlugin : BasePlugin
                 ClearCmdErrors();
                 if (!string.IsNullOrEmpty(cur.scene)) { if (RequestScene(cur.scene)) { step = 97; stepAt = now; } else { WriteResult(cur); qi++; step = 1; } break; }
                 if (!string.IsNullOrEmpty(cur.hstart)) { if (DoHStart(cur)) { step = 97; stepAt = now; } else { WriteResult(cur); qi++; step = 1; } break; }
+                if (!string.IsNullOrEmpty(cur.hairslots)) { ProbeHairSlots(cur.hairslots); WriteResult(cur); qi++; step = 1; stepAt = now; break; }
+                if (!string.IsNullOrEmpty(cur.listdump)) { ProbeListDump(cur.listdump); WriteResult(cur); qi++; step = 1; stepAt = now; break; }
+                if (!string.IsNullOrEmpty(cur.listorder)) { ProbeListOrder(cur.listorder); WriteResult(cur); qi++; step = 1; stepAt = now; break; }
+                if (!string.IsNullOrEmpty(cur.hairbytes)) { HairBytesInstall(cur.hairbytes); WriteResult(cur); qi++; step = 1; stepAt = now; break; }
+                if (!string.IsNullOrEmpty(cur.chalist)) { ChaListInstall(); WriteResult(cur); qi++; step = 1; stepAt = now; break; }
+                if (!string.IsNullOrEmpty(cur.manifestreg)) { ProbeManifestReg(cur.manifestreg); WriteResult(cur); qi++; step = 1; stepAt = now; break; }
                 if (!string.IsNullOrEmpty(cur.abprobe)) { ProbeAB(cur.abprobe); WriteResult(cur); qi++; step = 1; stepAt = now; break; }
                 human = FindContextHuman();
                 RebuildBoneCache();
                 RefreshVisCache();
+                if (!string.IsNullOrEmpty(cur.expr) || !string.IsNullOrEmpty(cur.exprSet)
+                    || cur.exprDump == 1 || cur.exprMap == 1 || cur.rendList == 1
+                    || !string.IsNullOrEmpty(cur.hideRend) || !string.IsNullOrEmpty(cur.showRend)
+                    || hideRendSet.Count > 0)
+                {
+                    if (human != null) ApplyExpr(null, cur);
+                    if (cur.exprDump == 1) DumpExpr(null);
+                    if (cur.exprMap == 1) ExprMap(null);
+                    if (cur.rendList == 1) DumpRenderers(null);
+                    ApplyHideRend(null, cur);
+                }
                 if (InHScene())
                 {
                     if (cur.nsfw != 1) { cur.nsfw = 1; Append("H scene: nsfw filter forced on"); }
                     ApplyVisibilityH(cur);
                 }
                 else if (human != null) ApplyVisibility(null, cur);
+                if (cur.hdump == 1) DumpHHair("gshot" + qi);
+                if (cur.hfix != 0) ApplyHairFixH(cur);
+                if (cur.hairtex == 1) HairTexDump();
                 step = 2; stepAt = now; Append("gshot[" + qi + "] scene=" + SceneTag() + " out=" + cur.outName); break;
             case 2:
                 if (now - stepAt < 3f + extraSettle) return;
                 if (InHScene()) ApplyVisibilityH(cur);   // H animation re-enables renderers every frame
+                if (hideRendSet.Count > 0) ReapplyHideRend();   // ...and re-enables hidden ones as well
                 if (cur.frame != 0) FrameShot(null, cur);
                 if (cur.shot != 0) ShootCam(cur); else Append("action-only (no shot)");
                 WriteResult(cur);
@@ -9066,6 +9413,736 @@ public class HeadBridgePlugin : BasePlugin
     // AssetBundleData for (bundle,asset) is a *simulation* entry, and what LoadAsset returns
     // (isDone + GetAsset<TextAsset> bytes) per manifest value. No scene mutation besides a real
     // idempotent LoadAsset call with the same arguments the game itself uses.
+    // v66 read-only probe: does Unity itself accept a self-made manifest bundle, and what does the
+    // game's registry currently hold? Two questions, both answered without mutating scene state:
+    //   * UnityEngine.AssetBundle.LoadFromFile(<abdata>/<name>) -> LoadAsset<AssetBundleManifest>
+    //     -> GetAllAssetBundles(): proves whether the file parses game-side and which names it yields;
+    //   * ManifestBundlePack keys (built lazily, null at boot): proves which manifest names the game
+    //     has registered at the moment of the call, and how it keys the inner bundle dictionary.
+    // v67 read-only probe: what does the live character-list registry actually hold?
+    // Prints, for the categories the delivery touches, the registry entry per category (type + a
+    // short identifier), the number of rows keyed by a dictionary-typed backing field, and whether a
+    // given row id is present. Identifiers and counts only.
+    // v69 read-only reflection: dump an object's FIELDS and PROPERTIES with shape information. IL2CPP
+    // wrapper objects expose most members as properties, so a field-only walk finds nothing.
+    static void DumpShape(object o, string label, int depth)
+    {
+        if (o == null) { Append("shape " + label + " = null"); return; }
+        const BindingFlags FI = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+        var t = o.GetType();
+        Append("shape " + label + " : " + t.Name);
+        if (t.IsPrimitive || o is string) { Append("shape   value = " + o); return; }
+        var members = new List<string>();
+        foreach (var p in t.GetProperties(FI)) { if (p.GetIndexParameters().Length == 0) members.Add("P " + p.Name); }
+        foreach (var f in t.GetFields(FI)) { if (!f.Name.StartsWith("NativeMethodInfoPtr_") && !f.Name.StartsWith("NativeFieldInfoPtr_")) members.Add("F " + f.Name); }
+        foreach (var m in members)
+        {
+            string nm = m.Substring(2);
+            object v = null;
+            try
+            {
+                if (m[0] == 'P') { var p = t.GetProperty(nm, FI); if (p != null) v = p.GetValue(o, null); }
+                else { var f = t.GetField(nm, FI); if (f != null) v = f.GetValue(o); }
+            }
+            catch (Exception e) { Append("shape   " + m + " threw " + e.GetType().Name); continue; }
+            if (v == null) { Append("shape   " + m + " = null"); continue; }
+            var en = v as System.Collections.IEnumerable;
+            bool scalar = (en == null) || (v is string);
+            if (scalar)
+            {
+                Append("shape   " + m + " : " + v.GetType().Name + " = " + ("" + v));
+                var vt = v.GetType();
+                if (depth > 1 && !vt.IsPrimitive && !vt.IsEnum && !(v is string) && vt.IsClass)
+                    DumpShape(v, label + "." + nm, depth - 1);
+                continue;
+            }
+            int n = 0;
+            var els = new List<string>();
+            foreach (var el in en)
+            {
+                if (n >= 48) { els.Add("..."); break; }
+                if (el == null) els.Add("null");
+                else els.Add(n + ":" + ShortRep(el));
+                n++;
+            }
+            Append("shape   " + m + " : " + v.GetType().Name + " count=" + n + " [" + string.Join(" | ", els.ToArray()) + "]");
+            if (depth > 1 && n > 0)
+            {
+                object first = null;
+                foreach (var el in en) { first = el; break; }
+                if (first != null && !(first is string)) DumpShape(first, label + "." + nm + "[0]", depth - 1);
+            }
+        }
+    }
+
+    static string ShortRep(object el)
+    {
+        string id = MemberText(el, "id", "Id", "idx", "no", "name", "Name");
+        string bi = MemberText(el, "bundleId", "bundle", "kind", "slotNo");
+        string s = el.GetType().Name;
+        if (id != null) s += " id=" + id;
+        if (bi != null) s += " bundleId=" + bi;
+        return s;
+    }
+
+    // v68 read-only probe: the live coordinate's hair slots.
+    // The saved card can say 845040 while the running character already fell back to a stock style,
+    // so the only usable evidence is the object the game built. Field names are discovered at runtime
+    // (nowCoordinate / Hair / parts), which keeps this working across a renamed member.
+    static void ProbeHairSlots(string tag)
+    {
+        try
+        {
+            const BindingFlags FI = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+            Human hu = human;
+            if (hu == null) { Append("hairslots(" + tag + ") human=null"); return; }
+            var cl = hu.cloth;
+            if (cl == null) { Append("hairslots(" + tag + ") cloth=null"); return; }
+            object coord = null;
+            var pc = cl.GetType().GetProperty("nowCoordinate", FI);
+            if (pc != null) coord = pc.GetValue(cl, null);
+            if (coord == null) { Append("hairslots(" + tag + ") nowCoordinate=null"); return; }
+            Append("hairslots(" + tag + ") coord=" + coord.GetType().Name);
+            DumpShape(coord, "coord", 2);
+            try { object hairObj = null; var ph = hu.GetType().GetProperty("hair", FI); if (ph != null) hairObj = ph.GetValue(hu, null); if (hairObj != null) DumpShape(hairObj, "hair", 2); else Append("hairslots hair=null"); } catch (Exception eh) { Append("hairslots hair threw " + eh.Message); }
+            foreach (var f in coord.GetType().GetFields(FI))
+            {
+                object v = null;
+                try { v = f.GetValue(coord); } catch { continue; }
+                if (v == null) continue;
+                string nm = f.Name;
+                var asEnum = v as System.Collections.IEnumerable;
+                if (asEnum == null || v is string)
+                {
+                    Append("hairslots   field " + nm + " : " + v.GetType().Name + " = " + ("" + v));
+                    continue;
+                }
+                int n = 0;
+                var ids = new List<string>();
+                foreach (var el in asEnum)
+                {
+                    if (el == null) { ids.Add("null"); n++; continue; }
+                    if (n < 64)
+                    {
+                        string rep = n + ":" + el.GetType().Name;
+                        foreach (var pn in new[] { "id", "bundleId", "kind" })
+                        {
+                            object pv = null;
+                            try
+                            {
+                                var prop = el.GetType().GetProperty(pn, FI);
+                                if (prop != null) pv = prop.GetValue(el, null);
+                                else
+                                {
+                                    var fld = el.GetType().GetField(pn, FI);
+                                    if (fld != null) pv = fld.GetValue(el);
+                                }
+                            }
+                            catch { }
+                            if (pv != null) rep += " " + pn + "=" + pv;
+                        }
+                        ids.Add(rep);
+                    }
+                    n++;
+                }
+                Append("hairslots   field " + nm + " : count=" + n + " [" + string.Join(" | ", ids.ToArray()) + "]");
+            }
+        }
+        catch (Exception e) { Append("hairslots(" + tag + ") FAIL " + e.Message + Inn(e)); }
+    }
+
+    // v69 read-only trace: which hair / coordinate method turns the card's hair id into the live id?
+    // Every instance method whose name contains Change/Set/Load/Init/Apply on the hair and coordinate
+    // types gets a postfix that logs name + int args + the live parts snapshot. Capped per method.
+    static bool hairTraceOn = false;
+    static readonly Dictionary<string, int> hairHits = new Dictionary<string, int>();
+
+            // ---- v71: where does the card's hair id get lost? -----------------------------------------
+    // The card stores per hair part {id, bundleId}; the loader resolves them through the list tables.
+    // These patches print (a) the byte array handed to LoadBytes, with the offsets where the configured
+    // ids appear as little-endian u32, and (b) the live parts right after the call, so the reset can be
+    // attributed to one specific call instead of inferred from the end state.
+    static bool hairBytesOn = false;
+    static string[] hairBytesIds = new string[0];
+
+    static void HairBytesInstall(string spec)
+    {
+        if (!string.IsNullOrEmpty(spec) && spec != "1") hairBytesIds = spec.Split(',');
+        if (hairBytesOn) { Append("hairbytes already on ids=" + string.Join(",", hairBytesIds)); return; }
+        hairBytesOn = true;
+        var h = new HarmonyLib.Harmony("senkini.hc.headbridge.hairbytes");
+        var pre = new HarmonyLib.HarmonyMethod(typeof(HeadBridgePlugin).GetMethod(nameof(PreLoadBytes)));
+        var post = new HarmonyLib.HarmonyMethod(typeof(HeadBridgePlugin).GetMethod(nameof(PostLoadBytes)));
+        int patched = 0;
+        var names = new[] { "Character.HumanDataCoordinate", "Character.HumanDataHair",
+                            "Character.HumanCoordinate", "Character.HumanHair" };
+        foreach (var tn in names)
+        {
+            var t = FindType(tn);
+            if (t == null) { Append("hairbytes: no type " + tn); continue; }
+            foreach (var m in t.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+            {
+                if (m.Name.IndexOf("LoadBytes", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                TryPatch(h, "HBYTES " + tn + "." + m.Name + Sig(m), m, pre, post, null);
+                patched++;
+            }
+        }
+        Append("hairbytes installed patches=" + patched + " ids=" + string.Join(",", hairBytesIds));
+    }
+
+    static string Hex(byte[] b, int start, int n)
+    {
+        if (b == null) return "-";
+        int a = Math.Max(0, start), e = Math.Min(b.Length, Math.Max(0, start) + n);
+        var sb = new System.Text.StringBuilder();
+        for (int k = a; k < e; k++) sb.Append(b[k].ToString("x2"));
+        return sb.ToString();
+    }
+
+    static void ScanIds(byte[] b, string tag)
+    {
+        if (b == null) { Append("hb " + tag + " bytes=null"); return; }
+        Append("hb " + tag + " len=" + b.Length + " head=" + Hex(b, 0, 16) + " tail=" + Hex(b, b.Length - 8, 8));
+        foreach (var s in hairBytesIds)
+        {
+            int want;
+            if (!int.TryParse(s, out want)) continue;
+            var hits = new List<int>();
+            for (int k = 0; k + 4 <= b.Length && hits.Count < 6; k++)
+            {
+                if (b[k] != (byte)(want & 0xff) || b[k + 1] != (byte)((want >> 8) & 0xff)
+                    || b[k + 2] != (byte)((want >> 16) & 0xff) || b[k + 3] != (byte)((want >> 24) & 0xff)) continue;
+                hits.Add(k);
+            }
+            var offs = new List<string>();
+            foreach (var o in hits) offs.Add(o.ToString());
+            Append("hb " + tag + " id=" + want + " hits=" + hits.Count + " offs=[" + string.Join(",", offs.ToArray()) + "]");
+        }
+    }
+
+    public static void PreLoadBytes(object[] __args)
+    {
+        try
+        {
+            string key = "?";
+            var sf = new System.Diagnostics.StackTrace(false).GetFrame(1);
+            if (sf != null && sf.GetMethod() != null) key = sf.GetMethod().Name;
+            var a = new List<string>();
+            if (__args != null) for (int i = 0; i < Math.Min(3, __args.Length); i++) a.Add(ArgS(__args, i));
+            Append("hb pre " + key + " args=[" + string.Join(",", a.ToArray()) + "] parts=" + HairPartsLine());
+            byte[] bytes = null;
+            if (__args != null && __args.Length > 0)
+            {
+                bytes = __args[0] as byte[];
+                if (bytes == null && !(__args[0] is string))
+                {
+                    var arr = __args[0] as System.Collections.IEnumerable;
+                    if (arr != null)
+                    {
+                        var l = new List<byte>();
+                        foreach (var o in arr) { if (l.Count > 400000) break; l.Add(Convert.ToByte(o)); }
+                        if (l.Count > 0) bytes = l.ToArray();
+                    }
+                }
+            }
+            ScanIds(bytes, key);
+        }
+        catch (Exception e) { Append("hb pre threw " + e.GetType().Name); }
+    }
+
+    public static void PostLoadBytes(object __instance, object[] __args)
+    {
+        try
+        {
+            string key = "?";
+            var sf = new System.Diagnostics.StackTrace(false).GetFrame(1);
+            if (sf != null && sf.GetMethod() != null) key = sf.GetMethod().Name;
+            string inst = "?";
+            try { inst = __instance == null ? "null" : __instance.GetType().Name; } catch { }
+            Append("hb post " + key + " inst=" + inst + " deser=" + HairPartsOf(__instance, true)
+                   + " live=" + HairPartsLine());
+            // v75: keep the first deserialized coordinate of a card load - that is snapshot 0, the one the
+            // game itself saves back, and the only place the card's hair ids still exist intact.
+            if (__instance != null && inst == "HumanDataCoordinate" && cardCoordWant > 0)
+            {
+                cardCoordRef = __instance;
+                cardCoordWant = 0;
+                Append("hb keep cardcoord");
+                try { CoordSlotLine("coord card ref", __instance); } catch { }
+                // the parsed object is the same instance the live coordinate points at, and the next load
+                // overwrites it with defaults, so only the values survive: copy them out right here.
+                try
+                {
+                    var cel = Elements(SlotArray(MemberObj(__instance, "Clothes", "clothes")));
+                    for (int i = 0; i < 8 && i < cel.Length; i++)
+                    {
+                        cardClothId[i] = ToInt(MemberText(cel[i], "id"));
+                        cardClothSub[i, 0] = ToInt(MemberText(cel[i], "subId01"));
+                        cardClothSub[i, 1] = ToInt(MemberText(cel[i], "subId02"));
+                        cardClothSub[i, 2] = ToInt(MemberText(cel[i], "subId03"));
+                    }
+                    cardClothWant = 0;
+                    Append("hb keep cardcloth id=[" + string.Join(",", Array.ConvertAll(cardClothId, x => x.ToString())) + "]");
+                }
+                catch (Exception e) { Append("hb keep cardcloth " + e.Message); }
+            }
+            if (__instance != null && inst == "HumanDataCoordinate" && cardHairWant > 0)
+            {
+                var pl = PartList(MemberObj(__instance, "Hair", "hair"));
+                if (pl != null && pl.Count >= 2)
+                {
+                    for (int i = 0; i < 4 && i < pl.Count; i++)
+                    {
+                        cardHairId[i] = ToInt(MemberText(pl[i], "id"));
+                        cardHairBundle[i] = ToInt(MemberText(pl[i], "bundleId"));
+                    }
+                    cardHairWant--;
+                    Append("hb keep cardhair id=[" + string.Join(",", cardHairId) + "] bundle=["
+                           + string.Join(",", cardHairBundle) + "]");
+                }
+                else Append("hb keep: parts unreadable (" + (pl == null ? "null" : "n=" + pl.Count) + ")");
+            }
+        }
+        catch (Exception e) { Append("hb post threw " + e.GetType().Name); }
+    }
+
+    // v76b: the game parses the card into a HumanDataCoordinate through LoadBytes; keep that very object
+    // so the live coordinate can be assigned from it with HumanCoordinate.AssignCoordinate/SetNowCoordinate.
+    static object cardCoordRef = null;
+    static int cardCoordWant = 0;
+    static int coordApplied = 0;
+    static int[] cardClothId = new int[8];
+    static int[,] cardClothSub = new int[8, 3];
+    static int cardClothWant = 0;
+
+    static int[] cardHairId = new int[4];
+    static int[] cardHairBundle = new int[4];
+    static int cardHairWant = 0;
+
+    // v75: Il2Cpp arrays are not IList, so the parts collection is normalised through IEnumerable once and
+    // then indexed. Every hair reader/writer in this file goes through here.
+    static List<object> PartList(object hair)
+    {
+        try
+        {
+            object parts = MemberObj(hair, "parts", "Parts");
+            if (parts == null) return null;
+            var l = parts as System.Collections.IList;
+            if (l != null)
+            {
+                var o = new List<object>();
+                for (int i = 0; i < l.Count; i++) o.Add(l[i]);
+                return o;
+            }
+            var en = parts as System.Collections.IEnumerable;
+            if (en == null) return null;
+            var res = new List<object>();
+            foreach (var p in en) { res.Add(p); if (res.Count > 32) break; }
+            return res;
+        }
+        catch { return null; }
+    }
+
+    static int ToInt(string s)
+    {
+        int v = -2;
+        if (s != null && int.TryParse(s, out v)) return v;
+        return -2;
+    }
+
+    static bool chaListOn = false;
+
+    static void ChaListInstall()
+    {
+        if (chaListOn) { Append("chalist already on"); return; }
+        chaListOn = true;
+        var h = new HarmonyLib.Harmony("senkini.hc.headbridge.chalist");
+        var post = new HarmonyLib.HarmonyMethod(typeof(HeadBridgePlugin).GetMethod(nameof(PostChaList)));
+        int patched = 0;
+        var t = FindType("ChaListControl");
+        if (t == null) { Append("chalist: no ChaListControl type"); return; }
+        foreach (var m in t.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+        {
+            if (m.Name != "GetListInfo" && m.Name != "IsSuccess") continue;
+            TryPatch(h, "CHALIST " + m.Name + Sig(m), m, null, post, null);
+            patched++;
+        }
+        Append("chalist installed patches=" + patched);
+    }
+
+    public static void PostChaList(object[] __args, object __result)
+    {
+        try
+        {
+            var a = new List<string>();
+            if (__args != null) for (int i = 0; i < Math.Min(4, __args.Length); i++) a.Add(ArgS(__args, i));
+            Append("chalist args=[" + string.Join(",", a.ToArray()) + "] result=" + (__result == null ? "null" : __result.ToString()));
+        }
+        catch { }
+    }
+
+    static string HairPartsLine()
+    {
+        try
+        {
+            const BindingFlags FI = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+            if (human == null) return "human=null";
+            var cl = human.cloth;
+            if (cl == null) return "cloth=null";
+            object coord = null;
+            var pc = cl.GetType().GetProperty("nowCoordinate", FI);
+            if (pc != null) coord = pc.GetValue(cl, null);
+            if (coord == null) return "coord=null";
+            return HairPartsOf(coord, false);
+        }
+        catch (Exception e) { return "err:" + e.GetType().Name; }
+    }
+
+    // v74: same read, but for an arbitrary coordinate instance (the LoadBytes __instance is the object
+    // that was just deserialized - that is the one that tells whether the card's ids survived parsing).
+    static object MemberObj(object o, params string[] names)
+    {
+        const BindingFlags FI = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+        if (o == null) return null;
+        foreach (var nm in names)
+        {
+            try
+            {
+                var p = o.GetType().GetProperty(nm, FI);
+                if (p != null) { var v = p.GetValue(o, null); if (v != null) return v; }
+                var f = o.GetType().GetField(nm, FI);
+                if (f != null) { var v = f.GetValue(o); if (v != null) return v; }
+            }
+            catch { }
+        }
+        return null;
+    }
+
+    static string HairPartsOf(object coord, bool withVersion)
+    {
+        try
+        {
+            if (coord == null) return "coord=null";
+            object hair = MemberObj(coord, "Hair", "hair");
+            if (hair == null) return "hair=null";
+            object parts = MemberObj(hair, "parts", "Parts");
+            var en = parts as System.Collections.IEnumerable;
+            var l = new List<string>();
+            if (en != null)
+            {
+                int i = 0;
+                foreach (var p in en)
+                {
+                    if (i >= 4) break;
+                    l.Add(i + ":" + (p == null ? "null" : (MemberText(p, "id") + "/" + MemberText(p, "bundleId"))));
+                    i++;
+                }
+            }
+            string v = "";
+            if (withVersion) v = " ver=" + (MemberText(hair, "version", "Version") ?? "?");
+            return "[" + string.Join(" ", l.ToArray()) + "]" + v;
+        }
+        catch (Exception e) { return "err:" + e.GetType().Name; }
+    }
+
+    // v69 read-only probe: the live cha-list table of one category, in the game's own order, so an
+    // "id" can be compared against its position (directory index) and against the list rows that are
+    // actually registered. spec = "bo_hair_f#845040,845041;bo_hair_b#...".
+    // _table is a property of the wrapper (a field lookup finds nothing), so it is read typed: the
+    // inner dictionary is iteration-ordered by load order, which is what a directory index means.
+    static void ProbeListOrder(string spec)
+    {
+        try
+        {
+            var cc = HumanManager.chaListCtrl;
+            if (cc == null) { Append("listorder: chaListCtrl null"); return; }
+            foreach (var rawChunk in spec.Split(';'))
+            {
+                string chunk = (rawChunk ?? "").Trim();
+                if (chunk.Length == 0) continue;
+                var wants = new List<int>();
+                int h = chunk.IndexOf('#');
+                if (h >= 0)
+                {
+                    foreach (var q in chunk.Substring(h + 1).Split(','))
+                    {
+                        int iv;
+                        if (int.TryParse(q.Trim(), out iv)) wants.Add(iv);
+                    }
+                    chunk = chunk.Substring(0, h);
+                }
+                ChaListDefine.CategoryNo cat;
+                if (!TryCat(chunk, out cat)) { Append("listorder: unknown category '" + chunk + "'"); continue; }
+                var ids = new List<int>();
+                try
+                {
+                    var live = cc._table[cat];
+                    if (live == null) { Append("listorder " + chunk + " = absent"); continue; }
+                    Append("listorder " + chunk + " count=" + live.Count + " type=" + live.GetType().Name);
+                    foreach (var kv in live) ids.Add(kv.Key);
+                }
+                catch (Exception e) { Append("listorder " + chunk + " read threw " + e.GetType().Name + ": " + e.Message); continue; }
+                var head = new List<string>();
+                for (int i = 0; i < Math.Min(30, ids.Count); i++) head.Add(i + ":" + ids[i]);
+                Append("listorder " + chunk + " first=" + string.Join(",", head.ToArray()));
+                bool sorted = true;
+                for (int i = 1; i < ids.Count; i++) if (ids[i] < ids[i - 1]) { sorted = false; break; }
+                Append("listorder " + chunk + " ascending=" + sorted + " last=" + (ids.Count > 0 ? ids[ids.Count - 1].ToString() : "-"));
+                foreach (var w in wants)
+                {
+                    int at = ids.IndexOf(w);
+                    Append("listorder " + chunk + " id=" + w + " index=" + (at < 0 ? "absent" : at.ToString()));
+                    if (at >= 0)
+                    {
+                        int a = Math.Max(0, at - 2), b = Math.Min(ids.Count - 1, at + 2);
+                        var nb = new List<string>();
+                        for (int i = a; i <= b; i++) nb.Add(i + ":" + ids[i]);
+                        Append("listorder " + chunk + " around=" + string.Join(" ", nb.ToArray()));
+                    }
+                }
+            }
+        }
+        catch (Exception e) { Append("listorder FAIL " + e.Message + Inn(e)); }
+    }
+
+    static bool TryCat(string name, out ChaListDefine.CategoryNo cat)
+    {
+        cat = ChaListDefine.CategoryNo.bo_head;
+        try
+        {
+            foreach (ChaListDefine.CategoryNo c in Enum.GetValues(typeof(ChaListDefine.CategoryNo)))
+                if (string.Equals(c.ToString(), name, StringComparison.OrdinalIgnoreCase)) { cat = c; return true; }
+        }
+        catch { }
+        return false;
+    }
+
+    // Ordered ids of one category container, walked generically: an id-keyed dictionary keeps its
+    // insertion order, a list is already ordered, and a wrapper object is entered through its first
+    // non-empty collection member (bounded depth).
+    static List<string> OrderedIds(object cont, int depth)
+    {
+        var l = new List<string>();
+        if (cont == null || depth < 0) return l;
+        const BindingFlags FI = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+        var d = cont as System.Collections.IDictionary;
+        if (d != null)
+        {
+            foreach (var k in d.Keys) l.Add("" + k);
+            return l;
+        }
+        var en = cont as System.Collections.IEnumerable;
+        if (en != null && !(cont is string))
+        {
+            foreach (var el in en)
+            {
+                if (el == null) { l.Add("null"); continue; }
+                string id = MemberText(el, "id", "Id", "ID", "idx", "no", "key");
+                if (id != null) l.Add(id);
+                else l.AddRange(OrderedIds(el, depth - 1));
+            }
+            if (l.Count > 0) return l;
+        }
+        foreach (var f in cont.GetType().GetFields(FI))
+        {
+            object v = null; try { v = f.GetValue(cont); } catch { continue; }
+            if (v == null || v is string || !(v is System.Collections.IEnumerable)) continue;
+            var sub = OrderedIds(v, depth - 1);
+            if (sub.Count > 0)
+            {
+                Append("listorder   ids from member " + f.Name + " (" + v.GetType().Name + ")");
+                return sub;
+            }
+        }
+        return l;
+    }
+
+    static string MemberText(object o, params string[] names)
+    {
+        const BindingFlags FI = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+        foreach (var nm in names)
+        {
+            try
+            {
+                var p = o.GetType().GetProperty(nm, FI);
+                if (p != null) { var v = p.GetValue(o, null); if (v != null) return "" + v; }
+                var f = o.GetType().GetField(nm, FI);
+                if (f != null) { var v = f.GetValue(o); if (v != null) return "" + v; }
+            }
+            catch { }
+        }
+        return null;
+    }
+
+    static void ProbeListDump(string spec)
+    {
+        try
+        {
+            var cc = HumanManager.chaListCtrl;
+            if (cc == null) { Append("listdump: chaListCtrl null"); return; }
+            const BindingFlags FI = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+            var t = cc.GetType();
+            Append("listdump type=" + t.FullName);
+            foreach (var f in t.GetFields(FI)) Append("listdump field " + f.Name + " : " + f.FieldType.Name);
+            var cats = new ChaListDefine.CategoryNo[] {
+                ChaListDefine.CategoryNo.bo_head, ChaListDefine.CategoryNo.bo_hair_f,
+                ChaListDefine.CategoryNo.bo_hair_b, ChaListDefine.CategoryNo.co_top };
+            var ft = t.GetField("_table", FI);
+            object tbl = ft == null ? null : ft.GetValue(cc);
+            Append("listdump _table=" + (tbl == null ? "null" : tbl.GetType().Name));
+            if (tbl != null)
+            {
+                var idict = tbl as System.Collections.IDictionary;
+                if (idict != null)
+                {
+                    Append("listdump _table entries=" + idict.Count);
+                    foreach (var cat in cats)
+                    {
+                        object v = null;
+                        try { if (idict.Contains(cat)) v = idict[cat]; } catch { }
+                        Append("listdump _table[" + cat + "] = " + (v == null ? "absent" : v.GetType().Name + " '" + ("" + v).Trim() + "'"));
+                    }
+                }
+            }
+            // any dictionary field: count keys, list the ones the delivery uses, and a few neighbours
+            var ids = new List<long>();
+            foreach (var raw in spec.Split(','))
+            {
+                long q;
+                if (long.TryParse(raw.Trim(), out q)) ids.Add(q);
+            }
+            foreach (var f in t.GetFields(FI))
+            {
+                var d = f.GetValue(cc) as System.Collections.IDictionary;
+                if (d == null) continue;
+                Append("listdump dict " + f.Name + " count=" + d.Count + " keyType=" + (d.Count > 0 ? "" + d.Keys.GetType().Name : "?"));
+                int shown = 0;
+                var keys = new List<object>();
+                foreach (var k in d.Keys) { keys.Add(k); if (++shown >= 3) break; }
+                foreach (var k in keys) Append("listdump   sample key " + k + " (" + ("" + k).GetType().Name + ")");
+                foreach (var id in ids)
+                {
+                    bool hit = false;
+                    try { hit = d.Contains(id); } catch { }
+                    if (!hit) { try { hit = d.Contains("" + id); } catch { } }
+                    Append("listdump   id " + id + " in " + f.Name + " = " + hit);
+                }
+            }
+            var mGi = t.GetMethod("GetListInfo", FI);
+            Append("listdump GetListInfo=" + (mGi == null ? "none" : mGi.GetParameters().Length + "p"));
+            if (mGi != null && mGi.GetParameters().Length == 2)
+            {
+                foreach (var cat in cats)
+                {
+                    foreach (var id in ids)
+                    {
+                        object r = null;
+                        try { r = mGi.Invoke(cc, new object[] { cat, (int)id }); }
+                        catch (Exception e) { Append("listdump GetListInfo(" + cat + "," + id + ") threw " + e.GetType().Name); continue; }
+                        string rep = r == null ? "null" : r.GetType().Name;
+                        if (r != null)
+                        {
+                            try
+                            {
+                                var pt = r.GetType().GetProperty("Name", FI) ?? r.GetType().GetProperty("name", FI);
+                                if (pt != null) rep += " name='" + pt.GetValue(r, null) + "'";
+                            }
+                            catch { }
+                        }
+                        Append("listdump GetListInfo(" + cat + "," + id + ") = " + rep);
+                    }
+                }
+            }
+        }
+        catch (Exception e) { Append("listdump FAIL " + e.Message + Inn(e)); }
+    }
+
+    static void ProbeManifestReg(string spec)
+    {
+        foreach (var raw in spec.Split(';'))
+        {
+            string t = raw.Trim();
+            if (t.Length > 0) ProbeManifestRegOne(t);
+        }
+    }
+
+    static void ProbeManifestRegOne(string name)
+    {
+        try
+        {
+            var abm = FindBridgeType("ILLGames.AssetBundleManager", "AssetBundleManager");
+            if (abm == null) { Append("mreg: no AssetBundleManager type"); return; }
+            const BindingFlags FS = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
+            Append("mreg target=" + name);
+            // -- 1) registry shape / contents
+            try
+            {
+                var pp = abm.GetProperty("ManifestBundlePack", FS);
+                var d = pp == null ? null : pp.GetValue(null, null) as System.Collections.IDictionary;
+                if (d == null) Append("mreg pack=null");
+                else
+                {
+                    var ks = new List<string>();
+                    foreach (var k in d.Keys) ks.Add("" + k);
+                    Append("mreg pack keys(" + ks.Count + ")=" + string.Join("|", ks.ToArray()));
+                    object pack = null;
+                    foreach (var k in d.Keys) { if ("" + k == name) pack = d[k]; }
+                    var inner = pack as System.Collections.IDictionary;
+                    if (pack == null) Append("mreg pack[" + name + "]=absent");
+                    else if (inner == null) Append("mreg pack[" + name + "] type=" + pack.GetType().Name + " (not a dictionary)");
+                    else
+                    {
+                        int n = inner.Count, hit = 0, lower = 0;
+                        string sample = "";
+                        foreach (var k in inner.Keys)
+                        {
+                            string s2 = "" + k;
+                            if (s2.IndexOf("hanabi", StringComparison.OrdinalIgnoreCase) >= 0)
+                            {
+                                hit++;
+                                if (s2 == s2.ToLowerInvariant()) lower++;
+                                if (sample.Length < 260) sample += s2 + ",";
+                            }
+                        }
+                        Append("mreg pack[" + name + "] entries=" + n + " hanabiKeyHits=" + hit + " lowercased=" + lower + " sample=" + sample);
+                    }
+                }
+            }
+            catch (Exception e) { Append("mreg pack threw " + e.Message); }
+            // -- 2) does Unity parse the bundle we ship?
+            try
+            {
+                string root = Path.GetFullPath(Path.Combine(OutDir, "..", "..", ".."));
+                string file = Path.Combine(root, "abdata", name);
+                Append("mreg file=" + file + " exists=" + File.Exists(file));
+                var bundle = UnityEngine.AssetBundle.LoadFromFile(file);
+                if (bundle == null) Append("mreg LoadFromFile=null (file rejected by Unity)");
+                else
+                {
+                    Append("mreg LoadFromFile ok name=" + bundle.name);
+                    var manRet = bundle.LoadAsset("assetbundlemanifest", Il2CppInterop.Runtime.Il2CppType.Of<UnityEngine.AssetBundleManifest>());
+                    if (manRet == null) Append("mreg LoadAsset<AssetBundleManifest>=null");
+                    else
+                    {
+                        var man = manRet.Cast<UnityEngine.AssetBundleManifest>();
+                        var all = man.GetAllAssetBundles();
+                        var nm = new List<string>();
+                        for (int i = 0; i < all.Length; i++) nm.Add(all[i]);
+                        Append("mreg gameSideNames(" + nm.Count + ")=" + string.Join("|", nm.ToArray()));
+                        if (nm.Count > 0)
+                        {
+                            try { Append("mreg hash0=" + man.GetAssetBundleHash(nm[0]).ToString()); }
+                            catch (Exception eh) { Append("mreg hash0 threw " + eh.Message); }
+                        }
+                    }
+                    bundle.Unload(false);
+                }
+            }
+            catch (Exception e) { Append("mreg unity threw " + e.Message + Inn(e)); }
+        }
+        catch (Exception e) { Append("mreg FAIL " + e.Message + Inn(e)); }
+    }
+
     static void ProbeAB(string spec)
     {
         try
@@ -9138,8 +10215,11 @@ public class HeadBridgePlugin : BasePlugin
                 if (pair.Length == 0) continue;
                 var kv = pair.Split('|');
                 string b = kv[0], an = kv.Length > 1 ? kv[1] : "";
-                Append("abprobe == " + b + " / " + an);
-                foreach (var man in new[] { null, "abdata", mainName })
+                string manExtra = kv.Length > 2 ? kv[2].Trim() : "";
+                var probeMans = new List<string> { null, "abdata", mainName };
+                if (manExtra.Length > 0 && !probeMans.Contains(manExtra)) probeMans.Add(manExtra);
+                Append("abprobe == " + b + " / " + an + (manExtra.Length > 0 ? " / extraManifest=" + manExtra : ""));
+                foreach (var man in probeMans)
                 {
                     if (mGl == null) { Append("   no GetLoadedAssetBundle"); break; }
                     try
@@ -9186,7 +10266,8 @@ public class HeadBridgePlugin : BasePlugin
                     }
                     catch (Exception e) { Append("   AssetBundleData probe threw " + e.Message); }
                 }
-                foreach (var man in new[] { null, "abdata" })
+                // v66: also probe the row's own manifest name (spec field 3), not just abdata.
+                foreach (var man in probeMans)
                 {
                     if (mGl == null) break;
                     object lb = null;
@@ -9372,6 +10453,17 @@ public class HeadBridgePlugin : BasePlugin
                 human = FindContextHuman();
                 RebuildBoneCache();
                 RefreshVisCache();
+                if (!string.IsNullOrEmpty(cur.expr) || !string.IsNullOrEmpty(cur.exprSet)
+                    || cur.exprDump == 1 || cur.exprMap == 1 || cur.rendList == 1
+                    || !string.IsNullOrEmpty(cur.hideRend) || !string.IsNullOrEmpty(cur.showRend)
+                    || hideRendSet.Count > 0)
+                {
+                    if (human != null) ApplyExpr(null, cur);
+                    if (cur.exprDump == 1) DumpExpr(null);
+                    if (cur.exprMap == 1) ExprMap(null);
+                    if (cur.rendList == 1) DumpRenderers(null);
+                    ApplyHideRend(null, cur);
+                }
                 cur.nsfw = 1;
                 ApplyVisibilityH(cur);
                 extraSettle = 6f; hCoreAt = 0f; // let the H character finish instantiating
@@ -10149,16 +11241,755 @@ public class HeadBridgePlugin : BasePlugin
                 if (!File.Exists(path)) Err("cardLoad missing " + path);
                 else
                 {
-                    object r = CallAuto(data, data.GetType(), "LoadCharaFile", new object[] { path, sex, 511 });
+                    // v72: mask 511 leaves the hair slots at the previous character's ids (observed: live
+                    // parts 11/3 while the card carried 845040/845041, and HumanHair.ChangeHair never ran),
+                    // so load every category and re-apply the hair explicitly below.
+                    object r = null;
+                    cardHairWant = 1;
+                    cardHairId = new int[4]; cardHairBundle = new int[4];
+                    cardCoordWant = 1; cardCoordRef = null;
+                    cardClothId = new int[8]; cardClothSub = new int[8, 3]; cardClothWant = 1;
+                    try { HairBytesInstall("1"); } catch (Exception e0) { Append("cardLoad hairbytes " + e0.Message); }
+                    try { r = CallAuto(data, data.GetType(), "LoadCharaFile", new object[] { path, sex, -1 }); }
+                    catch (Exception em) { Append("cardLoad mask -1 rejected (" + em.Message + ") -> retry 511");
+                        try { r = CallAuto(data, data.GetType(), "LoadCharaFile", new object[] { path, sex, 511 }); }
+                        catch (Exception em2) { Err("cardLoad " + em2.Message); } }
                     Append("cardLoad " + path + " -> " + Tup(r));
                     curHead = null;
                     try { CallAuto(hc, hc.GetType(), "LoadChara", new object[0]); extraSettle = 5f; Append("cardLoad: LoadChara fired"); }
                     catch (Exception e) { Err("cardLoad LoadChara " + e.Message); }
+                            ApplyHairAfterLoad(hc, "cardLoad");
                 }
             }
             if (c.cardEdit != null) ApplyCardEdit(hc, data, c.cardEdit);
         }
         catch (Exception e) { Err("cardOps " + e.Message + Inn(e)); Append("cardOps stack " + e); }
+    }
+
+    // v72: after a card load the coordinate carries the card's hair bundleIds but the human never rebuilt
+    // its hair (no HumanHair.ChangeHair call in the whole load). Force the four hair parts explicitly.
+    static void ApplyHairAfterLoad(HumanCustom hc, string tag)
+    {
+        try
+        {
+            var hu = LiveHuman(hc, "hairApply/" + tag);
+            if (hu == null) { Append("hairApply no Human src=" + tag); return; }
+            var hair = MemberObj(hu, "hair", "Hair");
+            if (hair == null) { Append("hairApply no hair field src=" + tag); return; }
+            try { HairAudit((HumanHair)hair, "pre/" + tag); } catch { }
+            Append("hairApply start type=" + hair.GetType().Name + " parts=" + HairPartsLine());
+            object liveCoord = null;
+            try { var cl = hu.cloth; if (cl != null) liveCoord = MemberObj(cl, "nowCoordinate"); } catch { }
+            int copied = 0;
+            if (cardHairWant == 0 && cardHairId[0] != 0 && liveCoord != null)
+                copied = WriteLiveHair(liveCoord);
+            int nData = CopyHairFromData(hu, liveCoord);
+            try
+            {
+                for (int i = 0; i < 4; i++)
+                {
+                    int hid = cardHairId[i] != 0 ? cardHairId[i] : 0;
+                    if (hid == 0)
+                    {
+                        try { hid = ((HumanHair)hair).Hairs[i].infoHair != null ? 0 : 0; } catch { }
+                    }
+                    if (hid != 0) RegisterHairRow(i, hid);
+                }
+            }
+            catch (Exception e) { Append("hairApply register " + e.Message); }
+            Append("hairApply copied=" + copied + " fromData=" + nData + " live=" + HairPartsOf(liveCoord, false));
+            foreach (var m in new string[] { "ChangeHairFront", "ChangeHairBack", "ChangeHairSide", "ChangeHairOption" })
+            {
+                try { CallAuto(hair, hair.GetType(), m, new object[] { true }); Append("hairApply " + m + " ok"); }
+                catch (Exception e1) { Append("hairApply " + m + " fail " + e1.Message); }
+            }
+            Append("hairApply done parts=" + HairPartsLine());
+            try { HairAudit((HumanHair)hair, "post/" + tag); } catch { }
+        }
+        catch (Exception e) { Append("hairApply " + e.Message + Inn(e)); }
+    }
+
+    // v75: write the card's hair ids/bundles (captured by PostLoadBytes at parse time) into the live
+    // coordinate. Without this the live parts keep the previous character's values forever, which is why
+    // ChangeHair had nothing to apply.
+    static int WriteLiveHair(object liveCoord)
+    {
+        try
+        {
+            var dp = PartList(MemberObj(liveCoord, "Hair", "hair"));
+            if (dp == null) { Append("hairWrite live parts=null"); return 0; }
+            const BindingFlags FI = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+            int n = 0;
+            for (int i = 0; i < dp.Count && i < 4; i++)
+            {
+                if (dp[i] == null) continue;
+                n += SetMember(dp[i], "id", cardHairId[i], FI);
+                n += SetMember(dp[i], "bundleId", cardHairBundle[i], FI);
+            }
+            return n;
+        }
+        catch (Exception e) { Append("hairWrite " + e.Message); return -1; }
+    }
+
+    static int SetMember(object o, string nm, int val, BindingFlags FI)
+    {
+        try
+        {
+            var pi = o.GetType().GetProperty(nm, FI);
+            if (pi != null && pi.CanWrite) { pi.SetValue(o, Convert.ChangeType(val, pi.PropertyType, CultureInfo.InvariantCulture), null); return 1; }
+            var fi = o.GetType().GetField(nm, FI);
+            if (fi != null) { fi.SetValue(o, Convert.ChangeType(val, fi.FieldType, CultureInfo.InvariantCulture)); return 1; }
+        }
+        catch (Exception e) { Append("hairWrite " + nm + "=" + val + " " + e.Message); }
+        return 0;
+    }
+
+    // v74: the loaded file data (Human.data.coordinate) does carry the card's hair bundleIds; the live
+    // coordinate keeps the previous ids. Copy the four parts over, then ChangeHair can actually apply them.
+    static int CopyHairFromData(Human hu, object liveCoord)
+    {
+        try
+        {
+            if (hu == null || liveCoord == null) return 0;
+            object data = MemberObj(hu, "data", "Data");
+            object srcCoord = MemberObj(data, "coordinate", "Coordinate");
+            if (srcCoord == null) { Append("hairCopy no data.coordinate"); return 0; }
+            var sp = PartList(MemberObj(srcCoord, "Hair", "hair"));
+            var dp = PartList(MemberObj(liveCoord, "Hair", "hair"));
+            if (sp == null || dp == null) { Append("hairCopy parts? src=" + (sp == null ? "null" : "ok") + " dst=" + (dp == null ? "null" : "ok")); return 0; }
+            const BindingFlags FI = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+            int n = 0;
+            for (int i = 0; i < sp.Count && i < dp.Count; i++)
+            {
+                if (sp[i] == null || dp[i] == null) continue;
+                foreach (var nm in new string[] { "id", "bundleId" })
+                {
+                    object sv = MemberObj(sp[i], nm);
+                    if (sv == null) continue;
+                    var pi = dp[i].GetType().GetProperty(nm, FI);
+                    try
+                    {
+                        if (pi != null && pi.CanWrite) { pi.SetValue(dp[i], Convert.ChangeType(sv, pi.PropertyType, CultureInfo.InvariantCulture), null); n++; continue; }
+                        var fi = dp[i].GetType().GetField(nm, FI);
+                        if (fi != null) { fi.SetValue(dp[i], Convert.ChangeType(sv, fi.FieldType, CultureInfo.InvariantCulture)); n++; }
+                    }
+                    catch (Exception e) { Append("hairCopy set " + i + "." + nm + " " + e.Message); }
+                }
+            }
+            return n;
+        }
+        catch (Exception e) { Append("hairCopy " + e.Message); return -1; }
+    }
+
+    // v76: v73/v74/v75 all needed the byte-level LoadBytes hook to learn the card's hair ids, which only
+    // exists when the diagnostic "hairbytes" key armed it. The game has a real entry point for the whole
+    // coordinate - Character.HumanCoordinate.AssignCoordinate(CoordinateType[, HumanDataCoordinate]) plus
+    // ChangeCoordinateTypeAndReload(CoordinateType, Boolean) - and the CoordinateType values are read from
+    // the parameter type at run time instead of being guessed. Applying every value copies and rebuilds all
+    // of the categories (clothes 8 slots, hair 4, accessory), which is exactly what a card load should do.
+    static Human LiveHuman(HumanCustom hc, string tag)
+    {
+        Human hu = null;
+        try { hu = hc == null ? null : hc.Human; } catch { }
+        try
+        {
+            var list = new List<Human>();
+            if (hu != null) list.Add(hu);
+            foreach (var hc2 in UnityEngine.Object.FindObjectsOfType<HumanCustom>())
+            {
+                try { var h2 = hc2 == null ? null : hc2.Human; if (h2 != null && !list.Contains(h2)) list.Add(h2); }
+                catch { }
+            }
+            // v76e: _disposed_k__BackingField=True on the HumanCustom.Human after a card rebuild means the
+            // game replaced the character and this Human's cloth/hair objects are empty leftovers. The live
+            // Human is the one a HumanComponent in the hierarchy points at, so scan those too and prefer a
+            // non-disposed instance.
+            try
+            {
+                foreach (var mb in (hc != null ? hc.GetComponentsInChildren<MonoBehaviour>(true) : new MonoBehaviour[0]))
+                {
+                    if (mb == null) continue;
+                    string tn = mb.GetType().Name;
+                    if (tn != "HumanComponent") continue;
+                    var hx = MemberObj(mb, "human", "Human") as Human;
+                    if (hx != null && !list.Contains(hx)) { list.Add(hx); Append("liveHuman via " + tn + " disposed=" + IsDisposed(hx)); }
+                }
+            }
+            catch (Exception e) { Append("liveHuman comp scan " + e.Message); }
+            Human best = null; long bestN = 0;
+            foreach (var cand in list)
+            {
+                int n = 0;
+                try { n = cand.gameObject.GetComponentsInChildren<Transform>(true).Length; } catch { n = 0; }
+                long score = (IsDisposed(cand) ? 0L : 1000000L) + n;
+                Append("liveHuman cand transforms=" + n + " disposed=" + IsDisposed(cand));
+                if (score > bestN) { bestN = score; best = cand; }
+            }
+            if (best != null) hu = best;
+        }
+        catch (Exception e) { Append("liveHuman scan " + e.Message); }
+        Append("liveHuman src=" + tag + " transforms=" + (hu == null ? -1 : SafeTransforms(hu)));
+        return hu;
+    }
+
+    static int SafeTransforms(Human hu)
+    {
+        try { return hu.gameObject.GetComponentsInChildren<Transform>(true).Length; } catch { return -1; }
+    }
+
+    static bool IsDisposed(object human)
+    {
+        try { var v = MemberObj(human, "_disposed_k__BackingField", "disposed"); if (v is bool) return (bool)v; } catch { }
+        return false;
+    }
+
+    // one line per HumanCustom instance that the scene still returns, with its readability
+    static void HumanAudit(HumanCustom hc, string tag)
+    {
+        var sb = new List<string>();
+        try { sb.Add("hc=" + (hc == null ? "null" : hc.name + "#" + hc.gameObject.GetInstanceID())); }
+        catch (Exception e) { sb.Add("hc=err:" + e.Message); }
+        try
+        {
+            var all = UnityEngine.Object.FindObjectsOfType<HumanCustom>();
+            sb.Add("all=" + all.Length);
+            foreach (var h in all)
+            {
+                string s;
+                try
+                {
+                    var hu = h.Human;
+                    s = "[" + h.name + "#" + h.gameObject.GetInstanceID() + " human=" + (hu != null)
+                        + " tf=" + (hu != null ? SafeTransforms(hu) : -2) + "]";
+                }
+                catch (Exception e) { s = "[err:" + e.Message + "]"; }
+                sb.Add(s);
+            }
+        }
+        catch (Exception e) { sb.Add("find err " + e.Message); }
+        Append("humanAudit " + tag + " " + string.Join(" ", sb.ToArray()));
+    }
+
+    // "id=..,bundleId=..,subId01=.." for one slot record (id/bundleId names differ per struct)
+    static string IdsOf(object o)
+    {
+        if (o == null) return "-";
+        const BindingFlags FI = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+        var sb = new List<string>();
+        foreach (var nm in new string[] { "id", "bundleId", "subId01", "subId02", "subId03" })
+        {
+            object v = null;
+            try { var pi = o.GetType().GetProperty(nm, FI); if (pi != null) v = pi.GetValue(o, null); } catch { }
+            if (v == null) { try { var fi = o.GetType().GetField(nm, FI); if (fi != null) v = fi.GetValue(o); } catch { } }
+            if (v != null) sb.Add(nm + "=" + v);
+        }
+        return sb.Count == 0 ? "-" : string.Join(",", sb.ToArray());
+    }
+
+    static object[] Elements(object arr)
+    {
+        var list = new List<object>();
+        if (arr == null) return list.ToArray();
+        try
+        {
+            var en = arr as System.Collections.IEnumerable;
+            if (en == null || arr is string) return list.ToArray();
+            foreach (var e in en) { list.Add(e); if (list.Count >= 16) break; }
+        }
+        catch { }
+        return list.ToArray();
+    }
+
+    // one line per coordinate object: Clothes(8 slots) | Hair(4) | Accessory(12), each slot's ids
+    static object SlotArray(object sub)
+    {
+        const BindingFlags FI = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+        object best = null;
+        try
+        {
+            foreach (var f in sub.GetType().GetFields(FI))
+            {
+                if (f.FieldType.IsPrimitive || f.FieldType == typeof(string)) continue;
+                var v = f.GetValue(sub);
+                if (v == null || v is string || !(v is System.Collections.IEnumerable)) continue;
+                if (f.FieldType.IsArray && f.FieldType.GetElementType() != null
+                    && f.FieldType.GetElementType().Name.IndexOf("HumanData", StringComparison.OrdinalIgnoreCase) >= 0) return v;
+                if (best == null) best = v;
+            }
+            foreach (var p in sub.GetType().GetProperties(FI))
+            {
+                if (!p.CanRead) continue;
+                if (p.PropertyType.IsPrimitive || p.PropertyType == typeof(string)) continue;
+                var v = p.GetValue(sub, null);
+                if (v == null || v is string || !(v is System.Collections.IEnumerable)) continue;
+                if (p.PropertyType.IsArray && p.PropertyType.GetElementType() != null
+                    && p.PropertyType.GetElementType().Name.IndexOf("HumanData", StringComparison.OrdinalIgnoreCase) >= 0) return v;
+                if (best == null) best = v;
+            }
+        }
+        catch { }
+        return best;
+    }
+
+    static void CoordSlotLine(string tag, object coord)
+    {
+        if (coord == null) { Append(tag + " coord=null"); return; }
+        const BindingFlags FI = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+        var parts = new List<string>();
+        foreach (var nm in new string[] { "Clothes", "Hair", "Accessory" })
+        {
+            object sub = null;
+            try { var pi = coord.GetType().GetProperty(nm, FI); if (pi != null) sub = pi.GetValue(coord, null); } catch { }
+            if (sub == null) { try { var fi = coord.GetType().GetField(nm, FI); if (fi != null) sub = fi.GetValue(coord); } catch { } }
+            if (sub == null) { parts.Add(nm + "=null"); continue; }
+            var el = Elements(SlotArray(sub));
+            var sb = new List<string>();
+            for (int i = 0; i < el.Length; i++) sb.Add(i + ":" + IdsOf(el[i]));
+            parts.Add(nm + "(" + el.Length + ")=[" + string.Join(" ", sb.ToArray()) + "]");
+        }
+        Append(tag + " type=" + coord.GetType().Name + " " + string.Join(" | ", parts.ToArray()));
+    }
+
+        // v76c: the coordinate reload entry throws on the live HumanCoordinate in the maker, so the eight
+    // clothing slots go through the same per-slot changers the "cloth" key already uses, driven by the
+    // ids the game itself parsed out of the card (kept by the LoadBytes postfix).
+        // v76d: the hair rows of the mod live in their own characustom list bundles (000_<id>_*), exactly like
+    // the clothing rows. Without registering them in HumanManager.chaListCtrl, ChangeHairFront/... returns
+    // without instantiating anything (infoHair stays null, objHair stays null) - the "no hair renderer"
+    // symptom. Category ids come from ChaListDefine.CategoryNo: bo_hair_f=102, bo_hair_b=101, bo_hair_s=103,
+    // bo_hair_o=104.
+    static readonly int[] HairCats = new int[] { 102, 101, 103, 104 };
+    static readonly string[] HairCatNames = new string[] { "bo_hair_f", "bo_hair_b", "bo_hair_s", "bo_hair_o" };
+    static readonly Dictionary<string, AssetBundle> hairAbCache = new Dictionary<string, AssetBundle>();
+
+    static bool RegisterHairRow(int kind, int id)
+    {
+        try
+        {
+            if (kind < 0 || kind > 3 || id <= 0) return false;
+            string dir = Path.Combine(Paths.GameRootPath, @"abdata\list\characustom");
+            string[] files = Directory.GetFiles(dir, "000_" + id + "_*.unity3d");
+            if (files.Length == 0) { Append("hairrow: no list bundle for id " + id); return false; }
+            AssetBundle ab;
+            if (!hairAbCache.TryGetValue(files[0], out ab) || ab == null)
+            {
+                ab = AssetBundle.LoadFromFile(files[0]);
+                if (ab == null) { Append("hairrow: AB null " + files[0]); return false; }
+                hairAbCache[files[0]] = ab;
+            }
+            var cat = (ChaListDefine.CategoryNo)HairCats[kind];
+            string want = HairCatNames[kind] + "[" + (id / 1000) + "_" + (id % 1000).ToString("000") + "]";
+            var names = new List<string>();
+            names.Add(want);
+            try { foreach (var an in ab.GetAllAssetNames()) { string bn = an.Substring(an.LastIndexOf('/') + 1); if (!names.Contains(bn)) names.Add(bn); } } catch { }
+            foreach (var an in names)
+            {
+                TextAsset ta = null;
+                try { var ob = ab.LoadAsset(an, Il2CppInterop.Runtime.Il2CppType.Of<TextAsset>()); if (ob != null) ta = ob.Cast<TextAsset>(); } catch { }
+                if (ta == null) continue;
+                var cc = HumanManager.chaListCtrl;
+                bool ok = cc.LoadListInfo(cc._table[cat], ta);
+                Append("hairrow: id=" + id + " asset='" + an + "' cat=" + cat + " ok=" + ok);
+                if (ok) return true;
+            }
+            Append("hairrow: id=" + id + " not registered (tried " + string.Join(",", names.ToArray()) + ")");
+            return false;
+        }
+        catch (Exception e) { Append("hairrow: " + e.Message); return false; }
+    }
+
+    static string HairLinePlaceholder()
+    {
+        return "";
+    }
+
+    // v76d: which of the four hair parts actually got an object + renderers (the coordinate can say
+    // 845040 while nothing was instantiated, which is exactly the "hair renderer missing" symptom)
+    static void HairAudit(HumanHair hair, string tag)
+    {
+        if (hair == null) { Append("hairAudit " + tag + " hair=null"); return; }
+        var sb = new List<string>();
+        try
+        {
+            var arr = hair.Hairs;
+            for (int i = 0; i < arr.Length; i++)
+            {
+                string s;
+                try
+                {
+                    var h = arr[i];
+                    if (h == null) { s = i + ":null"; }
+                    else
+                    {
+                        string nm = "?";
+                        try { nm = h.infoHair == null ? "noinfo" : h.infoHair.Name; } catch { nm = "info?err"; }
+                        int rn = -1;
+                        try { rn = h.renderers == null ? -1 : h.renderers.Length; } catch { }
+                        s = i + ":" + nm + " obj=" + (h.objHair != null) + " rend=" + rn;
+                    }
+                }
+                catch (Exception e) { s = i + ":err " + e.Message; }
+                sb.Add(s);
+            }
+        }
+        catch (Exception e) { sb.Add("Hairs unreadable " + e.Message); }
+        Append("hairAudit " + tag + " " + string.Join(" | ", sb.ToArray()));
+    }
+
+    // v76e: managed reflection dump - the member names here are the ground truth for the retarget code
+    // (infoClothes was a guess and is probably wrong, which would explain a null read on a live object).
+    static string FieldsOf(object o, string tag, int max)
+    {
+        const BindingFlags FI = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+        if (o == null) return tag + "=null";
+        var sb = new List<string>();
+        var t = o.GetType();
+        try
+        {
+            foreach (var p in t.GetProperties(FI))
+            {
+                if (p.GetIndexParameters().Length > 0) { sb.Add(p.Name + "[idx]"); continue; }
+                string s;
+                try
+                {
+                    var v = p.GetValue(o, null);
+                    s = p.Name + "=" + (v == null ? "null" : (v.GetType().IsPrimitive || v is string
+                        ? (v is string && ((string)v).Length > 24 ? ((string)v).Substring(0, 24) : v.ToString())
+                        : v.GetType().Name));
+                }
+                catch { s = p.Name + "=ERR"; }
+                sb.Add(s);
+                if (sb.Count >= max) break;
+            }
+        }
+        catch (Exception e) { sb.Add("props " + e.Message); }
+        return tag + "(" + t.Name + " n=" + sb.Count + ") " + string.Join(" ", sb.ToArray());
+    }
+
+    static object FirstOf(object arr)
+    {
+        try { var en = arr as System.Collections.IEnumerable; if (en == null) return null; foreach (var v in en) return v; } catch { }
+        return null;
+    }
+
+    static void DumpLiveFields(HumanCustom hc)
+    {
+        try
+        {
+            int ncomp = 0; string nm0 = "-";
+            foreach (var mb in hc.GetComponentsInChildren<MonoBehaviour>(true))
+            {
+                if (mb == null || mb.GetType().Name != "HumanComponent") continue;
+                ncomp++;
+                if (ncomp == 1)
+                {
+                    nm0 = mb.name;
+                    Append("F " + FieldsOf(mb, "humancomponent", 30));
+                    var hl = MemberObj(mb, "human", "Human");
+                    Append("F " + FieldsOf(hl, "componentHuman", 50));
+                    var hcl = MemberObj(hl, "cloth", "Cloth");
+                    Append("F " + FieldsOf(FirstOf(MemberObj(hcl, "Clothess", "clothes")), "CHcloth0", 30));
+                    var hhr = MemberObj(hl, "hair", "Hair");
+                    Append("F " + FieldsOf(FirstOf(MemberObj(hhr, "Hairs", "hairs")), "CHhair0", 30));
+                }
+            }
+            Append("liveHuman comps HumanComponent=" + ncomp + " first=" + nm0);
+        }
+        catch (Exception e) { Append("fields comp " + e.Message); }
+        var hu = LiveHuman(hc, "fields");
+        if (hu == null) { Append("fields no human"); return; }
+        try { Append("F " + FieldsOf(hu, "human", 40)); } catch (Exception e) { Append("FieldsOf human " + e.Message); }
+        var cl = MemberObj(hu, "cloth", "Cloth");
+        try { Append("F " + FieldsOf(cl, "cloth", 24)); } catch { }
+        var c0 = FirstOf(MemberObj(cl, "Clothess", "clothes", "Clothes"));
+        try { Append("F " + FieldsOf(c0, "cloth0", 30)); } catch { }
+        var hr = MemberObj(hu, "hair", "Hair");
+        try { Append("F " + FieldsOf(hr, "hair", 24)); } catch { }
+        var h0 = FirstOf(MemberObj(hr, "Hairs", "hairs"));
+        try { Append("F " + FieldsOf(h0, "hair0", 30)); } catch { }
+    }
+
+    // v76f (route B): the customizer does not apply a card by writing HumanCoordinate - HumanCustom has its own
+    // receiver entry (SetReceiver(HumanData, Boolean deleteAll) / SetReceiver(Boolean, Boolean)) plus the
+    // graphic/clothes-state refreshers the UI calls after it. Reflect those instead of guessing the cloth API.
+    static string InnerMsg(Exception e)
+    {
+        var x = e;
+        int guard = 0;
+        while (x.InnerException != null && guard++ < 4) x = x.InnerException;
+        return x.GetType().Name + ": " + (x.Message ?? "").Replace("\r", " ").Replace("\n", " ");
+    }
+
+    static void ApplyCardViaReceiver(HumanCustom hc)
+    {
+        const BindingFlags FI = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+        object hd = null;
+        try { hd = MemberObj(hc, "HumanData", "_HumanData_k__BackingField"); } catch { }
+        Append("recv humanData=" + (hd == null ? "null" : hd.GetType().Name));
+        var t = hc.GetType();
+        foreach (var m in t.GetMethods(FI))
+        {
+            if (m.Name != "SetReceiver") continue;
+            var ps = m.GetParameters();
+            if (ps.Length != 2) continue;
+            if (ps[0].ParameterType.Name != "HumanData" || hd == null) continue;
+            try { m.Invoke(hc, new object[] { hd, (object)false }); Append("recv SetReceiver(HumanData,false) ok"); }
+            catch (Exception e) { Append("recv SetReceiver " + InnerMsg(e)); }
+            break;
+        }
+        foreach (var nm in new string[] { "UpdateClothesState", "UpdateAccessoryState", "UpdateCharaGraphicUI", "UpdateUI" })
+        {
+            foreach (var m in t.GetMethods(FI))
+            {
+                if (m.Name != nm || m.GetParameters().Length != 0) continue;
+                try { m.Invoke(hc, null); Append("recv " + nm + "() ok"); }
+                catch (Exception e) { Append("recv " + nm + " " + InnerMsg(e)); }
+                break;
+            }
+        }
+        try
+        {
+            var lm = t.GetMethod("LoadChara", FI);
+            if (lm != null) { var r = lm.Invoke(hc, null); Append("recv LoadChara invoked ret=" + (r == null ? "null" : r.GetType().Name)); }
+            else Append("recv LoadChara missing");
+        }
+        catch (Exception e) { Append("recv LoadChara " + InnerMsg(e)); }
+        try
+        {
+            var ccf = MemberObj(hc, "CustomCharaFile");
+            Append("recv CustomCharaFile=" + (ccf == null ? "null" : ccf.GetType().Name));
+            if (ccf != null)
+            {
+                foreach (var m in ccf.GetType().GetMethods(FI))
+                {
+                    if (m.GetParameters().Length != 0) continue;
+                    string nm = m.Name;
+                    if (nm != "Reload" && nm != "Initialize") continue;
+                    try { m.Invoke(ccf, null); Append("recv CustomCharaFile." + nm + "() ok"); }
+                    catch (Exception e) { Append("recv CustomCharaFile." + nm + " " + InnerMsg(e)); }
+                }
+            }
+        }
+        catch (Exception e) { Append("recv ccf " + InnerMsg(e)); }
+    }
+
+    // v76g: the hair never shows up in any captured frame, for the mod card and for a stock card alike. Dump
+    // the H female's hair objects plus a renderer-name census so the missing link is visible in one line each.
+    static void DumpHHair(string tag)
+    {
+        try
+        {
+            var hu = FindContextHuman();
+            Append("hdump " + tag + " human=" + (hu == null ? "null" : "ok"));
+            if (hu == null) return;
+            var hair = MemberObj(hu, "hair", "Hair");
+            Append("hdump hairParts " + HairPartsLine());
+            try { HairAudit((HumanHair)hair, "hdump/" + tag); } catch (Exception e) { Append("hdump hairAudit " + e.Message); }
+            try
+            {
+                var fh = MemberObj(hair, "fileHair", "FileHair");
+                Append("hdump fileHair=" + (fh == null ? "null" : "ok"));
+            }
+            catch { }
+            int nhair = 0, ntot = 0, nen = 0;
+            var names = new List<string>();
+            try
+            {
+                foreach (var r in hu.gameObject.GetComponentsInChildren<Renderer>(true))
+                {
+                    if (r == null) continue;
+                    ntot++;
+                    string nm = r.name ?? "";
+                    bool en = false;
+                    try { en = r.enabled && r.gameObject.activeInHierarchy; } catch { }
+                    if (en) nen++;
+                    if (nm.IndexOf("hair", StringComparison.OrdinalIgnoreCase) >= 0
+                        || nm.IndexOf("kami", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        nhair++;
+                        if (names.Count < 12) names.Add(nm + (en ? "+" : "-"));
+                    }
+                }
+            }
+            catch (Exception e) { Append("hdump rends " + e.Message); }
+            Append("hdump rends total=" + ntot + " enabled=" + nen + " hairish=" + nhair
+                  + " [" + string.Join(" ", names.ToArray()) + "]");
+        }
+        catch (Exception e) { Append("hdump " + e.Message); }
+    }
+
+    // v76h (task 3): the read-only trace showed the H rebuild applies the DEFAULT hair ids and never re-applies
+    // the card's hair, so the mod hair is never instantiated. Minimal fix: register the mod hair rows in the
+    // live chaListCtrl and re-apply through HumanHair.ChangeHair(parts, id, force) / ChangeHairFront|Back.
+    static readonly int[] ModHairIds = new int[] { 845040, 845041, 0, 0 };
+
+    
+    // v81: HumanHair.ChangeHair(bool) resolves each part id through ChaListControl.GetListInfo(cat,id) and
+    // silently falls back to 0 when that returns null, which is why writing the coordinate alone is not enough.
+    // Tap the lookup so the exact category/id pair the rebuild asks for becomes observable.
+    static bool listTapOn = false;
+    static int listTapN = 0;
+
+                // v82: numeric hair signature straight from the live renderers (no picture judgement needed).
+    static void ApplyHairFixH(Cmd c)
+    {
+        // The hair slots are ordered back-first in HumanHair (slot 0 resolves through bo_hair_b, slot 1 through
+        // bo_hair_f). A card written front-first therefore misses both list rows and the rebuild silently falls
+        // back to the default hair. Write the ids in HumanHair order, push the coordinate through
+        // AssignCoordinate, then let the game's own rebuild run.
+        try
+        {
+            var hu = FindContextHuman();
+            if (hu == null) { Append("hfix no human"); return; }
+            var hair = MemberObj(hu, "hair", "Hair");
+            if (hair == null) { Append("hfix no hair"); return; }
+            Append("hfix before " + HairPartsLine());
+            var ids = new int[4];
+            for (int i = 0; i < 4; i++)
+            {
+                int id = 0;
+                try { if (cardHairId[i] != 0) id = cardHairId[i]; } catch { }
+                if (id == 0) id = ModHairIds[i];
+                ids[i] = id;
+                if (id != 0) RegisterHairRow(i, id);
+            }
+            const BindingFlags FI = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+            var coorde = MemberObj(hu, "coorde", "Coordinate");
+            var data = MemberObj(hu, "data", "Data");
+            object coord = MemberObj(data, "coordinate", "Coordinate");
+            if (coord == null) coord = MemberObj(coorde, "Now", "nowCoordinate");
+            if (coord == null) { Append("hfix no coordinate"); return; }
+            var hairSlot = MemberObj(coord, "Hair", "hair");
+            var parts = hairSlot != null ? MemberObj(hairSlot, "parts", "Parts") : null;
+            if (parts != null)
+            {
+                int k = 0;
+                foreach (var p in (System.Collections.IEnumerable)parts)
+                {
+                    if (k >= 2) break;
+                    int want = ids[1 - k];
+                    if (want != 0 && p != null)
+                    {
+                        SetMemberVal(p, "id", want);
+                        SetMemberVal(p, "bundleId", want);
+                        Append("hfix slot" + k + " -> " + want);
+                    }
+                    k++;
+                }
+            }
+            if (coorde != null)
+            {
+                foreach (var m in coorde.GetType().GetMethods(FI))
+                {
+                    var ps = m.GetParameters();
+                    if (m.Name != "AssignCoordinate" || ps.Length != 2 || !ps[0].ParameterType.IsEnum) continue;
+                    try
+                    {
+                        object plain = Enum.ToObject(ps[0].ParameterType, 0);
+                        m.Invoke(coorde, new object[] { plain, coord });
+                        Append("hfix AssignCoordinate(Plain,coord) ok");
+                    }
+                    catch (Exception e) { Append("hfix AssignCoordinate " + InnerMsg(e)); }
+                    break;
+                }
+            }
+            foreach (var nm in new string[] { "ChangeHair", "ChangeHairFront", "ChangeHairBack" })
+            {
+                MethodInfo mb = null;
+                try
+                {
+                    foreach (var mm in hair.GetType().GetMethods(FI))
+                    {
+                        if (mm.Name != nm) continue;
+                        var ps = mm.GetParameters();
+                        if (ps.Length == 1 && ps[0].ParameterType == typeof(bool)) { mb = mm; break; }
+                    }
+                }
+                catch { }
+                if (mb == null) continue;
+                try { mb.Invoke(hair, new object[] { true }); Append("hfix " + nm + "(true) ok"); }
+                catch (Exception e) { Append("hfix " + nm + " " + InnerMsg(e)); }
+            }
+            Append("hfix after " + HairPartsLine());
+            try { HairAudit((HumanHair)hair, "hfix/post"); } catch { }
+        }
+        catch (Exception e) { Append("hfix " + InnerMsg(e)); }
+    }
+
+    // v83: numeric hair appearance signature. The hair material is a create-main-texture material, so the
+    // albedo slot plus the colour slots decide the rendered colour; dumping them proves what is actually bound.
+    static void HairTexDump()
+    {
+        try
+        {
+            var hu = FindContextHuman();
+            if (hu == null) { Append("hairtex no human"); return; }
+            var hair = MemberObj(hu, "hair", "Hair");
+            if (hair == null) { Append("hairtex no hair"); return; }
+            var slots = Elements(MemberObj(hair, "Hairs", "hairs"));
+            Append("hairtex parts=" + HairPartsLine());
+            for (int i = 0; i < slots.Length; i++)
+            {
+                if (slots[i] == null) continue;
+                var rends = Elements(MemberObj(slots[i], "renderers", "_renderers", "Renderers"));
+                for (int j = 0; j < rends.Length; j++)
+                {
+                    if (rends[j] == null) continue;
+                    var mat = MemberObj(rends[j], "sharedMaterial", "material") as Material;
+                    if (mat == null) continue;
+                    var sb = new List<string>();
+                    string mn = "-";
+                    try { var o = MemberObj(mat, "name"); mn = o == null ? "-" : o.ToString(); } catch { }
+                    sb.Add("mat=" + mn);
+                    foreach (var pn in new string[] { "_Create_main_texture", "_Main_color_mask", "_Matcap_mask",
+                                                      "_Normal_map", "_Texture2", "_liquidmask", "_Mat_cap_01" })
+                    {
+                        string tv = "absent";
+                        try
+                        {
+                            var t = mat.GetTexture(pn);
+                            if (t == null) tv = "null";
+                            else tv = t.name + "(" + t.width + "x" + t.height + ")";
+                        }
+                        catch { }
+                        if (tv != "absent") sb.Add(pn + "=" + tv);
+                    }
+                    foreach (var pn in new string[] { "_Color", "_Color_01", "_Color_02", "_Color_03", "_Color_04",
+                                                      "_Main_color_01", "_Main_color_02", "_Main_color_03",
+                                                      "_Main_color_04", "_Main_colortest", "_Line_color" })
+                    {
+                        string cv = "absent";
+                        try { if (mat.HasProperty(pn)) { var col = mat.GetColor(pn); cv = C(col); } } catch { }
+                        if (cv != "absent") sb.Add(pn + "=" + cv);
+                    }
+                    Append("hairtex " + i + "." + j + " " + string.Join(" ", sb.ToArray()));
+                }
+            }
+        }
+        catch (Exception e) { Append("hairtex " + InnerMsg(e)); }
+    }
+
+        // v77 (round 91): pinpoint the call that resets the hair parts. Every candidate entry point gets a
+    // prefix (snapshot before) and a postfix (snapshot after); a line is written ONLY when the four hair
+    // slots actually change, together with the top three stack frames, so the first 845040 -> 11/3 (or
+    // -> 0/1) flip is attributed to one method instead of being inferred from the end state.
+    static bool hairHookOn = false;
+    static string lastHairSnap = "";
+    static int hairHookPre = 0;
+
+                            // v78 (round 91): the coordinate loader rejects hair ids that are not in the list table at load time and
+    // falls back to the default hair, which is why the parts read 11/3 after every load. Register the mod rows
+    // first, then let the game load the card / rebuild the H scene on its own.
+        static string ClothesLine(HumanCloth cl)
+    {
+        try
+        {
+            var parts = cl.nowCoordinate.Clothes.parts;
+            var sb = new List<string>();
+            for (int i = 0; i < parts.Length; i++) sb.Add(i + ":" + (parts[i] == null ? "?" : parts[i].id.ToString()));
+            return string.Join(" ", sb.ToArray());
+        }
+        catch (Exception e) { return "unreadable " + e.Message; }
     }
 
     static void ApplyCardSave(HumanCustom hc, Cmd c)

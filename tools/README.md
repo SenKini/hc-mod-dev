@@ -121,3 +121,12 @@
 ## ab/
 
 打包与写网格核心，仅 4 个：`hc_package.py`（抽包/打包，`cloth_build`/`hc_cloth_list` 走它）、`hc_write_mesh.py`（写网格，`cloth_build` 走它）、`hc_list.py`（列表数据结构，被 `hc_package`/`hc_cloth_list`/`hc_inventory`/`probe_cloth` import）、`hc_validate_bundle.py`（打包后校验 AB 结构，防启动崩溃）。
+
+## 头部 / 表情
+
+| 脚本 | 作用 |
+| --- | --- |
+| `head_expr_field.py` | 表情位移场传递：同分区 + 法线对齐供体、精确行钉住、Laplacian 平滑、逐行分级；六道硬闸全过才允许 `--write`（"源侧静止分区整块置零"是硬规则） |
+| `bs_channel_reorder.py` | blendshape 通道表重排/改名/合并（按名字与 `nameHash` 对齐，保持 frame 索引一致） |
+| `ab_manifest_build.py` | 从目录树生成 AssetBundle manifest（含依赖与容器键），供 manifest 注册门校验 |
+| `ab_list_manifest_patch.py` | 把列表行 / manifest 补丁写进 `abdata/list/characustom` 一类列表包（带备份与回读核对） |

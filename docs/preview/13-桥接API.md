@@ -361,3 +361,53 @@ csc.exe /nologo /noconfig /nostdlib+ /unsafe /target:library /deterministic+ /ou
 5. 用同一份 cmd 加新键重拍，做前后对照（例：`shadow: 0` 拍光照对照，动机见 [26-头部-面部与头](../parts/26-头部-面部与头.md) §4.4）。
 
 漏了第 4 步就看不到任何变化；`bridge.log` 首行的 `Load ok vNN` 可以确认跑的是哪个构建。
+
+## 13 表情/头发线的取景与验色命令
+
+### 13.1 机位：`anchorRend`（渲染器 bounds 取景）
+
+`part`/`anchor` 走骨骼（`cf_J_Head`、`cf_j_root` …）。头和头发这类"画出来的包围盒"与骨骼枢轴并不重合，
+用骨骼取景会出现"头占满画幅 / 头发被裁掉"。`anchorRend:<名字子串>` 改成**从渲染器世界包围盒取景**：
+
+| 键 | 语义 |
+| --- | --- |
+| `anchorRend` | 取名字含该子串、且 `enabled=true` 的渲染器里包围盒体积最大的那个，用其 `bounds.center/size` 当靶心与画幅；日志打印 `bone=rend:<子串>`，未命中打印 `anchorRend miss <子串>` |
+
+- 命中判据只读日志里 `frame cam=... bone=rend:xxx target=... size=...`，不要凭画面判断。
+- `zoom` 是**自动距离的倍数**（`dist = auto * zoom`），不是"放大倍率"；`zoom<1` 会把相机推进几何体内部，得到纯色帧。
+
+### 13.2 验色：`hairtex`（材质绑定只读转储）
+
+`hairtex:1` 对每个头发槽位的每个渲染器打印一行：材质名 + 主图槽（`_Create_main_texture` 等）实际绑定的
+`Texture2D` 名字/尺寸（`null`=空绑定，`absent`=该材质没有这个属性）+ 颜色槽数值。
+
+- 材质有两套命名体系：**create-main-texture 系**（`_Create_main_texture`/`_Main_color_mask`/`_Mat_cap_01..03`/`_Main_color_01..04`）
+  与**头发 shader 系**（`_Hair_color_mask`/`_Highlight_texture`/`_md_01`/`_Color_01..04`）。前者靠贴图定色，后者靠
+  `_Color_01..04` 由游戏写入角色发色。
+- 判断"发色不对是不是贴图没绑/绑错"看这一行的贴图名与尺寸，再去 bundle 里比对同名贴图的像素均值；
+  不要用截图肉眼看颜色（不同机位/覆盖率会把结论带偏）。
+
+### 13.3 头发槽位语义（重要）
+
+`HumanHair` 的槽位是 **0=后发（`bo_hair_b`）、1=前发（`bo_hair_f`）**，与角色卡/坐标里"前、后"的书写顺序相反。
+把前发 id 写进槽 0，重建时 `ChangeHair` 会拿它去 `bo_hair_b` 查表 → 查不到 → **静默回落默认发**
+（表现为"头发永远是默认款"，不报错）。判别与修法：
+
+1. 挂钩 `HumanHair.ChangeHair(bool)` 的 postfix，打印四个槽的 `id/bundleId` 与随后 `GetListInfo(cat,id)` 的结果；
+   若出现 `bo_hair_b[<前发id>] -> null` 紧跟 `bo_hair_b[0] -> <默认名>`，即槽位反了。
+2. 修法：写坐标 `Hair.parts` 时按 `HumanHair` 次序落槽（槽0←后发、槽1←前发，`id` 与 `bundleId` 同写），
+   再 `HumanCoordinate.AssignCoordinate(Plain, coord)` + `ChangeHair(true)`；不要用 `ChangeHair(kind,id,bool)` 逐槽写。
+
+### 13.4 maker 的视觉限制（路线 A）
+
+maker（`CharaCustom`）里 `HumanCustom.Human` 处于 `_disposed`，`cloth.Clothess[*]._objClothes/_infoClothes`、
+`hair.Hairs[*]._objHair/_renderers` 全为 `null`，`HumanComponent` 计数 0 —— 任何 `ChangeClothes*`/`ChangeHair`
+都会 `NullReferenceException`，`ChangeCoordinateTypeAndReload` 会 `ObjectDisposedException`。
+maker 侧因此**只做数据层断言**（卡里读出的 id 列表、坐标槽位），视觉验收一律迁到 H 场景做；不要为"让 maker 变好看"
+反复试写入接口（实测：所有入口调用成功但像素变化 0.0215，等于没变）。
+
+### 13.5 场传递工具（表情通道）用法
+
+`tools/head_expr_field.py`：把源模型的表情位移按"同分区 + 法线对齐"的相容供体传递到目标网格，并对已知行精确钉住，
+失败行置零；六道硬闸全过才允许 `--write`，产物再走 `tools/head_container_sync.py` 对齐容器（`--ab-name` + `--require`）。
+静态源分区（源侧全通道位移恒 0 的分区，如牙齿）必须**整块置零**，理由见 `docs/common/12-表情位移与外部件的通用经验.md`。
