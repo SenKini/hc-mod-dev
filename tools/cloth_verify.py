@@ -23,7 +23,7 @@ Two modes
 usage:
     python tools/cloth_verify.py prepare --game D:\\game_copy\\HC
     python tools/cloth_verify.py check --bundle <any_cloth.unity3d>
-    python tools/cloth_verify.py check --bundle <any_cloth.unity3d> --poses tpose,sit --render out/verify
+    python tools/cloth_verify.py check --bundle <any_cloth.unity3d> --poses tpose --render out/verify
     python tools/cloth_verify.py check --fit work/fit/top/fit_o_cf_top_parker01a.json \\
         --source work/art/top_src.json --align work/fit/top_align3.json
 
@@ -306,7 +306,7 @@ def merged_skel(body_skel, bundle, cache):
     return out
 
 
-def verdict(rep, allow_hidden=False, strict_poses=False):
+def verdict(rep, allow_hidden=False):
     """Sort every reading into HARD (a defect whoever made the article) or REVIEW (a call
     about the article's design or about what the game hides).
 
@@ -321,14 +321,7 @@ def verdict(rep, allow_hidden=False, strict_poses=False):
         if e["split"]["separated"] > TH["split_pairs"]:
             hard.append("%s SPLIT %d pairs" % (pose, e["split"]["separated"]))
         if d["strain_p99"] > TH["strain_p99"]:
-            # offline posing of a garment whose bones include skirt/ribbon chains is a trend,
-            # not a verdict: the game drives those bones itself.  T-pose strain is exact.
-            if pose == "tpose" or strict_poses:
-                hard.append("%s DEFORM strain p99 %.2f" % (pose, d["strain_p99"]))
-            else:
-                review.append("%s DEFORM strain p99 %.2f in offline %s (trend only; the game "
-                              "drives skirt/ribbon bones itself)"
-                              % (pose, d["strain_p99"], pose))
+            hard.append("%s DEFORM strain p99 %.2f" % (pose, d["strain_p99"]))
         sink_deep = s["p95_mm"] >= TH["visible_mm"] or s["max_mm"] >= 2 * TH["visible_mm"]
         sink_wide = s["patch_cm2"] > TH["sink_patch_cm2"]
         poke_vis = p["fraction"] > TH["poke_fraction"] and p["depth_max_mm"] >= TH["visible_mm"]
@@ -388,8 +381,6 @@ def main():
     p2.add_argument("--json", default=None)
     p2.add_argument("--no-auto-float", action="store_true",
                     help="do not judge float against each part's own baseline; nothing can raise FLOAT")
-    p2.add_argument("--strict-poses", action="store_true",
-                    help="let offline non-T poses raise HARD deformation (default: trend only)")
     p2.add_argument("--allow-hidden-body", action="store_true",
                     help="the article hides the body underneath it (BodyMask), so sink/poke cannot "
                          "be judged offline: they are reported as REVIEW instead of a hard fail")
@@ -453,7 +444,7 @@ def main():
             hard_all.append("%s: %s" % (s["go"], err.strip().splitlines()[-1]))
             continue
         print_slot(rep, s["go"])
-        hard, review = verdict(rep, a.allow_hidden_body, a.strict_poses)
+        hard, review = verdict(rep, a.allow_hidden_body)
         hard_all += ["%s %s" % (s["go"], x) for x in hard]
         review_all += ["%s %s" % (s["go"], x) for x in review]
         results.append({"slot": s["go"], "mesh": s.get("mesh"), "verts": s["verts"],

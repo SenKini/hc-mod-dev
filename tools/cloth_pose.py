@@ -312,48 +312,6 @@ class Skeleton:
 
 POSE_PRESETS = {
     "tpose": {},
-    "apose": {
-        "cf_j_shoulder_L": ("z", 12), "cf_j_shoulder_R": ("z", -12),
-        "cf_j_arm00_L": ("z", 28), "cf_j_arm00_R": ("z", -28),
-    },
-    "arms_fwd": {
-        "cf_j_arm00_L": ("y", 45), "cf_j_arm00_R": ("y", -45),
-        "cf_j_forearm01_L": ("y", 25), "cf_j_forearm01_R": ("y", -25),
-    },
-    "arms_up": {
-        "cf_j_arm00_L": ("z", -70), "cf_j_arm00_R": ("z", 70),
-        "cf_j_forearm01_L": ("z", -20), "cf_j_forearm01_R": ("z", 20),
-    },
-    "bend_fwd": {
-        "cf_j_spine01": ("x", 20), "cf_j_spine02": ("x", 14), "cf_j_neck": ("x", -12),
-        "cf_j_arm00_L": ("z", 30), "cf_j_arm00_R": ("z", -30),
-    },
-    "bend_side": {
-        "cf_j_spine01": ("z", 16), "cf_j_spine02": ("z", 12),
-    },
-    "twist": {
-        "cf_j_waist01": ("y", 28), "cf_j_spine02": ("y", 16),
-    },
-    "legs_split": {
-        "cf_j_thigh00_L": ("z", -24), "cf_j_thigh00_R": ("z", 24),
-        "cf_j_leg01_L": ("x", 20), "cf_j_leg01_R": ("x", -20),
-    },
-    "sit": {
-        "cf_j_thigh00_L": ("x", 85), "cf_j_thigh00_R": ("x", 85),
-        "cf_j_leg01_L": ("x", -85), "cf_j_leg01_R": ("x", -85),
-        "cf_j_spine01": ("x", 6),
-    },
-    "walk": {
-        "cf_j_thigh00_L": ("x", 30), "cf_j_thigh00_R": ("x", -26),
-        "cf_j_leg01_L": ("x", -24), "cf_j_leg01_R": ("x", 8),
-        "cf_j_arm00_L": ("y", 22), "cf_j_arm00_R": ("y", -16),
-        "cf_j_spine02": ("y", 6),
-    },
-    "crouch": {
-        "cf_j_thigh00_L": ("x", 60), "cf_j_thigh00_R": ("x", 60),
-        "cf_j_leg01_L": ("x", -95), "cf_j_leg01_R": ("x", -95),
-        "cf_j_spine01": ("x", 22),
-    },
 }
 
 

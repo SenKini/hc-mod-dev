@@ -123,7 +123,7 @@
 | 脚本 | 作用 |
 | --- | --- |
 | `cloth_verify.py` | **通用检验入口**：`prepare` 缓存素体+骨架；`check --bundle <任意服装包>` 自动发现槽位/材质/权重并跑五类缺陷，输出 HARD/REVIEW/PASS + JSON |
-| `cloth_check.py` | 五类缺陷 × 多姿势（陷入/浮空/像素穿模/变形/分裂），JSON + 热力渲染；`--auto-float` |
+| `cloth_check.py` | 五类缺陷（陷入/浮空/像素穿模/变形/分裂），JSON + 热力渲染；`--auto-float` |
 | `cloth_report.py` | 按材质验收表，`--align` 把基准换到对齐后的源网格 |
 | `cloth_pair.py` | 两件服装三角形相交 + 里层露头顶点，`PASS/FAIL` + JSON |
 | `cloth_pose.py` | 骨架 LBS 摆姿（**不进预览器**：预览器只认原姿势 / T-pose 两档）；`set_heel(h,a,t)` / `--heel 0.05,25,15` 是 HC 高跟鞋插件的摆脚语义（局部后乘、`cf_n_height` 绝对覆盖） |

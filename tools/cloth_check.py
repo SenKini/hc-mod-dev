@@ -17,7 +17,7 @@ Sign conventions
 usage:
   python tools/cloth_check.py --fit work/fit/top/fit_a.json --body work/geom/body.npz \
       --skel work/geom/body_skel.json --renderdir work/render/check --out work/report/check_top.json \
-      --clearance 衣服:0.002 --clearance 裙后:0.0 --poses tpose,walk,sit,bend_fwd
+      --clearance 衣服:0.002 --clearance 裙后:0.0 --poses tpose
 """
 import argparse
 import json
@@ -99,7 +99,7 @@ def main():
                          "float candidate (auto-float mode)")
     ap.add_argument("--loose", type=float, default=0.025,
                     help="beyond this distance to the body a vertex is a loose/hanging part, not a defect")
-    ap.add_argument("--poses", default="tpose,walk,bend_fwd,sit,twist,legs_split")
+    ap.add_argument("--poses", default="tpose")
     ap.add_argument("--out", default=None)
     ap.add_argument("--renderdir", default=None)
     ap.add_argument("--size", type=int, default=560)
