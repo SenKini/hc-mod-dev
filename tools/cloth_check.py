@@ -28,7 +28,7 @@ import numpy as np
 
 sys.path.insert(0, __file__.rsplit("\\", 1)[0])
 import cloth_pose as cp
-import hcmesh as hm
+from mw.core import mesh as hm
 
 # thresholds from docs/common/03-拟合与整形算子.md (inference values, calibrated here against the pipeline)
 TH_PEN_RATIO = 0.02      # >2% of vertices inside the body

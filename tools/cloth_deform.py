@@ -41,7 +41,7 @@ from scipy.sparse.linalg import splu
 from scipy.spatial import cKDTree
 
 sys.path.insert(0, __file__.rsplit("\\", 1)[0])
-import hcmesh as hm
+from mw.core import mesh as hm
 
 
 # ---------------------------------------------------------------- topology

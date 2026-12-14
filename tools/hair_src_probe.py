@@ -11,7 +11,7 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import hcmesh as hm
+from mw.core import mesh as hm
 
 
 def main():

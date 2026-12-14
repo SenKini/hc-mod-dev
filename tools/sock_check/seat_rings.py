@@ -7,7 +7,7 @@ import numpy as np
 
 sys.path.insert(0, "tools")
 import cloth_pose as cp
-import hcmesh as hm
+from mw.core import mesh as hm
 
 TRUTH = "work/probe/on/845620.json"
 MESH = "work/socks/pkg/sock_mesh.json"

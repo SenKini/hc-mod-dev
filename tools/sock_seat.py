@@ -19,7 +19,7 @@ import sys
 import numpy as np
 from scipy.spatial import cKDTree
 
-import hcmesh as hm
+from mw.core import mesh as hm
 
 
 class Host:

@@ -33,7 +33,7 @@ from scipy.spatial import ConvexHull
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import hcmesh as hm  # noqa: E402
+from mw.core import mesh as hm  # noqa: E402
 
 EDGES = ((0, 1), (1, 2), (2, 0))
 EA = np.array([e[0] for e in EDGES])

@@ -45,7 +45,7 @@ for _p in (ROOT, HERE):
         sys.path.insert(0, _p)
 
 import cloth_pose as cp                                          # noqa: E402
-import hcmesh as hm                                              # noqa: E402
+from mw.core import mesh as hm                                              # noqa: E402
 
 DEFAULT_BODY = (os.path.join(ROOT, "work", "verify", "body.npz"),
                 os.path.join(ROOT, "work", "geom", "body.npz"))
@@ -106,7 +106,7 @@ def shoe_from_fit(path):
         I = np.asarray(d["bone_indices"], dtype=np.int64) if "bone_indices" in d else None
         if W is None or I is None:
             raise InputError("%s 没有 weights / bone_indices：用带 weights4 的 fit json，"
-                             "或 `tools/geom_dump.py dump` 的 npz" % path)
+                             "或 `mw/core/geom.py dump` 的 npz" % path)
         tri_mat = np.asarray(d["tri_mat"], np.int64) if "tri_mat" in d else np.zeros(len(T), np.int64)
         mats = [str(m) for m in d["mats"]] if "mats" in d else ["mat0"]
         return {"V": V, "T": T, "tri_mat": tri_mat, "mats": mats, "uv": uv,
@@ -346,7 +346,7 @@ def round_floats(obj, nd=6):
 
 
 def render_views(shoe, shoe_V, body, body_V, a, out_dir, tag):
-    import preview_fit as pf
+    from mw.preview import fit as pf
     bodyd = {"V": body_V, "T": body["T"], "posed": None}
     fitd = {"V": shoe_V, "T": shoe["T"], "tri_mat": shoe["tri_mat"], "mats": shoe["mats"],
             "uv": shoe["uv"], "weights4": None, "path": shoe["path"],

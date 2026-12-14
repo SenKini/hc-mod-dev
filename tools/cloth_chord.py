@@ -21,7 +21,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import hcmesh as hm  # noqa: E402
+from mw.core import mesh as hm  # noqa: E402
 
 
 def bary_grid(n):

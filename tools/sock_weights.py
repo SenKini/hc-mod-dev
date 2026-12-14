@@ -20,7 +20,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import hcmesh as hm
+from mw.core import mesh as hm
 
 
 def reweigh(path, sq, BV, BT, BW, BI, out_path, report=True):

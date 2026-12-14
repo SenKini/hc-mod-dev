@@ -42,8 +42,8 @@ import UnityPy
 _HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _HERE)
 sys.path.insert(0, os.path.join(_HERE, "ab"))
-from hcr import mesh as hmesh  # noqa: E402
-import hcmesh  # noqa: E402
+from mw.core import meshdata as hmesh  # noqa: E402
+from mw.core import mesh as hcmesh  # noqa: E402
 import hc_package  # noqa: E402
 
 # meshes rebuilt from source geometry: their delta frames must be re-authored

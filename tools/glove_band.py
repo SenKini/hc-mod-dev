@@ -24,9 +24,9 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 try:
-    from . import hcmesh as hm
+    from mw.core import mesh as hm
 except ImportError:
-    import hcmesh as hm
+    from mw.core import mesh as hm
 
 
 def edges_of(T, nv):

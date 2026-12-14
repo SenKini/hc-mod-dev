@@ -41,7 +41,7 @@ from scipy.spatial import cKDTree
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import hcmesh as hm  # noqa: E402
+from mw.core import mesh as hm  # noqa: E402
 import sock_parts as sp  # noqa: E402
 
 LO_MIN, LO_MAX = 0.05, 0.9     # mm window for the MINIMUM gap (signal 2)

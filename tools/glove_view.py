@@ -16,7 +16,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import hcmesh as hm
+from mw.core import mesh as hm
 
 GARMENT, BODY, ATLAS, OUT = sys.argv[1:5]
 X0 = 0.47

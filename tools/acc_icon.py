@@ -19,7 +19,7 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import hcmesh as hm  # noqa: E402
+from mw.core import mesh as hm  # noqa: E402
 from glove_refine import subdivide  # noqa: E402
 
 

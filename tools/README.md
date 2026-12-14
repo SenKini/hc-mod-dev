@@ -1,12 +1,12 @@
 # tools/ 说明（服装线）
 
-只保留服装制作**当前在用**的脚本 + `ab/`（打包与写网格核心）。完整用途与命令见 [`docs/common/01-环境与工具链.md`](../docs/common/01-环境与工具链.md)，流程见 [`docs/parts/21-服装-上衣与下装.md`](../docs/parts/21-服装-上衣与下装.md)。
+只保留服装制作**当前在用**的脚本 + `ab/`（打包与写网格核心）。预览 / 门禁 / 离线内核 / 桥接**不在这个目录**：它们在独立中间件 **hc-mw**（模块名 `mw`，见 [`docs/common/01-环境与工具链.md`](../docs/common/01-环境与工具链.md) §1），本目录的脚本一律 `import mw` 而不是自带一份。完整用途与命令见 [`docs/common/01`](../docs/common/01-环境与工具链.md)，流程见 [`docs/parts/21-服装-上衣与下装.md`](../docs/parts/21-服装-上衣与下装.md)。
 
 ## 取证 / 查看
 
 | 脚本 | 作用 |
 | --- | --- |
-| `geom_dump.py list\|dump` | 查 bundle 内容；把某网格导出成 npz（顶点/法线/UV/权重/三角形）。**任何离线分析前先 dump**；多段顶点流（发型）也能解，维度按 offset **分 stream** 反推 |
+| `mw geom list\|dump`（中间件） | 查 bundle 内容；把某网格导出成 npz（顶点/法线/UV/权重/三角形）。**任何离线分析前先 dump**；多段顶点流（发型）也能解，维度按 offset **分 stream** 反推 |
 | `skel_dump.py <bundle> <mesh> <out.json>` | 导出骨架 rest 变换（每个 Transform 的局部 pos/rot/scale + father）与某网格的 SMR 骨序（Unity 四元数是 x,y,z,w） |
 | `blend_geom_export.py` | Blender 无头：`.blend` 任一 obj → 同格式 npz（世界坐标、按材质记 tri_mat），基线/视图工具的源侧输入 |
 | `probe_cloth.py list\|bundle` | 解列表行（ChaListData）/ 丢包内 GameObject、SMR、材质、贴图 |
@@ -32,7 +32,7 @@
 | 脚本 | 作用 |
 | --- | --- |
 | `cloth_src_export.py` | Blender 无头：`.blend` → 三角形 + UV + 世界坐标顶点 JSON（含 tri_mat / 连通块 / 贴图） |
-| `geom_npz_to_fit.py` | `geom_dump` 的 npz → `hc_write_mesh` 的 fit json（带骨骼名） |
+| `geom_npz_to_fit.py` | `mw geom dump` 的 npz → `hc_write_mesh` 的 fit json（带骨骼名） |
 | `cloth_align.py` | 对齐：均匀 `s` + 平移 `t`，损失只由穿透驱动（`--w-float 0 --w-prior 0`） |
 | `cloth_register_bottom.py` | 内裤确定性配准：角色尺度 + 腰口高度 + 深度中心（不跑优化器） |
 | `cloth_deform.py` | 分件修复：焊接重合顶点 → 三线性笼格 → 解 Laplacian 位移场；`--only`/`--apply-only` 只动真穿模件，`--rigid`/`--cyl*`/`--shift`/`--polish` 等算子 |
@@ -40,7 +40,7 @@
 | `cloth_chord.py` | 弦切回推：顶点读数全 0 但凹面大三角形跨过体面时，采样三角形内部并沿法向推回 |
 | `cloth_snap.py` | 悬空件回贴 + 端头回接 + 层叠让位（`--rejoin --to`、`--over --over-gap`） |
 | `cloth_weights.py` | 身体最近三角形重心插值 + 裙骨程序化权重 |
-| `hcmesh.py` | 几何基座：有符号距离、反向射线、光栅化、连通块、UV 采样 |
+| `mw.core.mesh`（中间件） | 几何基座：有符号距离、反向射线、光栅化、连通块、UV 采样 |
 | `cloth_build.py` | 按 fit json 写多槽网格 + 塌陷多余槽 + 换贴图 + 改 AB 名 |
 | `hc_cloth_list.py` | 生成服装列表行；改写 MainAB + 4 个贴图 AB 列；`--no-mask` 置零 BodyMask/BraMask |
 | `build_thumb_bundle.py` / `thumb_icon.py` | 生成缩略图 bundle / 把 PNG 写进已有 bundle（内联 RGBA32） |
@@ -108,15 +108,15 @@
 
 ## 离线验证（契约 → 内核 → 门禁 → 预览）
 
-装进游戏之前的完整验证链（方案、命令、失败模式与能证 / 不能证边界）见 [`docs/common/06-验证与门禁.md`](../docs/common/06-验证与门禁.md)。
+装进游戏之前的完整验证链（方案、命令、失败模式与能证 / 不能证边界）见 [`docs/common/06-验证与门禁.md`](../docs/common/06-验证与门禁.md)。**这一段的入口都不在本目录**，而在中间件 hc-mw（`python -m mw ...`）；本表只说明它们各自解决什么。
 
 | 脚本 | 作用 |
 | --- | --- |
-| `hc_equiv.py check\|batch\|neg` | **等价门禁**：`check --bundle <包>` 逐行给 `HARD`/`REVIEW`/`PASS` 并带 `data-equal:` / `unverifiable:` 证据；`batch --root <交付目录>` 扫整套；`neg` 跑 13 个负样本回归。退出码 0 PASS / 1 HARD / 2 REVIEW / 3 输入错误。`runtime.probe` 在没有运行时真值时恒为 REVIEW |
-| `hcr/cli.py selftest\|snapshot\|lists` | **离线内核**：`selftest` 跑 9 项不依赖游戏的自检；`snapshot --all-samples --out <目录>` 按统一 schema 出 6 件快照；`lists` 校验全部列表链 |
-| `hcr/compare.py` | 内核快照 vs 运行时真值的逐字段 `max\|Δ\|` 表；缺真值即 `NO-TRUTH` |
-| `hc_preview.py render\|check` | **预览调试器（唯一渲染入口）**：`render` 一条命令出图，三种输入（`--bundle` 现场解码 / `--snapshot` 只读快照 / `--fit + --body` 旧摆姿几何）共用同一颗光栅，六类部位 × 五模式（`game/texture/flat/heat/nofill`；**默认 `game`** = 游戏口径：单 z-buffer、按材质 `_Cull` 单双面、不遮素体、按颜色槽相乘（`_Main_texture × lerp(_Main_color_01, _Main_color_02, _Main_color_mask.g)`，线性空间，色槽没置白就照实发暗/染色）；所有模式都按包内 `activeSelf` / `activeInHierarchy` / `Renderer.enabled` 剔除游戏不画的件）× 默认三视图/真值机位/近景（`waist`/`neck`/`hem`/`feet`）；`check` 对单包/整目录一次出 `HARD/REVIEW/PASS` 逐行证据（与 `hc_equiv` 同源）+ 有真值时三判据 + `debug.json`。`flat` 分样本件色（`--flat-color`）与参照件色（`--flat-body-color`） |
-| `hcr_iou.py check` | 真值三判据（位置/形状/贴图）核对；真值出图经内部后端 `preview_truth.py`（无独立 CLI/页面），被 `hc_preview check --truth` 复用，阈值不变 |
+| `mw gate check\|batch\|neg` | **等价门禁**：`check --bundle <包>` 逐行给 `HARD`/`REVIEW`/`PASS` 并带 `data-equal:` / `unverifiable:` 证据；`batch --root <交付目录>` 扫整套；`neg` 跑 13 个负样本回归。退出码 0 PASS / 1 HARD / 2 REVIEW / 3 输入错误。`runtime.probe` 在没有运行时真值时恒为 REVIEW |
+| `mw kernel selftest\|snapshot\|lists`（中间件） | **离线内核**：`selftest` 跑 9 项不依赖游戏的自检；`snapshot --all-samples --out <目录>` 按统一 schema 出 6 件快照；`lists` 校验全部列表链 |
+| `mw kernel compare`（中间件） | 内核快照 vs 运行时真值的逐字段 `max\|Δ\|` 表；缺真值即 `NO-TRUTH` |
+| `mw preview render\|check`（中间件） | **预览调试器（唯一渲染入口）**：`render` 一条命令出图，三种输入（`--bundle` 现场解码 / `--snapshot` 只读快照 / `--fit + --body` 旧摆姿几何）共用同一颗光栅，六类部位 × 五模式（`game/texture/flat/heat/nofill`；**默认 `game`** = 游戏口径：单 z-buffer、按材质 `_Cull` 单双面、不遮素体、按颜色槽相乘（`_Main_texture × lerp(_Main_color_01, _Main_color_02, _Main_color_mask.g)`，线性空间，色槽没置白就照实发暗/染色）；所有模式都按包内 `activeSelf` / `activeInHierarchy` / `Renderer.enabled` 剔除游戏不画的件）× 默认三视图/真值机位/近景（`waist`/`neck`/`hem`/`feet`）；**姿势只两档**（原姿势 / T-pose，`--pose`）；`check` 对单包/整目录一次出 `HARD/REVIEW/PASS` 逐行证据（与 `mw gate` 同源）+ 有真值时三判据 + `debug.json`。`flat` 分样本件色（`--flat-color`）与参照件色（`--flat-body-color`） |
+| `mw iou check` | 真值三判据（位置/形状/贴图）核对；真值出图经内部后端 `mw/preview/truth.py`（无独立 CLI/页面），被 `mw preview check --truth` 复用，阈值不变 |
 
 ## 验收
 
@@ -126,7 +126,7 @@
 | `cloth_check.py` | 五类缺陷 × 多姿势（陷入/浮空/像素穿模/变形/分裂），JSON + 热力渲染；`--auto-float` |
 | `cloth_report.py` | 按材质验收表，`--align` 把基准换到对齐后的源网格 |
 | `cloth_pair.py` | 两件服装三角形相交 + 里层露头顶点，`PASS/FAIL` + JSON |
-| `cloth_pose.py` | 骨架 LBS 摆姿（透视渲染入口已合并进 `hc_preview.py`，见上节「离线验证」）；`set_heel(h,a,t)` / `--heel 0.05,25,15` 是 HC 高跟鞋插件的摆脚语义（局部后乘、`cf_n_height` 绝对覆盖） |
+| `cloth_pose.py` | 骨架 LBS 摆姿（**不进预览器**：预览器只认原姿势 / T-pose 两档）；`set_heel(h,a,t)` / `--heel 0.05,25,15` 是 HC 高跟鞋插件的摆脚语义（局部后乘、`cf_n_height` 绝对覆盖） |
 | `heel_pose.py` | 高跟两态一条命令：按插件语义摆脚 → 读数（`sole_min_y` / `shoe_inside_body` / `foot_out` / `edge_ratio` / `lift` / `collar`）+ 摆姿 npz + PNG（默认 `front,left,three,feet`，默认口径 `game` = 游戏口径：单 z-buffer、按材质 `_Cull`、不遮素体；视角与屏幕 x 均以角色为准——`left` 机位在 −x、`right` 在 +x，出图与实机同手性）；`--body-only` 验证抬 `height` 后脚仍落地 |
 | `shoes_delivery_check.py` | 鞋类**成品交叉校验**：包内顶点数 = 渲染器名 = 预设文件名 = 列表行，缩略图 Sprite 已注册、预览计数齐；只读 `dist/Sparkle_Shoes`，`FAIL=0` 才收。列表/预设的期望值写在该文件头部常量里 |
 
@@ -139,7 +139,7 @@
 | 脚本 | 作用 |
 | --- | --- |
 | `head_expr_field.py` | 表情位移场传递：同分区 + 法线对齐供体、精确行钉住、Laplacian 平滑、逐行分级；六道硬闸全过才允许 `--write`（"源侧静止分区整块置零"是硬规则） |
-| `head_part_export.py` / `head_part_fidelity.py` | 分区源忠实线的两端：前者从源 `.blend` 导出逐分区几何 + 逐键 delta（可一次换到交付空间）；后者对交付头包跑六类门禁（几何残差 / delta 源忠实 / 副本清帧 / 相交基线 / 相切深度 / 布局），退出码 0/1/2。配方见 [26C §C.5](../../docs/parts/26C-面部-路线定案与整头合并.md) |
+| `head_part_export.py` / `head_part_fidelity.py` | 分区源忠实线的两端：前者从源 `.blend` 导出逐分区几何 + 逐键 delta（可一次换到交付空间）；后者对交付头包跑六类门禁（几何残差 / delta 源忠实 / 副本清帧 / 相交基线 / 相切深度 / 布局），退出码 0/1/2。配方见 [26C §C.5](../docs/parts/26C-面部-路线定案与整头合并.md) |
 | `bs_channel_reorder.py` | blendshape 通道表重排/改名/合并（按名字与 `nameHash` 对齐，保持 frame 索引一致） |
 | `ab_manifest_build.py` | 从目录树生成 AssetBundle manifest（含依赖与容器键），供 manifest 注册门校验 |
 | `ab_list_manifest_patch.py` | 把列表行 / manifest 补丁写进 `abdata/list/characustom` 一类列表包（带备份与回读核对） |

@@ -36,7 +36,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "face"))
 
-import hcmesh as hm                                     # noqa: E402
+from mw.core import mesh as hm                                     # noqa: E402
 from face.meshio import FaceMesh, CH_W, CH_WI           # noqa: E402
 
 

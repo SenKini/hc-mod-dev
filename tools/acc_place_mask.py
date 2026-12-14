@@ -31,7 +31,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 sys.path.insert(0, sys.path[0] or "tools")
-from hcmesh import SurfaceQuery  # noqa: E402
+from mw.core.mesh import SurfaceQuery  # noqa: E402
 
 # MMD(Blender, Z-up, 脸朝 −Y) -> HC(Unity, Y-up, 脸朝 +Z)，带 x 取反保证左右不翻
 AXIS_MIRROR = np.array([[-1, 0, 0], [0, 0, 1], [0, -1, 0]], float)

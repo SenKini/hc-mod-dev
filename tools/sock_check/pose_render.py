@@ -8,7 +8,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, "tools")
-import hcmesh as hm
+from mw.core import mesh as hm
 import cloth_pose as cp
 
 TRUTH = "work/probe/on/845620.json"

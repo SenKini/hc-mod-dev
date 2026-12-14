@@ -75,9 +75,8 @@
 | 篇 | 内容 |
 | --- | --- |
 | [11-预览体系](preview/11-预览体系.md) | 离线预览器与桥接 API 的分工、四条共用契约、该用哪边 |
-| [12-离线预览器](preview/12-离线预览器.md) | `hc_preview.py render/check` 的输入三态、五模式口径、取景、判决与局限 |
-| [13-桥接API](preview/13-桥接API.md) | 启动门控、`cmd.json` 全键表、`part`×`dir` 机位、可见性与表情姿势、场景控制与角色卡、诊断 |
-| [14-游戏MCP](preview/14-游戏MCP.md) | stdio MCP 服务器：13 个工具、启动/卡操作/场景/截图、回执协议与接入 |
+| [12-离线预览器](preview/12-离线预览器.md) | `mw preview render/check` 的输入三态、五模式口径、取景（姿势只两档）、判决与局限 |
+| [13-桥接API](preview/13-桥接API.md) | 启动门控、`cmd.json` 全键表、`part`×`dir` 机位、可见性（姿势只两档）、场景控制与角色卡、诊断 |
 
 ## 外部调研（research/）
 
@@ -86,11 +85,11 @@
 ## 全篇通用约定
 
 ```powershell
-$py = '<可用的 Python 解释器>'      # 见 common/01 §1（需 UnityPy / numpy / scipy / Pillow）
+$py = '<可用的 Python 解释器>'      # 见 common/01 §1（需 UnityPy / numpy / scipy / Pillow，且能 import mw）
 $HC = 'D:\game_copy\HC'            # 或环境变量 HC_ROOT
 ```
 
 - 命令一律在仓库根执行；`--out` / `--outdir` 由调用方指定，**过程产物不入库**。
 - 源资产目录（`blender/`、`assets/`）**只读**：不许删除、移动、覆盖。
-- 门禁三档：`HARD`（一定错）/ `REVIEW`（要人看）/ `PASS`；`hc_equiv.py` 退出码 0 / 1 / 2。
+- 门禁三档：`HARD`（一定错）/ `REVIEW`（要人看）/ `PASS`；`mw gate` 退出码 0 / 1 / 2。
 - 任何离线读数只在被真值对表证过的范围内有判决权（见 [preview/11](preview/11-预览体系.md)）。

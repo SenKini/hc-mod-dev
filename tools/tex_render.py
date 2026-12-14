@@ -19,7 +19,7 @@ from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import hcmesh as hm  # noqa: E402
+from mw.core import mesh as hm  # noqa: E402
 
 SKIN = np.array([228, 196, 180], float)
 

@@ -38,7 +38,7 @@ from scipy.spatial import cKDTree
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import glove_sock as gs  # noqa: E402
-import hcmesh as hm  # noqa: E402
+from mw.core import mesh as hm  # noqa: E402
 import sock_foot as sf  # noqa: E402
 import sock_toe as toe  # noqa: E402
 

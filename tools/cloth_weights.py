@@ -35,7 +35,7 @@ import numpy as np
 
 sys.path.insert(0, __file__.rsplit("\\", 1)[0])
 import cloth_pose as cp
-import hcmesh as hm
+from mw.core import mesh as hm
 
 FALLBACK = ["cf_j_waist02", "cf_j_waist01", "cf_j_hips", "cf_s_waist02", "cf_s_waist01"]
 

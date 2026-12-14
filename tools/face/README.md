@@ -3,7 +3,7 @@
 交付包 `dist/Sparkle_Head/` 的 `cf_O_face` 定案（3503 v / 5322 tri / 53 blendshape / 42 骨 / 10 submesh）之后，
 针对「头略大 / 皮肤不符 / 不吃光照」三条外观问题**逐条**做的修正脚本（另两条——眼球跟随与表情幅度——的定位与方案见
 `docs/common/09-外来头脸件-五个典型问题的根因与修法.md`）。
-每步只动一条链路，产物各自成包，验收只认游戏内桥接实拍（`out/bridge/run_round.py`，
+每步只动一条链路，产物各自成包，验收只认游戏内桥接实拍（`python -m mw live round`，
 口径见 `docs/preview/13-桥接API.md`）。
 
 | 文件 | 阶段 | 动什么 | 不动什么 |

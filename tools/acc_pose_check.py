@@ -81,7 +81,7 @@ def main():
     # （上一版写死 40/8/32，写入器把 UV 当 8 字节、声明却是 half2(4 字节)，
     #   两边同时错、互相印证，离线全绿而游戏里权重整体错位。见 docs/parts/27-挂点-饰品与配饰.md）
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from geom_dump import layout, chan_val, norm_channels
+    from mw.core.geom import layout, chan_val, norm_channels
 
     vd = mt["m_VertexData"]
     nn = vd["m_VertexCount"]

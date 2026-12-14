@@ -21,9 +21,9 @@ import sys
 import numpy as np
 
 try:
-    from . import hcmesh as hm
+    from mw.core import mesh as hm
 except ImportError:
-    import hcmesh as hm
+    from mw.core import mesh as hm
 
 
 def subdivide(V, T, UV):

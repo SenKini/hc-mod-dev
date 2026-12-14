@@ -20,7 +20,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import glove_sock as gs  # noqa: E402
-import hcmesh as hm  # noqa: E402
+from mw.core import mesh as hm  # noqa: E402
 
 
 def load_parts(src_path, reg_path, mats):

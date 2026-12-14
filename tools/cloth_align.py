@@ -23,7 +23,7 @@ import numpy as np
 from scipy.optimize import minimize
 
 sys.path.insert(0, __file__.rsplit("\\", 1)[0])
-import hcmesh as hm
+from mw.core import mesh as hm
 
 
 def to_game(V, s, t):

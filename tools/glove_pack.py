@@ -26,7 +26,7 @@ import numpy as np
 import UnityPy
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import hcmesh as hm
+from mw.core import mesh as hm
 
 
 def template_bones(bundle, mesh_name):

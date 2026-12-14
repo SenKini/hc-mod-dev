@@ -11,6 +11,6 @@
 | `seat_rings.py` | 把跑到宿主外的环件投影到宿主面 +1.0 mm（姿态空间投影 → 每顶点蒙皮矩阵求逆回静止空间） | 改写 `socks/trim_*.npz` |
 | `acceptance_images.py` | 出交付图：整腿游戏姿态、袜口正/侧特写、旧包与终稿并排 | `out/acceptance/r5_legs.png`、`r5_cuff.png`、`r5_ring.png` |
 
-依赖仓库内的 `tools/tex_render.py`、`tools/cloth_pose.py`、`tools/hcmesh.py`，以及一份游戏内真值（`on/845620.json`）与素体缓存 `body.npz`。
+依赖仓库内的 `tools/tex_render.py`、`tools/cloth_pose.py`、中间件的 `mw.core.mesh`，以及一份游戏内真值（`on/845620.json`）与素体缓存 `body.npz`。
 
 判据与口径见 [`docs/common/04-贴皮与残件补全通则.md`](../../docs/common/04-贴皮与残件补全通则.md)。

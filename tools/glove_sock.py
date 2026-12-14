@@ -33,9 +33,9 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 try:
-    from . import hcmesh as hm
+    from mw.core import mesh as hm
 except ImportError:
-    import hcmesh as hm
+    from mw.core import mesh as hm
 
 
 def smooth_scalar(a, E, n, lam=0.5, passes=3):

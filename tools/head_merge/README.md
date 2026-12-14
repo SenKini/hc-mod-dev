@@ -133,7 +133,7 @@
    & $py tools/head_merge/s30_verify.py
    ```
 5. 部署：把 `s29_write.py` 的输出覆盖到 `dist/Sparkle_Head/abdata/chara/MOD/hanabi/hanabi_head01.unity3d`，
-   然后按 `docs/preview/13-桥接API.md` 走游戏内桥接实拍验收（`out/bridge/run_round.py`）。
+   然后按 `docs/preview/13-桥接API.md` 走游戏内桥接实拍验收（`python -m mw live round`）。
 
 所有脚本一律 **只替换 `cf_O_face` 这一个 Mesh 对象**，其余 325 个对象由 UnityPy 的
 `original` packer 原字节复制；写回后必须跑对应的 `*_verify.py`。

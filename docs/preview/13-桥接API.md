@@ -12,7 +12,7 @@
 | 环境变量 | `set HCBRIDGE=1` 后再启动 |
 | 开关文件 | 在 `BepInEx\plugins\HeadBridge_out\` 下放一个 `enable.flag` |
 
-三条都不满足时，`Load()` 只写一行日志 `idle: not a bridge launch ... game untouched` 就返回：不挂 Harmony、不关轨道相机、不改渲染器可见性、不动相机、不读 `cmd.json`。正常启动的行为与没装这个插件一致。要恢复"接了桥"的状态，删掉 `enable.flag` 即可；`out/bridge/run_round.py` 在任何退出路径都会清掉它，所以手动启动不会被残留武装。
+三条都不满足时，`Load()` 只写一行日志 `idle: not a bridge launch ... game untouched` 就返回：不挂 Harmony、不关轨道相机、不改渲染器可见性、不动相机、不读 `cmd.json`。正常启动的行为与没装这个插件一致。要恢复"接了桥"的状态，删掉 `enable.flag` 即可；`python -m mw live round` 在任何退出路径都会清掉它，所以手动启动不会被残留武装。
 
 桥运行期做的改动全在**内存里**（渲染器 `enabled`、相机 TRS / `cullingMask` / `clearFlags`、blendShape 权重、姿势索引），落盘的只有 `HeadBridge_out\` 下的 PNG 与日志。插件不写游戏数据、不改 `abdata`、不改 BepInEx 配置。
 
@@ -27,7 +27,7 @@
   └ step99 空闲：cmd.json 的 mtime 变了就热重载，不需要重启游戏
 ```
 
-出图走 `ScreenshotHandlerBase.TakeScreenshot(w,h,cb)`，只取相机画面，不碰桌面。跑完由调用方杀掉进程并核对进程数为 0（`run_round.py` 走 `taskkill /F /IM HoneyCome.exe`，再数一遍剩余进程）。
+出图走 `ScreenshotHandlerBase.TakeScreenshot(w,h,cb)`，只取相机画面，不碰桌面。跑完由调用方杀掉进程并核对进程数为 0（`mw live round` 走 `taskkill /F /IM HoneyCome.exe`，再数一遍剩余进程）。
 
 ## 3. 命令接口 `cmd.json`
 
@@ -85,7 +85,7 @@ pos   = target + dist * (cos(pitch)sin(yaw), sin(pitch), cos(pitch)cos(yaw))
 | `exprSet` | `"通道=权重;通道=权重"` | 直接写 blendshape 权重（0–100，通道名按子串匹配），可与 `expr` 混用，`bs:` 前缀可省略 |
 | `exprDump` | 1 | 落一份通道表：`Pattern` 类型成员 + 每个面部网格的 blendshape 全名与当前权重 |
 | `exprMap` | 1 | 逐个调用 `ChangeEyesPtn/ChangeMouthPtn/ChangeEyebrowPtn(i)` 并读回权重，用来标定"图案索引→通道" |
-| `pose` | `tpose`\|`default`\|`list`\|整数 | `tpose` = 游戏姿势列表最后一项（索引 110）；`default` = 索引 0（进来时的站姿）；整数 = 直接给索引（见 §8） |
+| `pose` | `default`\|`tpose` | **只有这两档**：`tpose` = 游戏姿势列表最后一项（索引 110），`default` = 索引 0（进来时的站姿）。别的值在 `python -m mw live` 侧就被拒（见 §8） |
 | `poseDump` | 1 | 落姿势底账：`PoseList` 数量与前/中/末三条目（`Bundle :: Asset :: State`）、角色上的 Animator；`2` 加 animator/字段深挖，`3` 再枚举角色层级上所有名字带 pose 的成员 |
 
 ### 3.5 诊断
@@ -149,9 +149,24 @@ pos   = target + dist * (cos(pitch)sin(yaw), sin(pitch), cos(pitch)cos(yaw))
 - **不要走 FreeH 的 UI 开局**：`_btnStart.onClick` 处理器 `await` 地图选择面板（`MapSelectUI`）给出的 `ScrollData`，而 `_scrollData` 在没有人真的点选地图时恒为 null（`_isMapLoadEnd=False`），异步链永不续跑；`CharaInfoItem.Entry()` 能把卡选中（卡的 `FullPath` 形如 `D:/.../HoneyCome_Data/../UserData/chara/female/x.png`，**按文件名匹配**才靠得住），但按钮依然不动作。开局只用管理器直连；这条 UI 模拟路线（`startui`/`click` 两个 hprobe 子模式）已从插件删除，不要再接回。
 - **NSFW 过滤**：H 场景强制 `nsfw=1`，`ApplyVisibilityH` 对全场景 Renderer 按名单关生殖/乳首部件。
 
-## 3c. 游戏 MCP
+## 3c. 能力层：`python -m mw live`
 
-`artifacts/HCHeadBridge/hc_mcp.py` 把桥接封成 **stdio MCP 服务器**（JSON-RPC：`initialize`/`tools/list`/`tools/call`），13 个工具：`game_status`/`game_launch`/`game_kill`/`game_send`/`game_round`、`card_new`/`card_save`/`card_load`/`card_info`/`card_edit`、`scene_enter`/`freeh_start`/`screenshot`。每个工具写 cmd.json → 按 `result.json` 的 seq 等回执 → 返回 PNG 路径+回执；启动用日志基线判 ALL DONE（避免读到上一轮旧标记）。用法见 [14-游戏MCP](14-游戏MCP.md)。
+桥接的 Python 侧在 `mw/live/`：`endpoints.py`（路径 / 门控 / 回执 / 日志）、`process.py`（起停与残留核对）、`commands.py`（键表与取值校验）、`round.py`（一轮的编排）、`driver.py`（对上层暴露的能力对象）。没有中间协议层，直接用命令行驱动：
+
+| 子命令 | 作用 |
+| --- | --- |
+| `status` | 进程数 / 门控状态 / 最近一条回执 / 日志尾 |
+| `launch` | 武装门控 → 起游戏 → 等 maker 就绪 |
+| `kill` | `taskkill` 并核对进程数为 0，同时撤门控 |
+| `send` | 投一份 cmd.json 给已在跑的游戏，按 `seq` 等回执 |
+| `round` | 完整一轮：清旧图 → 起 → 出图 → 收 → 杀 |
+| `card` | `new` / `save` / `load` / `info` / `edit` 角色卡 |
+| `scene` / `freeh` / `shot` | 切场景 / 进自由H开局 / 按任意 cmd 键拍一张 |
+| `keys` | 从 `HeadBridgePlugin.cs` 的 `ParseObj` 派生全键表（键名以它为准，不手抄） |
+| `build` | 编译 `plugin/HeadBridgePlugin.cs` → `HC_HeadBridge.dll`（`--deploy` 同时覆盖游戏侧） |
+| `isolate` | 成人向插件移出 / 放回 `BepInEx` 加载路径 |
+
+`commands.py` 的 `check()` 在投命令前就挡掉非法取值——命令键写错、`pose` 写成两档之外、`dir`/`part` 拼错，都会在**启动游戏之前**报输入错误，不浪费时间空跑一轮。
 
 ## 4. 可见性：`head` 与 `body`
 
@@ -258,8 +273,8 @@ anim.Update(0f);
 | --- | --- |
 | `pose: "tpose"` | 索引 110，与角色编辑器里那个 T 字逐骨一致（手臂完全水平、手指自然） |
 | `pose: "default"` | 回到**进本轮时**的姿势（原样 `Play` 回去） |
-| `pose: <整数>` | 直接播该索引，实测 0 / 1（`Idle_f_00_00`）/ 110 各不相同 |
-| `pose: "list"` | 只把列表打进日志 |
+
+**只开放这两档**。`PoseList` 里 111 条姿势插件都播得动（`poseDump` 能把它们列出来），但验收只认“原姿势”与“T-pose”：其余姿势既不是游戏原版默认态也不是 blender 原模型，拿它比出来的差异分不清是件错还是姿势错。`python -m mw live` 在投命令前就把别的值挡掉。
 
 `pose` 生效后会**保持**（游戏自己不会回弹），下一条命令不写 `pose` 就沿用。
 
@@ -275,22 +290,23 @@ anim.Update(0f);
 
 ```powershell
 $py = '<python>'            # 见 common/01
+$work = '<work>'            # 过程根，默认 <仓库根>/work
 
 # 一轮抓图：清旧图 -> 启动(-hcbridge) -> 进 maker -> 投 cmd.json -> 等出齐 -> 收图 -> 杀进程
-& $py out/bridge/run_round.py --cmd-name cmd_<轮次>.json --dest-name round<N>
+& $py -m mw live round --cmd-json <work>\bridge\cmd_<轮次>.json --dest <work>\bridge\round<N>
 
 # 宿主是沙盒/无交互会话时：改用 shell 启动，命令文件先落位、用 enable.flag 武装（脚本现默认即此路，--no-via-shell 才直接 spawn）
-& $py out/bridge/run_round.py --cmd-name cmd_<轮次>.json --dest-name round<N> --via-shell
+& $py -m mw live round --cmd-json <work>\bridge\cmd_<轮次>.json --dest <work>\bridge\round<N> --via-shell
 
 # 已在游戏里（带 -hcbridge 启动）：只投命令
-& $py artifacts/HCHeadBridge/headbridge-client.py --cmd-json out/bridge/cmd_<轮次>.json
+& $py -m mw live send --cmd-json $work\bridge\cmd_<轮次>.json
 ```
 
-命令文件放在 `out/bridge/` 下（`--cmd-name` 给文件名），出图收进 `out/bridge/round<N>/`。
+命令文件放哪都行，`--cmd-json` 接路径（`-` 读 stdin）；`--dest` 缺省时收到 `<work>\bridge\<命令文件名>/`。全部子命令见 §3c。
 
 **为什么要 `--via-shell`**：从被注入的环境里起的子进程会带上宿主的 `tsbx.dll`，游戏一加载就 `0xc0000005` 崩在它里面（事件查看器里能看到"错误模块 tsbx.dll"）。`explorer.exe` 走用户 shell，子进程不继承这层注入；代价是 shell 没法传命令行参数，所以改用 `enable.flag` 武装，插件读过即删。脚本在**任何退出路径**都会清掉这个 flag 并核对残留进程数。
 
-`headbridge-client.py` 是轻量客户端（投命令 + 轮询出图 + tail 日志），命令样例见 `artifacts/HCHeadBridge/cmd.sample.json`。
+`python -m mw live send` 是轻量客户端（投命令 + 轮询出图 + tail 日志），命令样例见 `mw/live/plugin/cmd.sample.json`。
 
 ## 10. 限制与口径
 
@@ -298,18 +314,18 @@ $py = '<python>'            # 见 common/01
 | --- | --- |
 | 角色态 | 默认角色 `chaF_00`，不读角色卡；要测别的卡得另接一条加载路径 |
 | 光照 | 不考虑（面部验收明确把光照排除在外），出图受场景灯影响，跨轮次比色需同场景。**桥目前没有任何关阴影 / 关直射光的开关与档位**，凡"疑似光照或自阴影"的伪影在现有工具下无法判定；要补就给命令加一个开关（流程见 §12.3），改完重编 DLL |
-| 姿势 | `tpose` 与编辑器里的 T 字一致，`default` 回到进本轮时的站姿，整数索引也能播；原控制器会被钉在隐藏对象上直至进程退出 |
+| 姿势 | 只有 `tpose` / `default` 两档（手臂水平那个 T 字与进本轮时的原站姿）；原控制器会被钉在隐藏对象上直至进程退出 |
 | 表情 | 通道名按子串匹配，写错名字只记 `expr: no channel`；预设表覆盖常用的笑/闭眼/怒/悲/心/真面目/嘟嘴/吻，其余用 `exprSet` 直写 |
 | NSFW | 渲染级过滤，只挡渲染器；贴图级的裸露（素体本身）不处理，靠 `subject=head` 或 `hide` 收窄 |
 | 分辨率 | `size` 会传给 `TakeScreenshot`，但出图实测恒为 1280×720（渲染目标上限），不要指望靠它出 4K |
-| 进程 | 每轮开始前必须没有残留的 `HoneyCome` 进程；`run_round.py` 结束时杀进程并核对为 0，同时清 `enable.flag` |
+| 进程 | 每轮开始前必须没有残留的 `HoneyCome` 进程；`mw live round` 结束时杀进程并核对为 0，同时清 `enable.flag` |
 
 ## 11. 故障排查
 
 | 现象 | 先查 |
 | --- | --- |
 | 出图还是老样子，`cmd.json` 改了没用 | `bridge.log` 里有没有 `cmd reload N shots`；没有就是 mtime 没变或文件写坏（JSON 里对象不能嵌套） |
-| 改了插件源码但行为一点没变 | 只重编没覆盖或只覆盖了一边：`artifacts/HCHeadBridge/HC_HeadBridge.dll` 与 `<HC>/BepInEx/plugins/HC_HeadBridge.dll` 都要换；日志首行的 `Load ok vNN` 能看出跑的是哪个构建（见 §12） |
+| 改了插件源码但行为一点没变 | 只重编没部署：`python -m mw live build --deploy` 会把 DLL 同时写到 `<work>/bridge/` 与 `<HC>/BepInEx/plugins/`；只写了前者的话游戏跑的还是旧 DLL，日志首行的 `Load ok vNN` 能看出跑的是哪个构建（见 §12） |
 | 插件完全没动作 | 启动参数里有没有 `-hcbridge`；日志首行应是 `Load ok vNN active=True`（NN 为插件源码里写死的当前版本号），否则是 `idle: not a bridge launch` |
 | 新加的命令字段完全无效（日志版本号也不变） | `BepInEx/plugins/` 里是不是有同一插件的第二份 DLL（如 `*.backup.dll`）：BepInEx 会加载旧那份，且不报错。备份要移出 plugins |
 | 游戏一启动就退出，BepInEx 一行日志都没有 | 启动方式：直接 spawn 的子进程带 `tsbx.dll` 注入会崩；改用 `--via-shell`（explorer） |
@@ -329,7 +345,7 @@ $py = '<python>'            # 见 common/01
 
 ### 12.1 编译配方（可复现）
 
-`artifacts/HCHeadBridge/build.py` 就是完整配方，核心是**绕开 msbuild / NuGet / 工程文件**，直接调 Roslyn：
+`python -m mw live build` 就是完整配方，核心是**绕开 msbuild / NuGet / 工程文件**，直接调 Roslyn：
 
 ```
 csc.exe /nologo /noconfig /nostdlib+ /unsafe /target:library /deterministic+ /out:HC_HeadBridge.dll /r:<每个引用> HeadBridgePlugin.cs
@@ -341,7 +357,7 @@ csc.exe /nologo /noconfig /nostdlib+ /unsafe /target:library /deterministic+ /ou
   2. **interop 全套**（`<HC>/BepInEx/interop/`：`Il2Cppmscorlib.dll`、`Il2CppSystem*.dll`、`UnityEngine*.dll`、`Assembly-CSharp.dll`、`IL.dll` 等）；
   3. **BepInEx / Harmony**（`<HC>/BepInEx/core/`：`0Harmony.dll`、`BepInEx.Core.dll`、`BepInEx.Unity.IL2CPP.dll`、`BepInEx.Unity.Common.dll`、`Il2CppInterop.Runtime.dll`、`Il2CppInterop.HarmonySupport.dll`）。
 - 换机器 / 换游戏版本时，缺引用会表现为一大片 `CS0006`，所以 `build.py` 先把每个路径的存在性检查一遍并打印 `MISSING <路径>`。
-- 产物要同时覆盖两处：`artifacts/HCHeadBridge/HC_HeadBridge.dll`（仓库侧）与 `<HC>/BepInEx/plugins/HC_HeadBridge.dll`（游戏侧）。只覆盖前者，游戏跑的还是旧 DLL。
+- 产物要同时覆盖两处：`<work>/bridge/HC_HeadBridge.dll`（仓库侧）与 `<HC>/BepInEx/plugins/HC_HeadBridge.dll`（游戏侧）。`python -m mw live build --deploy` 一次做完两步；只跑不带 `--deploy` 的，游戏跑的还是旧 DLL。
 
 ### 12.2 运行态注入约束
 
@@ -356,11 +372,10 @@ csc.exe /nologo /noconfig /nostdlib+ /unsafe /target:library /deterministic+ /ou
 
 1. 命令解析处加键（`ParseObj` 的 switch 加一个 `case`，`Cmd` 加字段）；
 2. 消费点用它（例如 `Shoot()` 里拍摄前改 `QualitySettings` / 灯光，拍完恢复）；
-3. `python artifacts/HCHeadBridge/build.py` 重编；
-4. 覆盖 `artifacts/HCHeadBridge/HC_HeadBridge.dll` 与 `<HC>/BepInEx/plugins/HC_HeadBridge.dll`；
-5. 用同一份 cmd 加新键重拍，做前后对照（例：`shadow: 0` 拍光照对照，动机见 [26-头部-面部与头](../parts/26-头部-面部与头.md) §4.4）。
+3. `python -m mw live build --deploy` 重编并覆盖两边；
+4. 用同一份 cmd 加新键重拍，做前后对照（例：`shadow: 0` 拍光照对照，动机见 [26-头部-面部与头](../parts/26-头部-面部与头.md) §4.4）。
 
-漏了第 4 步就看不到任何变化；`bridge.log` 首行的 `Load ok vNN` 可以确认跑的是哪个构建。
+漏了第 3 步的 `--deploy` 就看不到任何变化；`bridge.log` 首行的 `Load ok vNN` 可以确认跑的是哪个构建。
 
 ## 13 表情/头发线的取景与验色命令
 

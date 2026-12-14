@@ -7,7 +7,7 @@ import UnityPy
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 sys.path.insert(0, os.path.join(ROOT, "tools", "ab"))
-import geom_dump as GD
+from mw.core import geom as GD
 import hc_list
 import hc_package as HP
 import hc_write_mesh as WM

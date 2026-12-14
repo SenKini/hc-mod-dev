@@ -33,7 +33,7 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage as ndi
 
-import hcmesh as hm
+from mw.core import mesh as hm
 
 AW, AH = 2048, 1024
 FOOT_YCUT = 0.055

@@ -29,7 +29,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, sys.path[0] or "tools")
-from hcmesh import SurfaceQuery  # noqa: E402
+from mw.core.mesh import SurfaceQuery  # noqa: E402
 
 AXIS_MIRROR = np.array([[-1, 0, 0], [0, 0, 1], [0, -1, 0]], float)
 AXIS_PLAIN = np.array([[1, 0, 0], [0, 0, 1], [0, -1, 0]], float)

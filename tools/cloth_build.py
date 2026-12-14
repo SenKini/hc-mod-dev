@@ -51,7 +51,7 @@ def inset_fit(fit, eps):
     """Same garment, pushed `eps` along -normal: a hidden backup for a spare renderer."""
     sys.path.insert(0, HERE)
     import numpy as np
-    import hcmesh as hm
+    from mw.core import mesh as hm
 
     V = np.array(fit["positions"], dtype=float)
     T = np.array(fit["triangles"], dtype=np.int64)

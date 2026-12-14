@@ -46,7 +46,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "face"))
 
-import hcmesh as hm                                    # noqa: E402
+from mw.core import mesh as hm                                    # noqa: E402
 from face.meshio import FaceMesh, CH_NRM, CH_POS       # noqa: E402
 
 HEAD_OFF = np.array([0.0, 1.46595, -0.04586])          # cf_j_head, character space
