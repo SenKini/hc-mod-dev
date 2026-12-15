@@ -79,6 +79,193 @@ def seam_pairs(V, T, maxd=0.0005):
     return pairs[d <= maxd]
 
 
+def poke_through(Vp, T, bVp, bT):
+    """四视角像素级 poke：只取前向面，body 赢在 cloth 前 0.5–12 mm 的像素计为露皮。
+
+    抽自 main()，逐行等价；orig_fidelity.py 的 M10 直接 import 本函数，不重写。
+    """
+    poke_px = 0
+    shaded_px = 0
+    poke_gaps = []
+    for yaw, pitch in ((0, 6), (180, 6), (90, 6), (270, 6)):
+        view, eye = hm.orbit_view(yaw, pitch, np.array([0, 1.0, 0]), 2.6)
+        W, H = 260, 400
+        # front faces only: a back-facing cloth pixel is the article's own far side or
+        # inner shell seen past the body, which is normal occlusion, not a poke-through.
+        bimg = hm.rasterize(bVp, bT[front_faces(bVp, bT, view, eye)], view, eye, 30.0, W, H, depth_only=True)
+        cimg = hm.rasterize(Vp, T[front_faces(Vp, T, view, eye)], view, eye, 30.0, W, H, depth_only=True)
+        both = cimg["mask"] & bimg["mask"]
+        gap = cimg["depth"] - bimg["depth"]
+        hit = both & (gap > 0.0005) & (gap < 0.012)
+        poke_px += int(hit.sum())
+        if hit.any():
+            poke_gaps.append(gap[hit])
+        shaded_px += int(cimg["mask"].sum())
+    gaps = np.concatenate(poke_gaps) if poke_gaps else np.zeros(0)
+    return {"pixels": poke_px, "shaded_px": shaded_px,
+            "fraction": float(poke_px) / max(1, shaded_px),
+            "depth_p95_mm": float(np.percentile(gaps, 95)) * 1000 if gaps.size else 0.0,
+            "depth_max_mm": float(gaps.max()) * 1000 if gaps.size else 0.0}
+
+
+def float_mask(sd, lab, hug_mat, auto_float=False, clr=None, excess_tol=0.008, loose=0.025):
+    """float 掩码与读数（抽自 measure_pose，逐行等价；orig_fidelity 的 A4 豁免判定也用它）。
+
+    float: only where the garment is meant to hug the body.  A vertex that sits
+    further than --loose from the body belongs to a loose or hanging part, where the
+    gap is the design, not a defect.  With --auto-float the "meant to hug" judgement
+    comes from the part itself: its own median gap is the baseline, and a vertex that
+    rides --excess-tol above that while still inside --loose is a float (no material
+    names needed, which is what makes this runnable on somebody else's mod).
+    """
+    excess = np.zeros(len(sd))
+    if auto_float:
+        for c in np.unique(lab):
+            m = lab == c
+            if int(m.sum()) >= 3:
+                excess[m] = sd[m] - np.median(sd[m])
+        hug = sd < loose
+        fl_mask = hug & (excess > excess_tol)
+        fl = np.where(fl_mask, excess, 0.0)
+    else:
+        hug = (sd < loose) & hug_mat
+        fl = np.where(hug, np.clip(sd - clr, 0, None), 0.0)
+        fl_mask = fl > TH_FLOAT
+    return dict(fl_mask=fl_mask, fl=fl, hug=hug, excess=excess)
+
+
+def measure_pose(V0, T, Vp, bsqp, bVp, bT, edges, rest_len, rest_area, pairs, lab,
+                 clr, hug_mat, auto_float=False, excess_tol=0.008, loose=0.025):
+    """一个姿势下的全部读数（sink / float / poke / strain / split）+ flags。
+
+    抽自 main()，逐行等价；返回 (entry, aux)，aux 仅带渲染用的 pen（不进 report）。
+    """
+    sd, cpg, ng, tig = bsqp.signed_parity(Vp)
+    pen = np.clip(-sd, 0, None)
+    area, patch, ntri = patch_areas(Vp, T, pen > 0)
+    _fm = float_mask(sd, lab, hug_mat, auto_float=auto_float, clr=clr,
+                     excess_tol=excess_tol, loose=loose)
+    excess, hug, fl_mask, fl = _fm["excess"], _fm["hug"], _fm["fl_mask"], _fm["fl"]
+    farea, fpatch, _ = patch_areas(Vp, T, fl_mask)
+    loose_mask = (~hug)
+    larea, lpatch, _ = patch_areas(Vp, T, loose_mask)
+
+    poke = poke_through(Vp, T, bVp, bT)
+
+    # distortion
+    pl = np.linalg.norm(Vp[edges[:, 0]] - Vp[edges[:, 1]], axis=1)
+    okz = rest_len > 1e-3
+    strain = np.abs(np.log(np.maximum(pl[okz], 1e-9) / rest_len[okz]))
+    ar = hm.triangle_areas(Vp, T) / np.maximum(rest_area, 1e-12)
+
+    # split: seam pairs separating in this pose
+    split_n = 0
+    split_max = 0.0
+    if len(pairs):
+        d0 = np.linalg.norm(V0[pairs[:, 0]] - V0[pairs[:, 1]], axis=1)
+        d1 = np.linalg.norm(Vp[pairs[:, 0]] - Vp[pairs[:, 1]], axis=1)
+        grow = d1 - d0
+        split_n = int((grow > TH_SPLIT_GAP).sum())
+        split_max = float(grow.max())
+
+    entry = {
+        "sink": {"verts": int((pen > 0).sum()), "ratio": float((pen > 0).mean()),
+                 "p95_mm": float(np.percentile(pen, 95) * 1000),
+                 "max_mm": float(pen.max() * 1000), "area_cm2": area * 1e4,
+                 "patch_cm2": patch * 1e4},
+        "float": {"verts": int(fl_mask.sum()), "p95_mm": float(np.percentile(fl, 95) * 1000),
+                  "max_mm": float(fl.max() * 1000), "area_cm2": farea * 1e4,
+                  "patch_cm2": fpatch * 1e4,
+                  "loose_cm2": larea * 1e4,
+                  "excess_max_mm": float(excess.max() * 1000),
+                  "auto": bool(auto_float)},
+        "poke_through": poke,
+        "distortion": {"strain_p99": float(np.percentile(strain, 99)), "strain_max": float(strain.max()),
+                       "area_ratio_p99": float(np.percentile(ar, 99)),
+                       "area_out_of_band": int(((ar < 0.6) | (ar > 1.7)).sum())},
+        "split": {"seam_pairs": int(len(pairs)), "separated": split_n,
+                  "max_gap_mm": split_max * 1000},
+    }
+    flags = []
+    if entry["sink"]["ratio"] > TH_PEN_RATIO or entry["sink"]["p95_mm"] > TH_PEN_P95 * 1000:
+        flags.append("SINK")
+    if entry["sink"]["patch_cm2"] > TH_PEN_AREA * 1e4:
+        flags.append("SINK_PATCH")
+    if (bool(np.any(hug_mat)) or auto_float) and entry["float"]["patch_cm2"] > TH_PEN_AREA * 1e4:
+        flags.append("FLOAT")
+    if entry["poke_through"]["fraction"] > 0.002:
+        flags.append("POKE")
+    if entry["distortion"]["strain_p99"] > TH_STRAIN_P99:
+        flags.append("DEFORM")
+    if entry["split"]["separated"] > 0:
+        flags.append("SPLIT")
+    entry["flags"] = flags
+    return entry, {"pen": pen}
+
+
+def chord_metrics(V, T, bsq, n=10):
+    """面级弦切：每三角取 N=10 个重心采样点，测它们相对素体的有符号距离。
+
+    common/04 §3：只看顶点会漏掉“三个顶点都在体外、面心已穿体”的弦切。
+    返回 min_sd_mm / p95 / 采样落入体内比例 / 重心在体内的三角数。
+    """
+    if len(T) == 0:
+        return {"samples": 0, "min_sd_mm": 0.0, "p95_mm": 0.0, "inside_ratio": 0.0,
+                "tris_centroid_inside": 0, "tri_inside_ratio": 0.0}
+    # 重心坐标：1/3 中心 + 3 条中线中点 + 3 个顶点内缩 + 均匀网格
+    bary = np.array([[1 / 3, 1 / 3, 1 / 3],
+                     [0.5, 0.5, 0.0], [0.0, 0.5, 0.5], [0.5, 0.0, 0.5],
+                     [0.6, 0.2, 0.2], [0.2, 0.6, 0.2], [0.2, 0.2, 0.6],
+                     [0.45, 0.45, 0.10], [0.10, 0.45, 0.45], [0.45, 0.10, 0.45]], float)
+    if n != len(bary):
+        bary = bary[:n] if n < len(bary) else np.vstack([bary] * (1 + n // len(bary)))[:n]
+    A, B, C = V[T[:, 0]], V[T[:, 1]], V[T[:, 2]]
+    pts = (bary[None, :, 0:1] * A[:, None] + bary[None, :, 1:2] * B[:, None]
+           + bary[None, :, 2:3] * C[:, None])            # (ntri, n, 3)
+    flat = pts.reshape(-1, 3)
+    sd, *_ = bsq.signed_parity(flat)
+    sd = sd.reshape(len(T), -1)
+    cen = sd[:, 0]
+    return {"samples": int(flat.shape[0]),
+            "min_sd_mm": float(sd.min() * 1000),
+            "p95_mm": float(np.percentile(sd, 5) * 1000),
+            "inside_ratio": float((sd < 0).mean()),
+            "tris_centroid_inside": int((cen < 0).sum()),
+            "tri_inside_ratio": float((cen < 0).mean())}
+
+
+def short_edge_metrics(V0, Vp, T, edges, rest_len, weight_l1, thresh=0.002):
+    """短边单列（common/06 §20.5）：rest < thresh 的边两端权重 L1 差 + 逐姿势应变。
+
+    短边在回归时被平滑算子当成一级邻域，权重一跳就是大比例，所以单列看。
+    """
+    sel = rest_len < thresh
+    if not sel.any():
+        return {"n": 0, "thresh_mm": thresh * 1000, "strain_p95": 0.0, "strain_max": 0.0,
+                "weight_l1_p50": 0.0, "weight_l1_max": 0.0, "high_weight": 0}
+    e = edges[sel]
+    pl = np.linalg.norm(Vp[e[:, 0]] - Vp[e[:, 1]], axis=1)
+    strain = np.abs(np.log(np.maximum(pl, 1e-9) / np.maximum(rest_len[sel], 1e-9)))
+    l1 = np.abs(weight_l1[e[:, 0]] - weight_l1[e[:, 1]]) if weight_l1 is not None else np.zeros(len(e))
+    return {"n": int(len(e)), "thresh_mm": thresh * 1000,
+            "rest_p50_mm": float(np.median(rest_len[sel]) * 1000),
+            "strain_p95": float(np.percentile(strain, 95)), "strain_max": float(strain.max()),
+            "weight_l1_p50": float(np.median(l1)), "weight_l1_max": float(l1.max()),
+            "high_weight": int((l1 > TH_SPLIT_W).sum())}
+
+
+def weight_l1_vector(weights4, bones):
+    """逐顶点权重向量（按 bones 名排序展开），用来算短边两端的 L1 差。"""
+    name_ix = {b: i for i, b in enumerate(bones)}
+    W = np.zeros((len(weights4), len(bones)))
+    for i, ws in enumerate(weights4):
+        for w, nm in ws:
+            j = name_ix.get(nm)
+            if j is not None:
+                W[i, j] = float(w)
+    return W
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--fit", required=True)
@@ -150,108 +337,11 @@ def main():
         bVp = sk.skin_indexed(b["V"], b["W"], b["I"], skd["bones"])
         bsqp = hm.SurfaceQuery(bVp, b["T"])
 
-        sd, cpg, ng, tig = bsqp.signed_parity(Vp)
-        pen = np.clip(-sd, 0, None)
-        area, patch, ntri = patch_areas(Vp, T, pen > 0)
-        # float: only where the garment is meant to hug the body.  A vertex that sits
-        # further than --loose from the body belongs to a loose or hanging part, where the
-        # gap is the design, not a defect.  With --auto-float the "meant to hug" judgement
-        # comes from the part itself: its own median gap is the baseline, and a vertex that
-        # rides --excess-tol above that while still inside --loose is a float (no material
-        # names needed, which is what makes this runnable on somebody else's mod).
-        excess = np.zeros(len(V0))
-        if a.auto_float:
-            for c in np.unique(lab):
-                m = lab == c
-                if int(m.sum()) >= 3:
-                    excess[m] = sd[m] - np.median(sd[m])
-            hug = sd < a.loose
-            fl_mask = hug & (excess > a.excess_tol)
-            fl = np.where(fl_mask, excess, 0.0)
-        else:
-            hug = (sd < a.loose) & hug_mat
-            fl = np.where(hug, np.clip(sd - clr, 0, None), 0.0)
-            fl_mask = fl > TH_FLOAT
-        farea, fpatch, _ = patch_areas(Vp, T, fl_mask)
-        loose_mask = (~hug)
-        larea, lpatch, _ = patch_areas(Vp, T, loose_mask)
-
-        # poke-through: what the player sees.  Render body and garment from the same
-        # camera; a pixel is a poke-through when the body wins but the cloth is right
-        # behind it (|depth| close), i.e. the skin is just in front of the garment there.
-        poke_px = 0
-        shaded_px = 0
-        poke_gaps = []
-        for yaw, pitch in ((0, 6), (180, 6), (90, 6), (270, 6)):
-            view, eye = hm.orbit_view(yaw, pitch, np.array([0, 1.0, 0]), 2.6)
-            W, H = 260, 400
-            # front faces only: a back-facing cloth pixel is the article's own far side or
-            # inner shell seen past the body, which is normal occlusion, not a poke-through.
-            bimg = hm.rasterize(bVp, b["T"][front_faces(bVp, b["T"], view, eye)], view, eye, 30.0, W, H, depth_only=True)
-            cimg = hm.rasterize(Vp, T[front_faces(Vp, T, view, eye)], view, eye, 30.0, W, H, depth_only=True)
-            both = cimg["mask"] & bimg["mask"]
-            gap = cimg["depth"] - bimg["depth"]
-            hit = both & (gap > 0.0005) & (gap < 0.012)
-            poke_px += int(hit.sum())
-            if hit.any():
-                poke_gaps.append(gap[hit])
-            shaded_px += int(cimg["mask"].sum())
-        poke_gap_max = float(np.concatenate(poke_gaps).max()) if poke_gaps else 0.0
-        poke_gap_p95 = float(np.percentile(np.concatenate(poke_gaps), 95)) if poke_gaps else 0.0
-        parea = 0.0
-        ppatch = 0.0
-
-        # distortion
-        pl = np.linalg.norm(Vp[edges[:, 0]] - Vp[edges[:, 1]], axis=1)
-        okz = rest_len > 1e-3
-        strain = np.abs(np.log(np.maximum(pl[okz], 1e-9) / rest_len[okz]))
-        ar = hm.triangle_areas(Vp, T) / np.maximum(rest_area, 1e-12)
-
-        # split: seam pairs separating in this pose
-        split_n = 0
-        split_max = 0.0
-        if len(pairs):
-            d0 = np.linalg.norm(V0[pairs[:, 0]] - V0[pairs[:, 1]], axis=1)
-            d1 = np.linalg.norm(Vp[pairs[:, 0]] - Vp[pairs[:, 1]], axis=1)
-            grow = d1 - d0
-            split_n = int((grow > TH_SPLIT_GAP).sum())
-            split_max = float(grow.max())
-
-        entry = {
-            "sink": {"verts": int((pen > 0).sum()), "ratio": float((pen > 0).mean()),
-                     "p95_mm": float(np.percentile(pen, 95) * 1000),
-                     "max_mm": float(pen.max() * 1000), "area_cm2": area * 1e4,
-                     "patch_cm2": patch * 1e4},
-            "float": {"verts": int(fl_mask.sum()), "p95_mm": float(np.percentile(fl, 95) * 1000),
-                      "max_mm": float(fl.max() * 1000), "area_cm2": farea * 1e4,
-                      "patch_cm2": fpatch * 1e4,
-                      "loose_cm2": larea * 1e4,
-                      "excess_max_mm": float(excess.max() * 1000),
-                      "auto": bool(a.auto_float)},
-            "poke_through": {"pixels": poke_px, "shaded_px": shaded_px,
-                             "fraction": float(poke_px) / max(1, shaded_px),
-                             "depth_p95_mm": poke_gap_p95 * 1000,
-                             "depth_max_mm": poke_gap_max * 1000},
-            "distortion": {"strain_p99": float(np.percentile(strain, 99)), "strain_max": float(strain.max()),
-                           "area_ratio_p99": float(np.percentile(ar, 99)),
-                           "area_out_of_band": int(((ar < 0.6) | (ar > 1.7)).sum())},
-            "split": {"seam_pairs": int(len(pairs)), "separated": split_n,
-                      "max_gap_mm": split_max * 1000},
-        }
-        flags = []
-        if entry["sink"]["ratio"] > TH_PEN_RATIO or entry["sink"]["p95_mm"] > TH_PEN_P95 * 1000:
-            flags.append("SINK")
-        if entry["sink"]["patch_cm2"] > TH_PEN_AREA * 1e4:
-            flags.append("SINK_PATCH")
-        if (a.hug or a.auto_float) and entry["float"]["patch_cm2"] > TH_PEN_AREA * 1e4:
-            flags.append("FLOAT")
-        if entry["poke_through"]["fraction"] > 0.002:
-            flags.append("POKE")
-        if entry["distortion"]["strain_p99"] > TH_STRAIN_P99:
-            flags.append("DEFORM")
-        if entry["split"]["separated"] > 0:
-            flags.append("SPLIT")
-        entry["flags"] = flags
+        entry, aux = measure_pose(V0, T, Vp, bsqp, bVp, b["T"], edges, rest_len, rest_area,
+                                 pairs, lab, clr, hug_mat, auto_float=a.auto_float,
+                                 excess_tol=a.excess_tol, loose=a.loose)
+        pen = aux["pen"]
+        flags = entry["flags"]
         report["poses"][pose] = entry
         print("CHECK %-10s sink %4d(%.1f%%) p95 %5.2fmm patch %5.2fcm2 | float %5.2fcm2 (loose %6.1fcm2) | poke %5.2f%% | strain p99 %.3f | split %d %s"
               % (pose, entry["sink"]["verts"], entry["sink"]["ratio"] * 100, entry["sink"]["p95_mm"],

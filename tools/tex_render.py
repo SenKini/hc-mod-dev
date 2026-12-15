@@ -11,6 +11,7 @@ texture transfer is continuous.
         --views legs,ankleL --out work/socks/render --tag tex
 """
 import argparse
+import json
 import os
 import sys
 
@@ -111,6 +112,8 @@ def main():
     ap.add_argument("--size", type=int, default=760)
     ap.add_argument("--sock-color", default="150,60,70")
     ap.add_argument("--no-body", action="store_true")
+    ap.add_argument("--cameras", default=None,
+                    help="额外相机表 json：{view名: [eye[3], target[3], fov]}，与内置 VIEWS 合并（同名覆盖）")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     atlas = None
@@ -145,6 +148,12 @@ def main():
         "back": ((0.0, 0.62, -1.05), (0.0, 0.35, 0.0), 30.0),
         "icon": ((0.02, 0.34, 0.75), (0.0, 0.13, 0.0), 26.0),
     }
+    if a.cameras:
+        with open(a.cameras, encoding="utf-8") as f:
+            extra = json.load(f)
+        for k2, v2 in extra.items():
+            VIEWS[k2] = (tuple(v2[0]), tuple(v2[1]), float(v2[2]))
+
     pieces = []
     if not a.no_body:
         b = hm.load_npz(a.body)
