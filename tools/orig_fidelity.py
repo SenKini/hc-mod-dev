@@ -1982,6 +1982,22 @@ def build_gate(rep):
             status=(None if _nbe is None else ("PASS" if int(_nbe) == 0 else "HARD")),
             note="新增边界边数（源开边界 %s 条 / 设计开口 %s 条已减）；>0 即 HARD"
                  % (rep["M4"].get("src_boundary_edges"), rep["M4"].get("source_design_edges")))
+        # B（语义澄清）：只增 INFO 级读数，new_boundary_mm / new_boundary_edges
+        # 的数值、阈值与判级表达式一律不动；INFO 在 total 汇总里计 -1（不影响 gate.total）。
+        add("new_boundary_prod_only_edges", rep["M4"].get("new_boundary_prod_only_edges"),
+            None, unit="edge", status="INFO",
+            note="真·产物独有开口：两端都已配对、但映射回源的边不是源自由边（边级判据）；"
+                 "只记录不定罪")
+        add("new_boundary_prod_only_mm", rep["M4"].get("new_boundary_prod_only_mm"),
+            None, unit="mm", status="INFO",
+            note="上述产物独有开口的边总长；只记录不定罪")
+        add("new_boundary_unpaired_edges", rep["M4"].get("new_boundary_unpaired_edges"),
+            None, unit="edge", status="INFO",
+            note="配对失败造成的假新增边界：至少一端 pp2s == -1（不是真开口，是**对应关系**问题）；"
+                 "只记录不定罪")
+        add("new_boundary_unpaired_mm", rep["M4"].get("new_boundary_unpaired_mm"),
+            None, unit="mm", status="INFO",
+            note="上述配对失败边的边总长；只记录不定罪")
         st = rep["M4"].get("seam_tear")
         if st:
             add("seam_tear_mm", st["tear_total_mm"], TH["seam_tear_mm"],
@@ -2855,6 +2871,9 @@ def run_core(src, prod, a, out_dir, do_visual=True):
     P_be = cod.boundary_edges(P_tri)
     is_design = _mb["is_design"]
     new_be = _mb["new_be"]
+    # B：新增边界拆分（unpaired = 配对失败；prod_only = 真·产物独有开口）
+    _unp = _mb["is_unpaired"]
+    _po = _mb["is_prod_only"]
     src_bv = set(int(v) for v in S_be.reshape(-1))
     chains = fg.edge_chains(new_be)
     crack = []
@@ -2894,6 +2913,13 @@ def run_core(src, prod, a, out_dir, do_visual=True):
         new_boundary_edges=int(len(new_be)),
         new_boundary_length_mm=round(float(cod.edge_len(P_pos, new_be).sum() * 1000)
                                      if len(new_be) else 0.0, 3),
+        # B：语义拆分（INFO 级读数，不改 new_boundary_* 的数值与判级）
+        new_boundary_prod_only_edges=int(_po.sum()),
+        new_boundary_prod_only_mm=round(float(cod.edge_len(P_pos, P_be[_po]).sum() * 1000)
+                                        if _po.any() else 0.0, 3),
+        new_boundary_unpaired_edges=int(_unp.sum()),
+        new_boundary_unpaired_mm=round(float(cod.edge_len(P_pos, P_be[_unp]).sum() * 1000)
+                                       if _unp.any() else 0.0, 3),
         cracks=crack,
         split=dict(collocated_pairs=int(n_split), src_same_point=int(n_same_src),
                    has_added_vertex=int(split_added)),
@@ -3303,6 +3329,10 @@ def write_report(rep, gate, out):
              % (rep["src"]["verts"], rep["src"]["tris"], rep["prod"]["verts"], rep["prod"]["tris"]))
     L.append("- 相机视角：%s；solo_* = 不渲素体的源/产物对照（形状基准），asm_* = 装配态\n"
              % rep["inputs"]["views"])
+    _quv = (rep.get("inputs") or {}).get("prod_uv_quant", "none") or "none"
+    L.append("- 产物 UV 精度口径：**%s**%s"
+             % (_quv, "（float16 往返：与部署包回读同口径）" if _quv == "half"
+                else "（原样，未做量化；与历史读数同口径）"))
     _bp = rep.get("base") or {}
     if _bp:
         _fs = _bp.get("fit") or {}
@@ -4033,18 +4063,36 @@ def m4_boundary(S_tri, P_pos, P_tri, pp2s):
 
     设计开口判据偏宽（产物在两源边界顶点间新拉一条长边也会被放掉），所以注入挖洞时
     必须挑「三顶点都不在源开边界上」的三角，否则会少报（C4 扫边界量时实测少报 15–38 %）。
+
+    B（语义澄清，只增不改）：
+      is_design   两端都配上且都在源自由边顶点集（设计开口，判据与旧版逐字一致）
+      is_unpaired 至少一端 pp2s == -1（**配对失败**造出的假新增边界）
+      is_prod_only 两端都配上，但映射回源的边 (su, sv) 本身**不是**源自由边
+                   （边级判据）——这才是「产物独有开口」
+    is_unpaired / is_prod_only 互斥且与 is_design 互斥；new_be 仍 = ~is_design（数值不变）。
     """
     S_be = cod.boundary_edges(S_tri)
     P_be = cod.boundary_edges(P_tri)
     src_bv = set(int(v) for v in S_be.reshape(-1))
+    src_free_edge_set = set(tuple(int(x) for x in e) for e in
+                            np.sort(np.asarray(S_be, np.int64), 1).tolist())
     is_design = np.zeros(len(P_be), bool)
+    is_unpaired = np.zeros(len(P_be), bool)
+    is_prod_only = np.zeros(len(P_be), bool)
     for k in range(len(P_be)):
         u, v = int(P_be[k, 0]), int(P_be[k, 1])
         su, sv = pp2s[u], pp2s[v]
-        if su >= 0 and sv >= 0 and su in src_bv and sv in src_bv:
+        if su < 0 or sv < 0:
+            is_unpaired[k] = True
+            continue
+        su, sv = int(su), int(sv)
+        if su in src_bv and sv in src_bv:
             is_design[k] = True
+        elif tuple(sorted((su, sv))) not in src_free_edge_set:
+            is_prod_only[k] = True
     return dict(src_boundary_edges=int(len(S_be)), prod_boundary_edges=int(len(P_be)),
-                is_design=is_design, new_be=P_be[~is_design])
+                is_design=is_design, is_unpaired=is_unpaired, is_prod_only=is_prod_only,
+                new_be=P_be[~is_design])
 
 
 def m4_new_boundary_mm(P_pos, S_tri, P_tri, pp2s):
@@ -4230,6 +4278,11 @@ def load_prod_any(a):
     if a.prod_npz:
         d = load_npz_generic(a.prod_npz)
         d["mesh_name"] = os.path.basename(a.prod_npz)
+        # 方案 A（口径对齐，默认关）：--prod-uv-quant half 时把产物 UV 做一次 float16 往返，
+        # 使几何 npz 路子与部署包回读（包里 UV 存 float16）同口径；pos/tri/tex 不动。
+        if (getattr(a, "prod_uv_quant", "none") or "none") == "half":
+            d["uv"] = np.asarray(d["uv"], np.float64).astype(np.float16).astype(np.float64)
+            print("PROD> UV 口径 = half（float16 往返，与部署包回读同口径）")
         if a.prod_tex and os.path.exists(a.prod_tex):
             d["tex"] = np.asarray(Image.open(a.prod_tex).convert("RGB"))
         return d
@@ -4251,6 +4304,9 @@ def main():
     ap.add_argument("--prod-tex-name", default="")
     ap.add_argument("--prod-npz")
     ap.add_argument("--prod-tex")
+    ap.add_argument("--prod-uv-quant", choices=("none", "half"), default="none",
+                    help="产物 UV 精度口径（仅 --prod-npz）：none = 原样（默认，历史读数可比）；"
+                         "half = 先做一次 float16 往返，与部署包回读同口径。不自动读包判断。")
     ap.add_argument("--body", default=os.path.join(REPO, "work", "verify", "body.npz"))
     ap.add_argument("--base-mesh", default=os.path.join(REPO, "work", "verify", "base_runtime.npz"),
                     help="验收基线 npz（默认 = 运行时默认滑条下的 BakeMesh；"
@@ -4353,6 +4409,7 @@ def main():
                            prod_tex_name=a.prod_tex_name, body=a.body, views=a.views,
                            base_mesh=base_prov["path"], base_space=base_prov["space"],
                            size=a.size, uv_digits=a.uv_digits, fit_min_y=a.fit_min_y,
+                           prod_uv_quant=(getattr(a, "prod_uv_quant", "none") or "none"),
                            out=os.path.abspath(out_dir)),
                src=dict(npz=src.get("npz"), verts=int(len(src["pos"])), tris=int(len(src["tri"])),
                         bbox=[[round(float(x), 4) for x in src["pos"].min(0)],

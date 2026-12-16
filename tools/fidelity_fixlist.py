@@ -484,6 +484,11 @@ def loc_crack(fid, key):
                         new_boundary_length_mm=m4.get("new_boundary_length_mm"),
                         src_boundary_edges=m4.get("src_boundary_edges"),
                         source_design_edges=m4.get("source_design_edges"),
+                        # B（语义澄清）：新增边界拆成「配对失败」与「真·产物独有开口」
+                        unpaired_edges=m4.get("new_boundary_unpaired_edges"),
+                        unpaired_mm=m4.get("new_boundary_unpaired_mm"),
+                        prod_only_edges=m4.get("new_boundary_prod_only_edges"),
+                        prod_only_mm=m4.get("new_boundary_prod_only_mm"),
                         split=m4.get("split"))
 
 
@@ -959,16 +964,28 @@ def make_orders(fid, auth, ev=None):
                                            region=c.get("region"), bbox=c.get("bbox"))
                                       for c in cracks],
                               new_boundary_edges=m4.get("new_boundary_edges"),
+                              # B：区分「配对失败」（unpaired，对应关系问题）与「真开口」（prod_only）
+                              unpaired_edges=m4.get("new_boundary_unpaired_edges"),
+                              unpaired_mm=m4.get("new_boundary_unpaired_mm"),
+                              prod_only_edges=m4.get("new_boundary_prod_only_edges"),
+                              prod_only_mm=m4.get("new_boundary_prod_only_mm"),
                               source_design_edges=m4.get("source_design_edges")))
         part = part_of(y[0] if y else None, (cracks[0].get("region") or ""))
+        # B：区分「配对失败」（unpaired，对应关系问题）与「真开口」（prod_only）；
+        # 旧 fidelity.json 没有这两个 key 时写 —，不写 None
+        _uq = m4.get("new_boundary_unpaired_edges")
+        _po = m4.get("new_boundary_prod_only_edges")
         add("new_boundary_mm", gate.get("new_boundary_mm", {}), extra=dict(area_cm2=0.0),
             locate=lo,
-            title_prefix="%s新增边界（%d 处裂缝：%s；合计 %.2f mm）"
+            title_prefix="%s新增边界（%d 处裂缝：%s；合计 %.2f mm；"
+                         "配对失败 %s 条 / 产物独有开口 %s 条）"
                          % (part, len(cracks),
                             "、".join("%s 条边/%.2f mm" % (c.get("edges"),
                                                           float(c.get("length_mm") or 0))
                                      for c in cracks),
-                            float(m4.get("new_boundary_length_mm") or 0)))
+                            float(m4.get("new_boundary_length_mm") or 0),
+                            "—" if _uq is None else _uq,
+                            "—" if _po is None else _po))
 
     # ---- 4b) 可见裂痕：按 tear.gate.layer **集合**出工单
     # 旧口径「flatΔ vs texΔ 二选一」已废：内部折叠不改轮廓（flatΔ≈0）但带自交/分裂/折痕/缝合撕裂，
