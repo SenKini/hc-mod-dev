@@ -44,6 +44,7 @@
 | `cloth_build.py` | 按 fit json 写多槽网格 + 塌陷多余槽 + 换贴图 + 改 AB 名 |
 | `hc_cloth_list.py` | 生成服装列表行；改写 MainAB + 4 个贴图 AB 列；`--no-mask` 置零 BodyMask/BraMask |
 | `build_thumb_bundle.py` / `thumb_icon.py` | 生成缩略图 bundle / 把 PNG 写进已有 bundle（内联 RGBA32） |
+| `sock_shell/` | 袜子脚部「续接重建」管线（踝下新壳几何 → 新壳 UV → 新岛贴图 → `sock_mesh.json`），步骤与命令见 [`sock_shell/README.md`](sock_shell/README.md) |
 
 ## 手套线
 

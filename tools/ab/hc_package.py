@@ -16,15 +16,13 @@ Examples
       --main-data p_cf_hair_f_84500201 --thumb-ab chara/MOD/hanabi/hanabi_hair_f_thumb.unity3d ^
       --thumb-tex p_cf_hair_f_84500201 --list-name 000_845002 --out work\\pkg\\list\\000_845002_hanabi_hair.unity3d
 """
-import argparse, copy, os, random, re, shutil, struct, sys
+import argparse, copy, os, random, re, shutil, struct, sys, tempfile
 
 import UnityPy
 from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from hc_list import ListData
-
-SCRATCH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "work", "_tmp")
 
 
 def _ser(t):
@@ -144,17 +142,19 @@ def rename_cabs(path):
 
 
 def save(env, out):
-    os.makedirs(SCRATCH, exist_ok=True)
-    for f in os.listdir(SCRATCH):
-        if f.endswith(".unity3d"):
-            os.remove(os.path.join(SCRATCH, f))
-    env.save(pack="lz4", out_path=SCRATCH)
-    produced = [os.path.join(SCRATCH, f) for f in os.listdir(SCRATCH) if f.endswith(".unity3d")]
-    if not produced:
-        sys.exit("bundle save produced no file in %s" % SCRATCH)
-    produced = max(produced, key=os.path.getsize)
-    os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
-    shutil.copyfile(produced, out)
+    out = os.path.abspath(out)
+    odir = os.path.dirname(out)
+    os.makedirs(odir, exist_ok=True)
+    tmp = tempfile.mkdtemp(prefix=".hc_pkg_", dir=odir)
+    try:
+        env.save(pack="lz4", out_path=tmp)
+        produced = [os.path.join(tmp, f) for f in os.listdir(tmp) if f.endswith(".unity3d")]
+        if not produced:
+            sys.exit("bundle save produced no file in %s" % tmp)
+        produced = max(produced, key=os.path.getsize)
+        shutil.copyfile(produced, out)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
     return out
 
 

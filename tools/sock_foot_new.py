@@ -229,10 +229,10 @@ def boundary_cycles(P, T):
                 break
             w = cand[0]
             seen.add((cur, w))
+            if w == u0:
+                break
             path.append(w)
             cur = w
-            if cur == u0:
-                break
         if len(path) >= 4:
             out.append((np.asarray(P, np.float64)[np.array(path, np.int64)],
                         np.array(path, np.int64)))
@@ -332,18 +332,17 @@ def clip_plane(P, T, axis, value, only=None, keep_below=True, aux=None):
             continue
         if not s.any():
             continue
-        pos = [int(tri[m]) for m in range(3) if s[m]]
-        neg = [int(tri[m]) for m in range(3) if not s[m]]
-        if len(pos) == 1:
-            v = pos[0]
-            p, q = neg
-            newT.append(np.array([v, cut_pt(v, p), cut_pt(v, q)], np.int64))
-        else:
-            v1, v2 = pos
-            q = neg[0]
-            e1, e2 = cut_pt(v1, q), cut_pt(v2, q)
-            newT.append(np.array([v1, v2, e2], np.int64))
-            newT.append(np.array([v1, e2, e1], np.int64))
+        # 按原三角环序构造裁剪多边形（保绕向）：保留顶点入列，沿跨越边插切点
+        poly = []
+        for m in range(3):
+            cur = int(tri[m])
+            nxt = int(tri[(m + 1) % 3])
+            if s[m]:
+                poly.append(cur)
+            if bool(s[m]) != bool(s[(m + 1) % 3]):
+                poly.append(cut_pt(cur, nxt))
+        for m in range(1, len(poly) - 1):
+            newT.append(np.array([poly[0], poly[m], poly[m + 1]], np.int64))
     T2 = np.array(newT, np.int64)
     m = len(extra)
     P2 = np.vstack([P, np.array([e[0] for e in extra]).reshape(m, 3)]) if m else P.copy()
@@ -561,15 +560,24 @@ def f1(out):
                                pts=[[r(x, 6) for x in q] for q in lp])
 
     # ---- 切：每个侧只切该侧脚连通件（真平面切分，切口顶点严格在平面上；uv 插值）
-    Pk, Tk_cur, uv_all = Sg_new, T, src["uv"]
+    Pk, uv_all = Sg_new.copy(), src["uv"].copy()
+    Tk_cur = T.copy()
+    tside = np.full(len(T), -1, np.int64)
+    side_id = {"L": 1, "R": 2}
+    for side in ("L", "R"):
+        c = foot_comp[side]
+        if c is not None:
+            tside[roots[T[:, 0]] == c] = side_id[side]
     for side in ("L", "R"):
         c = foot_comp[side]
         yc = ankle_y[side]
         if c is None or yc is None:
             continue
-        only = (roots[Tk_cur[:, 0]] == c)
-        Pk, Tk_cur, uv_all = clip_plane(Pk, Tk_cur, 1, yc, only=only, keep_below=False,
-                                        aux=uv_all)
+        mask = (tside == side_id[side])
+        Pk, Tcut, uv_all = clip_plane(Pk, Tk_cur[mask], 1, yc, keep_below=False,
+                                      aux=uv_all)
+        Tk_cur = np.vstack([Tk_cur[~mask], Tcut])
+        tside = np.concatenate([tside[~mask], np.full(len(Tcut), -1, np.int64)])
     keep_T = Tk_cur
     kept = np.unique(keep_T)
     remap = -np.ones(len(Pk), np.int64)
@@ -635,70 +643,86 @@ def edge_tri_map(T):
 
 
 def refine_ring_to(P, T, ring_idx, N, tol=1e-9):
-    """把平面边界环（按序顶点索引）按弧长加密/减到恰好 N 个顶点。
+    """把平面边界环（按序顶点索引）按弧长加密到恰好 N 个顶点。
 
     只做边界边剖分（每条边界边只有一个邻接三角，剖分就是扇形拆分），
     所以壳内部拓扑不变。返回 (P2, T2, ring2)——ring2 为新的有序环索引。
+    环顶点数已 > N 时无法删点，直接原样返回（由调用方无可避免地接受）。
     """
-    P = np.asarray(P, np.float64).copy()
-    T = [np.asarray(t, np.int64) for t in T]
+    P = [np.asarray(p, np.float64) for p in np.asarray(P, np.float64)]
+    T = [[int(v) for v in np.asarray(t, np.int64).reshape(3)] for t in T]
     ring = [int(v) for v in ring_idx]
-    n = len(ring)
-    while True:
-        if len(ring) == N:
-            break
-        L = np.array([np.linalg.norm(P[ring[(i + 1) % len(ring)]] - P[ring[i]])
-                      for i in range(len(ring))])
-        if L.sum() <= tol:
-            break
-        add = N - len(ring)
-        parts = np.maximum(1, np.round(L / L.sum() * N).astype(np.int64))
-        d = N - int(parts.sum())
-        order = np.argsort(-L)
-        while d > 0:
-            for i in order:
-                if d == 0:
-                    break
-                parts[i] += 1
-                d -= 1
-        while d < 0:
-            for i in order[::-1]:
-                if d == 0:
-                    break
-                if parts[i] > 1:
-                    parts[i] -= 1
-                    d += 1
-        et = edge_tri_map(T)
-        newring = []
-        for i in range(len(ring)):
-            a = ring[i]
-            b = ring[(i + 1) % len(ring)]
-            newring.append(a)
-            k = int(parts[i])
-            if k == 1:
-                continue
-            kb = (min(a, b), max(a, b))
-            if kb not in et:
-                continue
-            ti = et[kb]
-            tri = T[ti]
-            c = [int(v) for v in tri if v not in (a, b)][0]
-            mids = []
-            for q in range(1, k):
-                p = P[a] + (P[b] - P[a]) * (q / float(k))
-                mids.append(len(P))
-                P = np.vstack([P, p[None]])
-            seq = [a] + mids + [b]
-            T[ti] = np.array([seq[0], seq[1], c], np.int64)
-            for q in range(1, len(seq) - 1):
-                T.append(np.array([seq[q], seq[q + 1], c], np.int64))
-            newring.extend(mids)
-        ring = newring
-        if add != 0 and len(ring) != N:
+    if len(ring) >= N:
+        return np.asarray(P), np.array(T, np.int64), np.array(ring, np.int64)
+    L = np.array([np.linalg.norm(P[ring[(i + 1) % len(ring)]] - P[ring[i]])
+                  for i in range(len(ring))])
+    if L.sum() <= tol:
+        return np.asarray(P), np.array(T, np.int64), np.array(ring, np.int64)
+    parts = np.maximum(1, np.round(L / L.sum() * N).astype(np.int64))
+    d = N - int(parts.sum())
+    order = np.argsort(-L)
+    while d > 0:
+        for i in order:
+            if d == 0:
+                break
+            parts[i] += 1
+            d -= 1
+    while d < 0:
+        for i in order[::-1]:
+            if d == 0:
+                break
+            if parts[i] > 1:
+                parts[i] -= 1
+                d += 1
+    # 动态边表：修改一个三角就把它从边表摘掉、新三角重新登记（处理耳三角两环边同属一三角）
+    emap = {}
+
+    def ekey(u, v):
+        return (min(u, v), max(u, v))
+
+    def reg(ti):
+        tri = T[ti]
+        for i, j in ((0, 1), (1, 2), (2, 0)):
+            emap.setdefault(ekey(tri[i], tri[j]), set()).add(ti)
+
+    def unreg(ti, tri):
+        for i, j in ((0, 1), (1, 2), (2, 0)):
+            s = emap.get(ekey(tri[i], tri[j]))
+            if s is not None:
+                s.discard(ti)
+
+    for ti in range(len(T)):
+        reg(ti)
+    newring = []
+    for i in range(len(ring)):
+        a = ring[i]
+        b = ring[(i + 1) % len(ring)]
+        newring.append(a)
+        k = int(parts[i])
+        if k == 1:
             continue
-        if len(ring) == N:
-            break
-    return P, np.array(T, np.int64), np.array(ring, np.int64)
+        cands = [ti for ti in emap.get(ekey(a, b), ())]
+        if not cands:
+            raise RuntimeError('refine_ring_to: 边 %d-%d 无邻接三角' % (a, b))
+        ti = cands[0]
+        tri = list(T[ti])
+        unreg(ti, tri)
+        c = [v for v in tri if v not in (a, b)][0]
+        fwd = ((tri[0] == a and tri[1] == b) or (tri[1] == a and tri[2] == b)
+               or (tri[2] == a and tri[0] == b))
+        mids = []
+        for q in range(1, k):
+            p = P[a] + (P[b] - P[a]) * (q / float(k))
+            mids.append(len(P))
+            P.append(p)
+        seq = ([a] + mids + [b]) if fwd else ([b] + mids[::-1] + [a])
+        T[ti] = [seq[0], seq[1], c]
+        reg(ti)
+        for q in range(1, len(seq) - 1):
+            T.append([seq[q], seq[q + 1], c])
+            reg(len(T) - 1)
+        newring.extend(mids)
+    return np.asarray(P), np.array(T, np.int64), np.array(newring, np.int64)
 
 
 def sort_ring_by_angle(P, ring, axis_y=True):
@@ -735,7 +759,9 @@ def f2(out):
     base = len(Pk)
     for side, sgn in (("L", -1), ("R", 1)):
         yc = ankle_y[side]
-        sel = (np.sign(BP[:, 0]) == sgn) & (BP[:, 1] < yc + 0.01)
+        # 选整段小腿（不能用 y<yc+0.01 的顶点过滤：三角形全在内过滤会挖掉跨截面的三角，
+        # 截面环会破成残段）；再由 clip_plane 切到 y=yc。
+        sel = (np.sign(BP[:, 0]) == sgn) & (BP[:, 1] < yc + 0.08)
         vsel = np.where(sel)[0]
         loc = -np.ones(len(BP), np.int64)
         loc[vsel] = np.arange(len(vsel))
@@ -781,8 +807,10 @@ def f2(out):
         off_cap = float(np.median(off[toe_band])) if toe_band.any() else float(np.median(off))
         P3, T3, par, used, info = st.cut_and_cap(P2, T2, zc, env, off_cap, nring=9)
         fixed = st.repair_cap(P3, info["ring_start"], sq, 0.0009)
+        # 焊合重合双顶点（切趾/放样后环口有重复顶点，boundary_cycles 会断成开放路径）
+        P3, T3, _wmap = weld(P3, T3)
 
-        # --- 新壳踝口环（切趾后重取；环可能很稀，按弧长加密到与源环同点数）
+        # --- 新壳踝口环（切趾后重取；按角序）
         cyc3 = boundary_cycles(P3, T3)
         cand3 = [lp for lp in cyc3 if len(lp[0]) >= 4
                  and abs(lp[0][:, 1].mean() - yc) < 0.008]
@@ -801,12 +829,11 @@ def f2(out):
         cs = sp.mean(0)
         ang_s = np.arctan2(sp[:, 2] - cs[2], sp[:, 0] - cs[0])
         sp_ord = sp[np.argsort(ang_s)]
-        N = max(int(len(sidx)), 24)
+        N = max(int(len(sidx)), ring_n0, 24)
         rs = resample_loop(sp_ord, N)
 
         # --- 新壳环按弧长加密到 N，然后两侧同角序 1:1 桥接
         P3, T3, ring_idx = refine_ring_to(P3, T3, ring0[1], N)
-        P3[np.array([int(np.argmin(np.linalg.norm(P3 - q, axis=1))) for q in rs]), 1] = yc
         P3[ring_idx, 1] = yc
         c_new = P3[ring_idx].mean(0)
         ang_new = np.arctan2(P3[ring_idx, 2] - c_new[2], P3[ring_idx, 0] - c_new[0])

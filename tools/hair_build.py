@@ -22,7 +22,9 @@ import copy
 import json
 import os
 import random
+import shutil
 import sys
+import tempfile
 
 import UnityPy
 
@@ -223,14 +225,15 @@ def main():
     #    bytes, so an in-memory prune still sees the template's renderer -> template hair
     #    material -> its 2K textures and keeps ~1.2 MB of dead weight. So: write the edited
     #    file out to scratch, reload it, and prune against the real references.
-    scratch = os.path.join(HP.SCRATCH, "hair_edit_%s.bin" % a.part)
-    os.makedirs(HP.SCRATCH, exist_ok=True)
+    tmp_edit = tempfile.mkdtemp(prefix="hair_edit_", dir=os.path.dirname(os.path.abspath(a.out)))
+    scratch = os.path.join(tmp_edit, "hair_edit_%s.unity3d" % a.part)
     HP.save(env, scratch)
 
     env = UnityPy.load(scratch)
-    # UnityPy names the saved bundle after the loaded file's basename, and HP.save picks the
-    # largest *.unity3d in the scratch dir: give the reloaded env the final name, or the save
-    # lands as "hair_edit_f.bin" and looks like it produced nothing.
+    shutil.rmtree(tmp_edit, ignore_errors=True)
+    # UnityPy names the saved bundle after the loaded file's basename and HP.save picks the
+    # largest *.unity3d in its temp dir: give the reloaded env the final name, or the save
+    # lands as "hair_edit_f.unity3d" and looks like it produced nothing.
     bf = list(env.files.values())[0]
     env.files = {os.path.basename(a.out): bf}
     root = find_go(env, cfg["new_root"])

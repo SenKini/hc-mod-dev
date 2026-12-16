@@ -1611,7 +1611,7 @@ def float_defect_src(P_pos, P_tri, bsqp, S_pos, S_tri, vmap, th_defect=None, th_
     for sv, pj in enumerate(vmap[mapped]):
         acc[int(pj)].append(float(sd_s[sv]))
     d_src = np.full(len(P_pos), np.nan)
-    for pj, vals in afo.items():
+    for pj, vals in acc.items():
         d_src[pj] = float(np.median(vals))
     ok = ~np.isnan(d_src)
     # E1：目标间隙 = max(源件间隙, 净空)。源件**穿入**基线时 d_src<0，产物只须移到净空，
@@ -2255,10 +2255,11 @@ def _uv_islands(P_uv, P_tri, min_tris=8):
     return out
 
 
-def pattern_period(img, uv, tri, bbox, max_px=256):
+def pattern_period(img, uv, tri, bbox, max_px=256, scale=None):
     """岛内图案的二维周期（自相关最强非零峰的最短格向量长度，px）。
 
     无显著峰（峰值比 < 1.5）=> None（非周期岛，报 N/A）。
+    `scale`：两岛互比时必须传**同一个**整数缩放（各自按裁块尺寸挑会差整数倍）。
     """
     import cv2
     H, W = img.shape[:2]
@@ -2273,9 +2274,9 @@ def pattern_period(img, uv, tri, bbox, max_px=256):
     crop = img[y0:y1, x0:x1]
     if crop.ndim == 3:
         crop = crop.mean(2)
-    scale = 1
-    if max(crop.shape) > max_px:
-        scale = int(np.ceil(max(crop.shape) / float(max_px)))
+    if scale is None:
+        scale = max(1, int(np.ceil(max(crop.shape) / float(max_px))))
+    if scale > 1:
         crop = cv2.resize(crop, (crop.shape[1] // scale, crop.shape[0] // scale),
                           interpolation=cv2.INTER_AREA)
     msk = np.zeros(crop.shape, np.uint8)
@@ -2328,7 +2329,7 @@ def pattern_period(img, uv, tri, bbox, max_px=256):
             break
     return dict(period_px=round(float(np.linalg.norm(v1) * scale), 3), v1_px=[int(v1[0]), int(v1[1])],
                 v2_px=None if v2 is None else [int(v2[0]), int(v2[1])], peak=round(pk, 4),
-                n_peaks=len(cand), crop=[int(x0), int(y0), int(x1 - x0), int(y1 - y0)])
+                n_peaks=len(cand), scale=int(scale), crop=[int(x0), int(y0), int(x1 - x0), int(y1 - y0)])
 
 
 def m11_design(rep, src, prod, S_pos, S_uv, S_tri, Sg, P_pos, P_uv, P_tri, s, pp2s):
@@ -2459,8 +2460,19 @@ def m11_design(rep, src, prod, S_pos, S_uv, S_tri, Sg, P_pos, P_uv, P_tri, s, pp
             if bj is None:
                 continue
             sj = si[bj]
-            pp = pattern_period(np.asarray(prod["tex"], np.float64), P_uv, P_tri[isl["tris"]], isl["bbox"])
-            sp = pattern_period(np.asarray(src["tex"], np.float64), S_uv, S_tri[sj["tris"]], sj["bbox"])
+            # 两个岛必须用同一个缩放倍率：各自按裁块高度挑倍率会让周期恰好差整数倍
+            _Hs, _Ws = np.asarray(src["tex"]).shape[:2]
+            _Hp, _Wp = np.asarray(prod["tex"]).shape[:2]
+            _dims = []
+            for (bx, H, W) in ((isl["bbox"], _Hp, _Wp), (sj["bbox"], _Hs, _Ws)):
+                _x0 = max(int(np.floor(bx[0] * W)), 0); _x1 = min(int(np.ceil(bx[2] * W)), W)
+                _y0 = max(int(np.floor((1.0 - bx[3]) * H)), 0); _y1 = min(int(np.ceil((1.0 - bx[1]) * H)), H)
+                _dims += [_x1 - _x0, _y1 - _y0]
+            _sc = max(1, int(np.ceil(max(_dims) / 256.0)))
+            pp = pattern_period(np.asarray(prod["tex"], np.float64), P_uv, P_tri[isl["tris"]], isl["bbox"],
+                                scale=_sc)
+            sp = pattern_period(np.asarray(src["tex"], np.float64), S_uv, S_tri[sj["tris"]], sj["bbox"],
+                                scale=_sc)
             row = dict(prod_island=dict(bbox=[round(float(x), 4) for x in isl["bbox"]],
                                         n_tris=isl["n_tris"]),
                        src_island=dict(bbox=[round(float(x), 4) for x in sj["bbox"]],

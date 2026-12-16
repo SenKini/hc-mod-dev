@@ -18,8 +18,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 PY = sys.executable
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-sys.path.insert(0, os.path.join(HERE, "ab"))
-import hc_package as HP
 
 GAME = r"D:\game_copy\HC"
 DIST = os.path.join(ROOT, "dist", "Sparkle_Hair")
@@ -94,11 +92,6 @@ def main():
              "--template", os.path.join(GAME, "abdata", "list", "characustom", "1600_06_01_claire.unity3d"),
              "--list-name", "000_%d" % rid,
              "--out", os.path.join(out, "list/characustom", "000_%d_hanabi_hair_%s.unity3d" % (rid, part))])
-
-    # drop the scratch the build passes leave behind (intermediate .bin + save() copies)
-    for name in os.listdir(HP.SCRATCH):
-        if name.endswith((".bin", ".unity3d")):
-            os.remove(os.path.join(HP.SCRATCH, name))
 
     # readme
     listing = []

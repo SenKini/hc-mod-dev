@@ -1,0 +1,724 @@
+[
+ {
+  "subject": "full",
+  "pose": "default",
+  "cstate": "all:clothing",
+  "cloth": "top:-1,bot:-1,panst:-1,gloves:-1,socks:845620,shoes:-1",
+  "clothPath": "reload",
+  "nsfw": 1,
+  "fov": 24,
+  "margin": 1.15,
+  "size": [
+   1280,
+   720
+  ],
+  "part": "full",
+  "box": [
+   0.36,
+   0.86,
+   0.36
+  ],
+  "target": [
+   0,
+   -0.42,
+   0
+  ],
+  "yaw": 0,
+  "pitch": 8,
+  "out": "live_whole_000.png"
+ },
+ {
+  "subject": "full",
+  "pose": "default",
+  "cstate": "all:clothing",
+  "cloth": "top:-1,bot:-1,panst:-1,gloves:-1,socks:845620,shoes:-1",
+  "clothPath": "reload",
+  "nsfw": 1,
+  "fov": 24,
+  "margin": 1.15,
+  "size": [
+   1280,
+   720
+  ],
+  "part": "full",
+  "box": [
+   0.36,
+   0.86,
+   0.36
+  ],
+  "target": [
+   0,
+   -0.42,
+   0
+  ],
+  "yaw": 45,
+  "pitch": 8,
+  "out": "live_whole_045.png"
+ },
+ {
+  "subject": "full",
+  "pose": "default",
+  "cstate": "all:clothing",
+  "cloth": "top:-1,bot:-1,panst:-1,gloves:-1,socks:845620,shoes:-1",
+  "clothPath": "reload",
+  "nsfw": 1,
+  "fov": 24,
+  "margin": 1.15,
+  "size": [
+   1280,
+   720
+  ],
+  "part": "full",
+  "box": [
+   0.36,
+   0.86,
+   0.36
+  ],
+  "target": [
+   0,
+   -0.42,
+   0
+  ],
+  "yaw": 90,
+  "pitch": 8,
+  "out": "live_whole_090.png"
+ },
+ {
+  "subject": "full",
+  "pose": "default",
+  "cstate": "all:clothing",
+  "cloth": "top:-1,bot:-1,panst:-1,gloves:-1,socks:845620,shoes:-1",
+  "clothPath": "reload",
+  "nsfw": 1,
+  "fov": 24,
+  "margin": 1.15,
+  "size": [
+   1280,
+   720
+  ],
+  "part": "full",
+  "box": [
+   0.36,
+   0.86,
+   0.36
+  ],
+  "target": [
+   0,
+   -0.42,
+   0
+  ],
+  "yaw": 135,
+  "pitch": 8,
+  "out": "live_whole_135.png"
+ },
+ {
+  "subject": "full",
+  "pose": "default",
+  "cstate": "all:clothing",
+  "cloth": "top:-1,bot:-1,panst:-1,gloves:-1,socks:845620,shoes:-1",
+  "clothPath": "reload",
+  "nsfw": 1,
+  "fov": 24,
+  "margin": 1.15,
+  "size": [
+   1280,
+   720
+  ],
+  "part": "full",
+  "box": [
+   0.36,
+   0.86,
+   0.36
+  ],
+  "target": [
+   0,
+   -0.42,
+   0
+  ],
+  "yaw": 180,
+  "pitch": 8,
+  "out": "live_whole_180.png"
+ },
+ {
+  "subject": "full",
+  "pose": "default",
+  "cstate": "all:clothing",
+  "cloth": "top:-1,bot:-1,panst:-1,gloves:-1,socks:845620,shoes:-1",
+  "clothPath": "reload",
+  "nsfw": 1,
+  "fov": 24,
+  "margin": 1.15,
+  "size": [
+   1280,
+   720
+  ],
+  "part": "full",
+  "box": [
+   0.36,
+   0.86,
+   0.36
+  ],
+  "target": [
+   0,
+   -0.42,
+   0
+  ],
+  "yaw": 225,
+  "pitch": 8,
+  "out": "live_whole_225.png"
+ },
+ {
+  "subject": "full",
+  "pose": "default",
+  "cstate": "all:clothing",
+  "cloth": "top:-1,bot:-1,panst:-1,gloves:-1,socks:845620,shoes:-1",
+  "clothPath": "reload",
+  "nsfw": 1,
+  "fov": 24,
+  "margin": 1.15,
+  "size": [
+   1280,
+   720
+  ],
+  "part": "full",
+  "box": [
+   0.36,
+   0.86,
+   0.36
+  ],
+  "target": [
+   0,
+   -0.42,
+   0
+  ],
+  "yaw": 270,
+  "pitch": 8,
+  "out": "live_whole_270.png"
+ },
+ {
+  "subject": "full",
+  "pose": "default",
+  "cstate": "all:clothing",
+  "cloth": "top:-1,bot:-1,panst:-1,gloves:-1,socks:845620,shoes:-1",
+  "clothPath": "reload",
+  "nsfw": 1,
+  "fov": 24,
+  "margin": 1.15,
+  "size": [
+   1280,
+   720
+  ],
+  "part": "full",
+  "box": [
+   0.36,
+   0.86,
+   0.36
+  ],
+  "target": [
+   0,
+   -0.42,
+   0
+  ],
+  "yaw": 315,
+  "pitch": 8,
+  "out": "live_whole_315.png"
+ },
+ {
+  "subject": "full",
+  "pose": "default",
+  "cstate": "all:clothing",
+  "cloth": "top:-1,bot:-1,panst:-1,gloves:-1,socks:845620,shoes:-1",
+  "clothPath": "reload",
+  "nsfw": 1,
+  "fov": 24,
+  "margin": 1.15,
+  "size": [
+   1280,
+   720
+  ],
+  "part": "foot",
+  "side": "L",
+  "box": [
+   0,
+   0.16,
+   0
+  ],
+  "yaw": 0,
+  "pitch": 5,
+  "out": "live_foot_L_000.png"
+ },
+ {
+  "subject": "full",
+  "pose": "default",
+  "cstate": "all:clothing",
+  "cloth": "top:-1,bot:-1,panst:-1,gloves:-1,socks:845620,shoes:-1",
+  "clothPath": "reload",
+  "nsfw": 1,
+  "fov": 24,
+  "margin": 1.15,
+  "size": [
+   1280,
+   720
+  ],
+  "part": "foot",
+  "side": "L",
+  "box": [
+   0,
+   0.16,
+   0
+  ],
+  "yaw": 45,
+  "pitch": 10,
+  "out": "live_foot_L_045.png"
+ },
+ {
+  "subject": "full",
+  "pose": "default",
+  "cstate": "all:clothing",
+  "cloth": "top:-1,bot:-1,panst:-1,gloves:-1,socks:845620,shoes:-1",
+  "clothPath": "reload",
+  "nsfw": 1,
+  "fov": 24,
+  "margin": 1.15,
+  "size": [
+   1280,
+   720
+  ],
+  "part": "foot",
+  "side": "L",
+  "box": [
+   0,
+   0.16,
+   0
+  ],
+  "yaw": 90,
+  "pitch": 5,
+  "out": "live_foot_L_090.png"
+ },
+ {
+  "subject": "full",
+  "pose": "default",
+  "cstate": "all:clothing",
+  "cloth": "top:-1,bot:-1,panst:-1,gloves:-1,socks:845620,shoes:-1",
+  "clothPath": "reload",
+  "nsfw": 1,
+  "fov": 24,
+  "margin": 1.15,
+  "size": [
+   1280,
+   720
+  ],
+  "part": "foot",
+  "side": "L",
+  "box": [
+   0,
+   0.16,
+   0
+  ],
+  "yaw": 135,
+  "pitch": 5,
+  "out": "live_foot_L_135.png"
+ },
+ {
+  "subject": "full",
+  "pose": "default",
+  "cstate": "all:clothing",
+  "cloth": "top:-1,bot:-1,panst:-1,gloves:-1,socks:845620,shoes:-1",
+  "clothPath": "reload",
+  "nsfw": 1,
+  "fov": 24,
+  "margin": 1.15,
+  "size": [
+   1280,
+   720
+  ],
+  "part": "foot",
+  "side": "L",
+  "box": [
+   0,
+   0.16,
+   0
+  ],
+  "yaw": 180,
+  "pitch": 5,
+  "out": "live_foot_L_180.png"
+ },
+ {
+  "subject": "full",
+  "pose": "default",
+  "cstate": "all:clothing",
+  "cloth": "top:-1,bot:-1,panst:-1,gloves:-1,socks:845620,shoes:-1",
+  "clothPath": "reload",
+  "nsfw": 1,
+  "fov": 24,
+  "margin": 1.15,
+  "size": [
+   1280,
+   720
+  ],
+  "part": "foot",
+  "side": "L",
+  "box": [
+   0,
+   0.16,
+   0
+  ],
+  "yaw": 270,
+  "pitch": 5,
+  "out": "live_foot_L_270.png"
+ },
+ {
+  "subject": "full",
+  "pose": "default",
+  "cstate": "all:clothing",
+  "cloth": "top:-1,bot:-1,panst:-1,gloves:-1,socks:845620,shoes:-1",
+  "clothPath": "reload",
+  "nsfw": 1,
+  "fov": 24,
+  "margin": 1.15,
+  "size": [
+   1280,
+   720
+  ],
+  "part": "foot",
+  "side": "L",
+  "box": [
+   0,
+   0.16,
+   0
+  ],
+  "yaw": 0,
+  "pitch": 72,
+  "out": "live_foot_L_top.png"
+ },
+ {
+  "subject": "full",
+  "pose": "default",
+  "cstate": "all:clothing",
+  "cloth": "top:-1,bot:-1,panst:-1,gloves:-1,socks:845620,shoes:-1",
+  "clothPath": "reload",
+  "nsfw": 1,
+  "fov": 24,
+  "margin": 1.15,
+  "size": [
+   1280,
+   720
+  ],
+  "part": "foot",
+  "side": "L",
+  "box": [
+   0,
+   0.16,
+   0
+  ],
+  "yaw": 0,
+  "pitch": -55,
+  "out": "live_foot_L_bot.png"
+ },
+ {
+  "subject": "full",
+  "pose": "default",
+  "cstate": "all:clothing",
+  "cloth": "top:-1,bot:-1,panst:-1,gloves:-1,socks:845620,shoes:-1",
+  "clothPath": "reload",
+  "nsfw": 1,
+  "fov": 24,
+  "margin": 1.15,
+  "size": [
+   1280,
+   720
+  ],
+  "part": "foot",
+  "side": "R",
+  "box": [
+   0,
+   0.16,
+   0
+  ],
+  "yaw": 0,
+  "pitch": 5,
+  "out": "live_foot_R_000.png"
+ },
+ {
+  "subject": "full",
+  "pose": "default",
+  "cstate": "all:clothing",
+  "cloth": "top:-1,bot:-1,panst:-1,gloves:-1,socks:845620,shoes:-1",
+  "clothPath": "reload",
+  "nsfw": 1,
+  "fov": 24,
+  "margin": 1.15,
+  "size": [
+   1280,
+   720
+  ],
+  "part": "foot",
+  "side": "R",
+  "box": [
+   0,
+   0.16,
+   0
+  ],
+  "yaw": 45,
+  "pitch": 10,
+  "out": "live_foot_R_045.png"
+ },
+ {
+  "subject": "full",
+  "pose": "default",
+  "cstate": "all:clothing",
+  "cloth": "top:-1,bot:-1,panst:-1,gloves:-1,socks:845620,shoes:-1",
+  "clothPath": "reload",
+  "nsfw": 1,
+  "fov": 24,
+  "margin": 1.15,
+  "size": [
+   1280,
+   720
+  ],
+  "part": "foot",
+  "side": "R",
+  "box": [
+   0,
+   0.16,
+   0
+  ],
+  "yaw": 90,
+  "pitch": 5,
+  "out": "live_foot_R_090.png"
+ },
+ {
+  "subject": "full",
+  "pose": "default",
+  "cstate": "all:clothing",
+  "cloth": "top:-1,bot:-1,panst:-1,gloves:-1,socks:845620,shoes:-1",
+  "clothPath": "reload",
+  "nsfw": 1,
+  "fov": 24,
+  "margin": 1.15,
+  "size": [
+   1280,
+   720
+  ],
+  "part": "foot",
+  "side": "R",
+  "box": [
+   0,
+   0.16,
+   0
+  ],
+  "yaw": 135,
+  "pitch": 5,
+  "out": "live_foot_R_135.png"
+ },
+ {
+  "subject": "full",
+  "pose": "default",
+  "cstate": "all:clothing",
+  "cloth": "top:-1,bot:-1,panst:-1,gloves:-1,socks:845620,shoes:-1",
+  "clothPath": "reload",
+  "nsfw": 1,
+  "fov": 24,
+  "margin": 1.15,
+  "size": [
+   1280,
+   720
+  ],
+  "part": "foot",
+  "side": "R",
+  "box": [
+   0,
+   0.16,
+   0
+  ],
+  "yaw": 180,
+  "pitch": 5,
+  "out": "live_foot_R_180.png"
+ },
+ {
+  "subject": "full",
+  "pose": "default",
+  "cstate": "all:clothing",
+  "cloth": "top:-1,bot:-1,panst:-1,gloves:-1,socks:845620,shoes:-1",
+  "clothPath": "reload",
+  "nsfw": 1,
+  "fov": 24,
+  "margin": 1.15,
+  "size": [
+   1280,
+   720
+  ],
+  "part": "foot",
+  "side": "R",
+  "box": [
+   0,
+   0.16,
+   0
+  ],
+  "yaw": 270,
+  "pitch": 5,
+  "out": "live_foot_R_270.png"
+ },
+ {
+  "subject": "full",
+  "pose": "default",
+  "cstate": "all:clothing",
+  "cloth": "top:-1,bot:-1,panst:-1,gloves:-1,socks:845620,shoes:-1",
+  "clothPath": "reload",
+  "nsfw": 1,
+  "fov": 24,
+  "margin": 1.15,
+  "size": [
+   1280,
+   720
+  ],
+  "part": "foot",
+  "side": "R",
+  "box": [
+   0,
+   0.16,
+   0
+  ],
+  "yaw": 0,
+  "pitch": 72,
+  "out": "live_foot_R_top.png"
+ },
+ {
+  "subject": "full",
+  "pose": "default",
+  "cstate": "all:clothing",
+  "cloth": "top:-1,bot:-1,panst:-1,gloves:-1,socks:845620,shoes:-1",
+  "clothPath": "reload",
+  "nsfw": 1,
+  "fov": 24,
+  "margin": 1.15,
+  "size": [
+   1280,
+   720
+  ],
+  "part": "foot",
+  "side": "R",
+  "box": [
+   0,
+   0.16,
+   0
+  ],
+  "yaw": 0,
+  "pitch": -55,
+  "out": "live_foot_R_bot.png"
+ },
+ {
+  "subject": "full",
+  "pose": "default",
+  "cstate": "all:clothing",
+  "cloth": "top:-1,bot:-1,panst:-1,gloves:-1,socks:845620,shoes:-1",
+  "clothPath": "reload",
+  "nsfw": 1,
+  "fov": 24,
+  "margin": 1.15,
+  "size": [
+   1280,
+   720
+  ],
+  "part": "knee",
+  "side": "L",
+  "yaw": 0,
+  "pitch": 5,
+  "out": "live_cuff_knee_front.png"
+ },
+ {
+  "subject": "full",
+  "pose": "default",
+  "cstate": "all:clothing",
+  "cloth": "top:-1,bot:-1,panst:-1,gloves:-1,socks:845620,shoes:-1",
+  "clothPath": "reload",
+  "nsfw": 1,
+  "fov": 24,
+  "margin": 1.15,
+  "size": [
+   1280,
+   720
+  ],
+  "part": "knee",
+  "side": "L",
+  "yaw": 90,
+  "pitch": 5,
+  "out": "live_cuff_knee_side.png"
+ },
+ {
+  "subject": "full",
+  "pose": "default",
+  "cstate": "all:clothing",
+  "cloth": "top:-1,bot:-1,panst:-1,gloves:-1,socks:845620,shoes:-1",
+  "clothPath": "reload",
+  "nsfw": 1,
+  "fov": 24,
+  "margin": 1.15,
+  "size": [
+   1280,
+   720
+  ],
+  "part": "knee",
+  "side": "L",
+  "yaw": 180,
+  "pitch": 5,
+  "out": "live_cuff_knee_back.png"
+ },
+ {
+  "subject": "full",
+  "pose": "default",
+  "cstate": "all:clothing",
+  "cloth": "top:-1,bot:-1,panst:-1,gloves:-1,socks:845620,shoes:-1",
+  "clothPath": "reload",
+  "nsfw": 1,
+  "fov": 24,
+  "margin": 1.15,
+  "size": [
+   1280,
+   720
+  ],
+  "part": "leg",
+  "side": "R",
+  "yaw": 0,
+  "pitch": 5,
+  "out": "live_cuff_thigh_front.png"
+ },
+ {
+  "subject": "full",
+  "pose": "default",
+  "cstate": "all:clothing",
+  "cloth": "top:-1,bot:-1,panst:-1,gloves:-1,socks:845620,shoes:-1",
+  "clothPath": "reload",
+  "nsfw": 1,
+  "fov": 24,
+  "margin": 1.15,
+  "size": [
+   1280,
+   720
+  ],
+  "part": "leg",
+  "side": "R",
+  "yaw": 270,
+  "pitch": 5,
+  "out": "live_cuff_thigh_side.png"
+ },
+ {
+  "subject": "full",
+  "pose": "default",
+  "cstate": "all:clothing",
+  "cloth": "top:-1,bot:-1,panst:-1,gloves:-1,socks:845620,shoes:-1",
+  "clothPath": "reload",
+  "nsfw": 1,
+  "fov": 24,
+  "margin": 1.15,
+  "size": [
+   1280,
+   720
+  ],
+  "part": "leg",
+  "side": "R",
+  "yaw": 180,
+  "pitch": 5,
+  "out": "live_cuff_thigh_back.png"
+ }
+]
