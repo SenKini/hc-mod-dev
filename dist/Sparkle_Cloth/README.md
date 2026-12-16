@@ -89,8 +89,8 @@ abdata/list/characustom/000_845033_hanabi_waistcharm.unity3d 腰饰列表行（I
 | `acc_check_set` | **FAIL**（骨索引 max 0/127、`o_cf_top_eri` 权重和 0）—— **模板包逐条相同**，按既定规则放行记录（eri 是 1 三角的哑对象） |
 | `cloth_verify tpose` | **FAIL HARD=1**，01b POKE 1.27% = **模板读数相同**，未劣化 |
 
-部署轮实测（`out/scratch/sock_shoe_pair/ship/`）：上衣包从 `c98791a9…`（8 393 095 B）换成本包，dist 与游戏目录两处 sha1 均 = `2cf5b1ac…`，
-连写两次幂等，鞋包 sha1 `276bde8f…` 未变；交叉校验 `ship/check_top.py` **FAIL=0**（4 个渲染器各自 mesh 同名、
+部署轮实测：上衣包从 `c98791a9…`（8 393 095 B）换成本包，dist 与游戏目录两处 sha1 均 = `2cf5b1ac…`，
+连写两次幂等，鞋包 sha1 `276bde8f…` 未变；交叉校验 `check_top.py` **FAIL=0**（4 个渲染器各自 mesh 同名、
 a/`a_sk`/01b 顶点各 **2770**、权重和 1.000000、主图 2048×1024 mip12、法线 1024² mip11、7 张贴图、
 缩略图 2/2 已注册、列表行 845010 `p_cf_top_parker01`）。
 

@@ -173,9 +173,9 @@ abdata/list/characustom/000_845050_hanabi_head01.unity3d   列表行（ID 845050
 复跑：
 
 ```powershell
-& $py out/bridge/run_round.py --cmd-name cmd_<轮次>.json --dest-name <轮次> --timeout 300
-# cmd json 放在 out/bridge/ 下（命令键：head / shapeSet / expr / hide …），
-# 实拍输出到 out/bridge/<轮次>/；判据与命令键见 docs/preview/13-桥接API.md
+& $py run_round.py --cmd-name cmd_<轮次>.json --dest-name <轮次> --timeout 300
+# cmd json 放在桥接命令目录下（命令键：head / shapeSet / expr / hide …），
+# 实拍输出到 <轮次> 目录；判据与命令键见 docs/preview/13-桥接API.md
 ```
 
 ## 脸型配方
@@ -216,7 +216,7 @@ abdata/list/characustom/000_845050_hanabi_head01.unity3d   列表行（ID 845050
 | 妆面槽 | 10 个 stock-UV 贴花槽（`_expressionmap` / `_Lip_texture` / `_Lip_line_texture` / `_Nose_texture` / `_Cheek_texture` / `_Detail_mask_01` / `_Detail_mask_02` / `_Texture2` / `_shadematcap` / `_Lamp`）→ `cf_black_makeup`（黑图，**不是 null**） |
 | 描边 | `_Line_power = 0` / `_Line_color_power = 0`（关掉按岛描的描边 hull）、`_Rim_color.a = 0` |
 | 默认材质下 live 脸材质 | `cf_m_head_00` / `lif_main_skin_head` / `_Main_texture` 属性不存在 / `_Create_jm_main_skin_head` 为 1024² ARGB32 RT |
-| 贴图列是否上屏 | 否（标记测试 `out/bridge/mk1`、`out/bridge/cb1` 两轮均不显） |
+| 贴图列是否上屏 | 否（标记测试 mk1、cb1 两轮均不显） |
 | 源→游戏正面相似（4 landmark） | `sx 1.24860 sy 1.34751 t (0.00, −11.77) mm`，残差 max 0.52 mm |
 | 实拍机位 | `size=(0.20,0.30,0.22) dist=0.847 fov=24`，`1 px ≈ 0.44 mm` |
 ## 文件
