@@ -30,7 +30,7 @@ M8 视觉      **solo_（不渲素体，源与产物同一组相机，形状/贴
 M9 自交/翻面 **三角-三角自交对**（AABB 网格广播 + 严格穿越，排共享顶点/边，容差 1e-5 m），
              给 产物对 / 源对 / 新增对（对应源三角对在源上不自交者）与 y 分带；
              **三角级翻面**（源法向经 R 旋转 vs 产物对应三角法向，点乘<0）与 y 分带。
-M10 穿模域   **两态（tpose + 高跟）**，算子全部 import 自 cloth_check.py（= cloth_verify 的算子）：
+M10 穿模域   **两态（tpose + 高跟）**，算子来自 `fidelity_ops.py`（本仪器自己的读数算子层）：
              顶点级 sink（ray-parity）/ **面级弦切（每三角 N=10 重心采样）** / 像素 poke（四视角）/
              float（最大连续块 cm²）/ split（缝合点漂移）/ strain（逐姿势边长应变，**短边单列**）。
              判决取两态更紧的一态；没有 skin weights 时高跟列记 UNVERIFIABLE。
@@ -86,9 +86,9 @@ sys.path.insert(0, HERE)
 import cloth_orig_diff as cod          # noqa: E402  复用导出 / 回读 / 配准 / 渲染小工具
 import fidelity_geom as fg             # noqa: E402  精确点-面最近点等几何核
 import tex_render as tr                # noqa: E402  同一套透视 + z-buffer + UV 采样光栅器
-import cloth_check as cc               # noqa: E402  M10 穿模域算子（import 复用，不重写）
+import fidelity_ops as fo             # noqa: E402  M10 穿模域算子 / 阈值表 / dump_bundle
 import cloth_pose as cp                # noqa: E402  静置 / 高跟鞋两态
-import cloth_verify as cv              # noqa: E402  阈值表 TH / dump_bundle
+from mw.core import mesh as hm         # noqa: E402  网格算子（分块、面积、法向、SurfaceQuery）
 
 # ---------------------------------------------------------------- 门禁阈值（TOL = 容差，判决用）
 # **语义（本轮修）**：TH 是**容差**（tolerance = 容许偏差），不是仪器灵敏度。
@@ -1142,7 +1142,7 @@ def self_intersections(V, T, tol=1e-5):
 
 
 # ---------------------------------------------------------------- M10 穿模域
-# 所有算子 import 自 tools/cloth_check.py（= cloth_verify 的算子模块），本文件只做组织与两态。
+# 所有算子来自 tools/fidelity_ops.py，本文件只做组织与两态。
 _PARITY_CACHE = {}
 
 
@@ -1540,32 +1540,32 @@ def apply_adaptation(rep, dec, P_pos):
 
 def float_design_check(Vp, T, bsqp, lab=None, hug_mat=None, auto_float=True,
                        clr=None, excess_tol=0.008, loose=0.025, bnd_tol_mm=3.0):
-    """A4 float 豁免判定：cloth_check.float_mask 给出的浮空块是否**连到自由边界环**。
+    """A4 float 豁免判定：fo.float_mask 给出的浮空块是否**连到自由边界环**。
 
     连到边界 = 那块浮空是“边自由地飞起来”（下摆/袖口/领口），属设计；不连 = 从中间
-    鼓起来的孤立浮空，才是缺陷。浮空掩码直接用 cc.float_mask（不重写口径）。
+    鼓起来的孤立浮空，才是缺陷。浮空掩码直接用 fo.float_mask。
     """
     sd = parity_cached(bsqp, Vp)
     T2 = np.asarray(T, np.int64).reshape(-1, 3)
     if lab is None:
-        lab, _ = cc.hm.components(len(Vp), T2)
+        lab, _ = hm.components(len(Vp), T2)
     if hug_mat is None:
         hug_mat = np.zeros(len(Vp), bool)
-    fm = cc.float_mask(sd, lab, hug_mat, auto_float=auto_float, clr=clr,
+    fm = fo.float_mask(sd, lab, hug_mat, auto_float=auto_float, clr=clr,
                        excess_tol=excess_tol, loose=loose)
     m = np.asarray(fm["fl_mask"], bool)
     if not m.any():
         return dict(design=False, patch_cm2=0.0, touches_boundary=False, comps=0, largest_cm2=0.0,
-                    rule="无浮空顶点（cc.float_mask = 空）")
+                    rule="无浮空顶点（fo.float_mask = 空）")
     tri_ok = m[T2].all(axis=1)
     if not tri_ok.any():
         return dict(design=False, patch_cm2=0.0, touches_boundary=False, comps=0, largest_cm2=0.0,
                     rule="无三顶点均浮空的三角")
     sub = T2[tri_ok]
-    areas = cc.hm.triangle_areas(Vp, T2)[tri_ok]
-    lab, _ = cc.hm.components(len(Vp), sub)
+    areas = hm.triangle_areas(Vp, T2)[tri_ok]
+    lab, _ = hm.components(len(Vp), sub)
     comp = lab[sub[:, 0]]
-    bnd_v = np.unique(cc.hm.boundary_edges(T2))
+    bnd_v = np.unique(hm.boundary_edges(T2))
     best = dict(area=0.0, touch=False)
     ncomp = 0
     for c in np.unique(comp):
@@ -1584,7 +1584,7 @@ def float_design_check(Vp, T, bsqp, lab=None, hug_mat=None, auto_float=True,
                 patch_cm2=round(best.get("area", 0.0) * 1e4, 3),
                 touches_boundary=bool(best.get("touch", False)),
                 comps=int(ncomp), largest_cm2=round(best.get("area", 0.0) * 1e4, 3),
-                rule="浮空块（cc.float_mask）里面积最大的一块；其顶点距产物自由边界边 "
+                rule="浮空块（fo.float_mask）里面积最大的一块；其顶点距产物自由边界边 "
                      "≤%.0f mm = 连边界 = design_float，否则进门禁" % bnd_tol_mm)
 
 
@@ -1611,7 +1611,7 @@ def float_defect_src(P_pos, P_tri, bsqp, S_pos, S_tri, vmap, th_defect=None, th_
     for sv, pj in enumerate(vmap[mapped]):
         acc[int(pj)].append(float(sd_s[sv]))
     d_src = np.full(len(P_pos), np.nan)
-    for pj, vals in acc.items():
+    for pj, vals in afo.items():
         d_src[pj] = float(np.median(vals))
     ok = ~np.isnan(d_src)
     # E1：目标间隙 = max(源件间隙, 净空)。源件**穿入**基线时 d_src<0，产物只须移到净空，
@@ -1621,7 +1621,7 @@ def float_defect_src(P_pos, P_tri, bsqp, S_pos, S_tri, vmap, th_defect=None, th_
     mask = ok & (d_src < th_hug) & (defect > th_defect)
     # 必要适配区：源件穿入（d_src<0）且产物已移到净空（defect 未超线）—— 单列，不进门禁
     na_mask = ok & (d_src < 0.0) & (defect <= th_defect)
-    A = cc.hm.triangle_areas(P_pos, P_tri)
+    A = hm.triangle_areas(P_pos, P_tri)
     tri_ok = mask[np.asarray(P_tri, np.int64)].all(1)
     na_tri = na_mask[np.asarray(P_tri, np.int64)].all(1)
     res = dict(criterion="float_defect = d_prod − max(d_src, clearance %.2f mm)（同一基线），"
@@ -1648,7 +1648,7 @@ def float_defect_src(P_pos, P_tri, bsqp, S_pos, S_tri, vmap, th_defect=None, th_
     blocks = []
     if tri_ok.any():
         sub = np.asarray(P_tri, np.int64)[tri_ok]
-        lab2, _sz = cc.hm.components(len(P_pos), sub)
+        lab2, _sz = hm.components(len(P_pos), sub)
         comp = lab2[sub[:, 0]]
         ar = A[tri_ok]
         for cid in np.unique(comp):
@@ -1699,7 +1699,7 @@ def prod_weights(path, P_pos, bundle_cache, want_mesh=""):
         if len(fit["positions"]) != len(P_pos):
             return None, [], "顶点数 %d ≠ 产物 %d" % (len(fit["positions"]), len(P_pos))
         return fit.get("weights4") or None, fit.get("mats") or [], None
-    slots = cv.dump_bundle(path, bundle_cache, 200, want_mesh or None, tag="m10")
+    slots = fo.dump_bundle(path, bundle_cache, 200, want_mesh or None, tag="m10")
     cand = [s for s in slots if s.get("fit") and not s.get("skip")]
     best = None
     for s in cand:
@@ -1733,11 +1733,11 @@ def run_m10(P_pos, P_tri, weights4, body_npz, skel_path, heel=(0.034, 21.2, 0.0)
     sk = cp.Skeleton(skel_path, prefer_pids=skd["bone_pid"])
     sk.set_anchors(skd["bone_pid"])
     edges, rest_len = m10_edges(V0, T)
-    rest_area = cc.hm.triangle_areas(V0, T)
-    pairs = cc.seam_pairs(V0, T)
-    lab, _sz = cc.hm.components(len(V0), T)
+    rest_area = hm.triangle_areas(V0, T)
+    pairs = fo.seam_pairs(V0, T)
+    lab, _sz = hm.components(len(V0), T)
     bones = sorted({nm for ws in (weights4 or []) for _w, nm in ws})
-    Wl1 = cc.weight_l1_vector(weights4, bones) if weights4 else None
+    Wl1 = fo.weight_l1_vector(weights4, bones) if weights4 else None
     clr = np.full(len(V0), 0.002)
     hug_mat = np.zeros(len(V0), bool)
 
@@ -1762,18 +1762,18 @@ def run_m10(P_pos, P_tri, weights4, body_npz, skel_path, heel=(0.034, 21.2, 0.0)
             bVp = sk.skin_indexed(bV, bW, bI, skd["bones"])
         else:
             Vp, bVp = V0.copy(), bV.copy()
-        bsqp = cc.hm.SurfaceQuery(bVp, bT)
-        entry, aux = cc.measure_pose(V0, T, Vp, bsqp, bVp, bT, edges, rest_len, rest_area,
+        bsqp = hm.SurfaceQuery(bVp, bT)
+        entry, aux = fo.measure_pose(V0, T, Vp, bsqp, bVp, bT, edges, rest_len, rest_area,
                                      pairs, lab, clr, hug_mat, auto_float=a.auto_float,
                                      excess_tol=a.excess_tol, loose=a.loose)
-        chord = cc.chord_metrics(Vp, T, bsqp, n=n_chord)
-        short = cc.short_edge_metrics(V0, Vp, T, edges, rest_len, Wl1)
+        chord = fo.chord_metrics(Vp, T, bsqp, n=n_chord)
+        short = fo.short_edge_metrics(V0, Vp, T, edges, rest_len, Wl1)
         flt = float_design_check(Vp, T, bsqp, lab=lab, hug_mat=hug_mat,
                                  auto_float=a.auto_float, clr=clr,
                                  excess_tol=a.excess_tol, loose=a.loose)
         _sdp = parity_cached(bsqp, Vp)          # 同一批点只查一次（M10 热点：重复 2–3 次）
         sd = np.clip(-_sdp, 0, None)            # 逐顶点 sink（ray-parity）
-        cons = sd_consensus(Vp, bVp, cc.hm.vertex_normals(bVp, bT), bT, sq=bsqp, sd_p=_sdp)
+        cons = sd_consensus(Vp, bVp, hm.vertex_normals(bVp, bT), bT, sq=bsqp, sd_p=_sdp)
         sink_p = np.clip(-cons["sd_parity"], 0, None)
         sink_n = np.clip(-cons["sd_normal"], 0, None)
         sink_c = np.clip(-cons["sd"], 0, None)
@@ -1843,7 +1843,7 @@ def run_m10(P_pos, P_tri, weights4, body_npz, skel_path, heel=(0.034, 21.2, 0.0)
         float_patch_cm2=worst(lambda e: e["floats"]["patch_cm2"]),
         float_absolute_hint=dict(patch_cm2=worst(lambda e: e["floats"]["patch_cm2"]),
                                  max_mm=worst(lambda e: e["floats"]["max_mm"]),
-                                 rule="cc.float_mask(auto_float)：以件自身中位间隙为基准的旧绝对口径，"
+                                 rule="fo.float_mask(auto_float)：以件自身中位间隙为基准的旧绝对口径，"
                                       "只做记录、不进判决（易把下摆/荷叶边算成缺陷）"),
         float_defect=(None if any(out[p]["float_defect"] is None for p in keys) else dict(
             patch_cm2=worst(lambda e: e["float_defect"]["patch_cm2"]),
@@ -2088,24 +2088,24 @@ def build_gate(rep):
             add("solo_iou_min", round(min(ious), 4), TH["solo_iou_min"], kind="lo", unit="IoU")
     if rep.get("M10"):
         w = rep["M10"]["worst"]
-        add("m10_sink_p95_mm", round(float(w["sink_p95_mm"]), 3), cv.TH["visible_mm"],
+        add("m10_sink_p95_mm", round(float(w["sink_p95_mm"]), 3), fo.TH["visible_mm"],
             note="顶点级有符号距离，**共识口径**（parity 与 k=1 法线同号才计；两态取紧）")
         add("m10_sink_disputed", int(w["sink_disputed"]), 0, unit="vert",
             status="PASS" if w["sink_disputed"] == 0 else "REVIEW",
             note="两态更差态的定号分歧顶点数（不参与 m10_sink_* 读数，只封顶 REVIEW）")
         add("m10_sink_normal_hint_mm", round(float(w["sink_normal_hint_max_mm"]), 3),
-            cv.TH["visible_mm"], status="HINT",
+            fo.TH["visible_mm"], status="HINT",
             note="旧 k=1 最近顶点法线口径的最大陷入深度（提示，不进判决）")
-        add("m10_sink_patch_cm2", round(float(w["sink_patch_cm2"]), 3), cv.TH["sink_patch_cm2"],
+        add("m10_sink_patch_cm2", round(float(w["sink_patch_cm2"]), 3), fo.TH["sink_patch_cm2"],
             unit="cm2")
-        add("m10_face_min_sd_mm", round(float(w["face_min_sd_mm"]), 3), cv.TH["visible_mm"],
+        add("m10_face_min_sd_mm", round(float(w["face_min_sd_mm"]), 3), fo.TH["visible_mm"],
             unit="mm", note="面级弦切：N=10 重心采样最小有符号距离（负=面心已穿体）",
-            status=("PASS" if w["face_min_sd_mm"] >= -cv.TH["visible_mm"] else
+            status=("PASS" if w["face_min_sd_mm"] >= -fo.TH["visible_mm"] else
                     ("HARD" if w["face_tris_inside"] > 0 else "REVIEW")))
         add("m10_face_inside_ratio", round(float(w["face_inside_ratio"]), 5), 0.0, unit="ratio",
             status=("PASS" if w["face_tris_inside"] == 0 else "HARD"),
             note="弦切采样落入体内的比例；重心在体内的三角 %d 个" % int(w["face_tris_inside"]))
-        add("m10_poke_fraction", round(float(w["poke_fraction"]), 5), cv.TH["poke_fraction"],
+        add("m10_poke_fraction", round(float(w["poke_fraction"]), 5), fo.TH["poke_fraction"],
             unit="ratio", note="四视角像素 poke（两态取紧）")
         add("m10_float_defect_mm",
             (None if w.get("float_defect") is None else
@@ -2126,26 +2126,26 @@ def build_gate(rep):
         add("m10_float_defect_cm2",
             (None if w.get("float_defect") is None else
              round(float(w["float_defect"]["defect_area_cm2"]), 3)),
-            cv.TH["float_patch_cm2"], unit="cm2",
+            fo.TH["float_patch_cm2"], unit="cm2",
             status=("N/A" if w.get("float_defect") is None else
-                    ("PASS" if w["float_defect"]["defect_area_cm2"] <= cv.TH["float_patch_cm2"]
+                    ("PASS" if w["float_defect"]["defect_area_cm2"] <= fo.TH["float_patch_cm2"]
                      else ("HARD" if w["float_defect"]["defect_med_worst_mm"]
                            > TH_FLOAT_DEFECT["hard_mm"] else "REVIEW"))),
-            note="源相对口径下「中位超 REVIEW 线」的缺陷块面积合计（阈值沿用 cv.TH.float_patch_cm2=%.1f cm²；"
-                 "幅值判定看 m10_float_defect_mm）" % cv.TH["float_patch_cm2"])
+            note="源相对口径下「中位超 REVIEW 线」的缺陷块面积合计（阈值沿用 fo.TH.float_patch_cm2=%.1f cm²；"
+                 "幅值判定看 m10_float_defect_mm）" % fo.TH["float_patch_cm2"])
         add("m10_float_absolute_hint_cm2", round(float(w["float_patch_cm2"]), 3),
-            cv.TH["float_patch_cm2"], unit="cm2", status="HINT",
-            note="旧绝对口径（cc.float_mask，件自身中位基准）的浮空块面积，**只记录不判**；"
+            fo.TH["float_patch_cm2"], unit="cm2", status="HINT",
+            note="旧绝对口径（fo.float_mask，件自身中位基准）的浮空块面积，**只记录不判**；"
                  "它会把源本已离体的下摆/荷叶边算成缺陷（下摆那 71.99 cm² 即此）")
-        add("m10_split_pairs", int(w["split_pairs"]), cv.TH["split_pairs"], unit="pair",
+        add("m10_split_pairs", int(w["split_pairs"]), fo.TH["split_pairs"], unit="pair",
             status=("PASS" if w["split_pairs"] == 0 else "HARD"))
-        add("m10_strain_p99", round(float(w["strain_p99"]), 4), cv.TH["strain_p99"], unit="ratio")
+        add("m10_strain_p99", round(float(w["strain_p99"]), 4), fo.TH["strain_p99"], unit="ratio")
         add("m10_short_edge_strain_max", round(float(w["short_edge_strain_max"]), 4),
-            cc.TH_STRAIN_P99, unit="ratio",
+            fo.TH_STRAIN_P99, unit="ratio",
             note="rest<2 mm 的短边单列（两端权重 L1 最大 %.3f）" % w["short_edge_weight_l1_max"])
         add("m10_short_edge_weight_l1", round(float(w["short_edge_weight_l1_max"]), 4),
-            cc.TH_SPLIT_W, unit="L1",
-            status=("PASS" if w["short_edge_weight_l1_max"] <= cc.TH_SPLIT_W else "REVIEW"))
+            fo.TH_SPLIT_W, unit="L1",
+            status=("PASS" if w["short_edge_weight_l1_max"] <= fo.TH_SPLIT_W else "REVIEW"))
     # ---- H1：并入 M12 / M13 / G3（fidelity_tear）六条新门禁
     tear = rep.get("tear") or {}
     if tear and not tear.get("error"):
@@ -3737,7 +3737,7 @@ def write_report(rep, gate, out):
 
     if rep.get("M10"):
         m10 = rep["M10"]
-        L.append("## M10 穿模域（两态；算子 import 自 cloth_check = cloth_verify）")
+        L.append("## M10 穿模域（两态；算子来自 fidelity_ops）")
         if not m10.get("worst"):
             L.append("- 未跑成：%s" % m10.get("error", "?"))
         else:

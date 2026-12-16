@@ -83,7 +83,7 @@
 | `verify_acc.py` | 饰品三件套验收（包/网格/贴图绑定/清单行/缩略图），默认读游戏目录；模板包里有多件时必须 `--mesh` 点名 |
 
 > 饰品的网格没有骨骼、顶点在外置 `.resS` 流里、通道里没有 tangent——这三条让它和服装线工具不通用，
-> 具体坑与判据见 `docs/parts/27-挂点-饰品与配饰.md`。配件的互穿验收仍用 `cloth_pair.py`（见 docs/parts/27-挂点-饰品与配饰.md）。
+> 具体坑与判据见 `docs/parts/27-挂点-饰品与配饰.md`。配件的互穿验收走 `acc_view.py --extra` 的同空间叠画与三角求交（见该篇 §2.10 附加门）。
 
 ## 头部线（外来整头 / 脸壳）
 
@@ -122,10 +122,11 @@
 
 | 脚本 | 作用 |
 | --- | --- |
-| `cloth_verify.py` | **通用检验入口**：`prepare` 缓存素体+骨架；`check --bundle <任意服装包>` 自动发现槽位/材质/权重并跑五类缺陷，输出 HARD/REVIEW/PASS + JSON |
-| `cloth_check.py` | 五类缺陷（陷入/浮空/像素穿模/变形/分裂），JSON + 热力渲染；`--auto-float` |
-| `cloth_report.py` | 按材质验收表，`--align` 把基准换到对齐后的源网格 |
-| `cloth_pair.py` | 两件服装三角形相交 + 里层露头顶点，`PASS/FAIL` + JSON |
+| `orig_fidelity.py` | **四域主仪器**（M0–M11 + 门禁 + REPORT）：形状 / 贴图 / 穿模 / 还原度与源模型 + 素体双向比；`--selftest`、`--calibrate self\|pair\|transform`、`--prod-uv-quant none\|half`；参数与判据见 `docs/common/14-四域验收仪器.md` |
+| `fidelity_tear.py` | 断裂后三层：M12 可见裂痕 / M13 连通件分裂 / G3 折痕链；自带注入标定表与 `--selftest` |
+| `fidelity_ops.py` | 穿模域算子层与包解码：`prepare` 缓存素体+骨架；`dump_bundle` / `merged_skel` / `measure_pose` / `float_mask` / `chord_metrics`（阈值表 `TH`） |
+| `fidelity_fixlist.py` | 读数 → 可执行工单：定位 + 推荐算子 + 豁免判定 + 回归护栏；`--selftest` |
+| `fidelity_probe.py` | 已知答案注入集：10 用例 / 50 条断言，判据 `fails == []` |
 | `cloth_pose.py` | 骨架 LBS 摆姿（**不进预览器**：预览器只认原姿势 / T-pose 两档）；`set_heel(h,a,t)` / `--heel 0.05,25,15` 是 HC 高跟鞋插件的摆脚语义（局部后乘、`cf_n_height` 绝对覆盖） |
 | `heel_pose.py` | 高跟两态一条命令：按插件语义摆脚 → 读数（`sole_min_y` / `shoe_inside_body` / `foot_out` / `edge_ratio` / `lift` / `collar`）+ 摆姿 npz + PNG（默认 `front,left,three,feet`，默认口径 `game` = 游戏口径：单 z-buffer、按材质 `_Cull`、不遮素体；视角与屏幕 x 均以角色为准——`left` 机位在 −x、`right` 在 +x，出图与实机同手性）；`--body-only` 验证抬 `height` 后脚仍落地 |
 | `shoes_delivery_check.py` | 鞋类**成品交叉校验**：包内顶点数 = 渲染器名 = 预设文件名 = 列表行，缩略图 Sprite 已注册、预览计数齐；只读 `dist/Sparkle_Shoes`，`FAIL=0` 才收。列表/预设的期望值写在该文件头部常量里 |

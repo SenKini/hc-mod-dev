@@ -87,7 +87,7 @@ abdata/list/characustom/000_845033_hanabi_waistcharm.unity3d 腰饰列表行（I
 | 01b 自有权重 | POKE **1.27%**（tpose）= 模板读数，**不劣化** |
 | 图集 | `t_cf_top_parker01` 与源 artwork `衣服.png` **逐字节相同**（identical 100.0000%、mean\|d\| 0.00）→ 不重烘，保留 fix3 padded 版 |
 | `acc_check_set` | **FAIL**（骨索引 max 0/127、`o_cf_top_eri` 权重和 0）—— **模板包逐条相同**，按既定规则放行记录（eri 是 1 三角的哑对象） |
-| `cloth_verify tpose` | **FAIL HARD=1**，01b POKE 1.27% = **模板读数相同**，未劣化 |
+| 四域 M10（tpose） | **FAIL HARD=1**，01b POKE 1.27% = **模板读数相同**，未劣化 |
 
 部署轮实测：上衣包从 `c98791a9…`（8 393 095 B）换成本包，dist 与游戏目录两处 sha1 均 = `2cf5b1ac…`，
 连写两次幂等，鞋包 sha1 `276bde8f…` 未变；交叉校验 `check_top.py` **FAIL=0**（4 个渲染器各自 mesh 同名、
@@ -96,10 +96,10 @@ a/`a_sk`/01b 顶点各 **2770**、权重和 1.000000、主图 2048×1024 mip12�
 
 ## 验收（离线，装进游戏的同一批 bundle 复测）
 
-口径与阈值见 [docs/common/06](../../docs/common/06-验证与门禁.md)。通用入口：
+口径与阈值见 [docs/common/06](../../docs/common/06-验证与门禁.md) 与 [docs/common/14](../../docs/common/14-四域验收仪器.md)。通用入口：
 
 ```
-tools/cloth_verify.py check --bundle D:\game_copy\HC\abdata\chara\MOD\hanabi\cloth\hanabi_top01.unity3d --game D:\game_copy\HC --poses tpose
+tools/orig_fidelity.py --name top01 --src-npz <源导出.npz> --prod-bundle D:\game_copy\HC\abdata\chara\MOD\hanabi\cloth\hanabi_top01.unity3d --body work\verify\body.npz
 ```
 
 | 指标 | 上衣 | 内裤 |
@@ -108,13 +108,13 @@ tools/cloth_verify.py check --bundle D:\game_copy\HC\abdata\chara\MOD\hanabi\clo
 | 像素穿模（>0.5 mm 才算） | **0 / 39894 像素 = 0.00%** | **0 / 13908 = 0.00%** |
 | 姿态变形 strain p99 | 0.000 | 0.000 |
 | 缝分裂 | **0**（564 对，最大间隙 3.3e-13 mm） | **0**（234 对） |
-| 浮空（`cloth_verify` 绝对 5 mm 口径） | 面积 85.2 cm²、最大连续块 **72.0 cm²**、最坏处比自身基线高 14.6 mm | 面积 207.2 cm²、块 184.5 cm²、18.7 mm |
+| 浮空（M10 绝对口径，`m10_float_abs_cm2`） | 面积 85.2 cm²、最大连续块 **72.0 cm²**、最坏处比自身基线高 14.6 mm | 面积 207.2 cm²、块 184.5 cm²、18.7 mm |
 | 背吊带绝对间隙 | 平均 **2.84 mm**、最大 6.9 mm（回贴前 13.4 / 26.0），端头压在胸衣环上 | — |
-| 衣服间穿模（`cloth_pair`） | 上衣 ↔ 内裤：三角形相交 **0 对**、内裤露头 **0 / 3243** 顶点（层叠修前 998 对 / 309 顶点、最深 8.07 mm） | 同上 |
+| 件间交叉（M9 `inter_component`） | 上衣 ↔ 内裤：三角形相交 **0 对**（层叠修前 998 对 / 最深 8.07 mm） | 同上 |
 | 边长比 >1.5× 的边 | 衣服 40 / 6240（max 1.92、minE 0.11，集中在领口环 `y 1.36~1.42`、吊带端头与腰背弦切区 `y 0.98~1.05`）、脖饰 0 | 0 |
 | 三角形面积比出 `[0.6,1.7]` | 衣服 60 / 3190、脖饰 0 / 288 | 0 |
 
-浮空全部来自裙摆外扩（喇叭裙+蕾丝边本来就不贴腿），不是脱离身体；`cloth_check` 判 REVIEW 仅因该项，无硬缺陷。
+浮空全部来自裙摆外扩（喇叭裙+蕾丝边本来就不贴腿），不是脱离身体；该项在绝对口径下判 REVIEW，无硬缺陷。
 
 `preview/` 渲染（裸素体 + 无 BodyMask，最坏情况；素体自带的肌影/阴影网格在预览里显示为肩背上的深色块，游戏内由 shader 处理，不是服装本体）：
 
@@ -156,7 +156,7 @@ tools/ab/hc_write_mesh.py 写入 o_gloves_01（1677 v / 2756 t），UV1 固定�
 
 UV1 说明：模板手套的 UV1 不是第二套 UV，整个网格挤在 0.022×0.003 的小窗里（采样 DetailMask 的一个色块）。`hc_write_mesh` 默认拿 UV0 填 UV1，会让 shader 用 UV1 时跑到贴图别处；这里按模板 UV1 的中位值固定。
 
-验收（`tools/cloth_verify.py check` + `tools/glove_hands.py` 逐像素）：
+验收（`tools/orig_fidelity.py` 四域读数 + `tools/glove_hands.py` 逐像素）：
 
 | 指标 | 结果 |
 | --- | --- |

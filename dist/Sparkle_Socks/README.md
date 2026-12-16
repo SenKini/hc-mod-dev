@@ -45,7 +45,7 @@ manifest  CAB-a28ff1daef52885a71095add67e9b79a
 | `python -m mw gate check` 主包 | `HARD=0 / REVIEW=2 / PASS=39`；两条 REVIEW：① `identity.abName` unverifiable——`m_Name = chara/co_socks_010_00.unity3d` 是模板件名、≠ `m_AssetBundleName = chara/MOD/hanabi/cloth/hanabi_socks.unity3d`；② `runtime.probe` unverifiable——`work/probe/` 无合格真值（T02 尚未产出） |
 | `python -m mw gate check` 缩略图 | `HARD=0 / REVIEW=2 / PASS=22`；REVIEW：`skin`（包内没有可用的蒙皮渲染器）+ `runtime.probe`（同上无真值） |
 | `tools/ab/hc_validate_bundle.py`（4 个包） | 全部 `OK`：主包 2 737 419 B / 520 对象 / inner 2 文件 / externals 1 / preload 521 / container 3；缩略图 82 220 B / 5 对象；`add914_00` 1 687 B / 2 对象；列表 1 553 B / 2 对象 |
-| `tools/cloth_verify.py check --poses tpose` | **PASS**：sink `0`（`0.0%`，p95 `0.0 mm`）、float `0.0 cm²`、poke `0.00%`、strain p99 `0.000`、split `0` |
+| `tools/orig_fidelity.py`（M10，`--poses tpose`） | **PASS**：sink `0`（`0.0%`，p95 `0.0 mm`）、float `0.0 cm²`、poke `0.00%`、strain p99 `0.000`、split `0` |
 | `tools/acc_check_set.py` 专项（袜子三包） | **PASS**：CAB 唯一、AB 名唯一且无模板名残留；网格布局 `{0:40, 1:4, 2:32}`、权重和 1.000~1.000、骨索引 max 21/103 |
 | `tools/acc_check_set.py` 全量（`abdata`） | **PASS**：25 个包全列，CAB 全部唯一、AB 名全部唯一且无模板名残留 |
 | manifest 哈希一致 | `add914_00` 三条 bundle 的 16 字节 hash = 三个交付文件 md5，**3/3 OK** |
@@ -101,7 +101,7 @@ manifest  CAB-a28ff1daef52885a71095add67e9b79a
 - 脚部仍为源件开口态（脚趾/脚底开口），补形未做。
 - 法线为未焊接的三角面积加权法线（`tools/sock_pack.py` 的 normals 透传不生效，`fit.normals = null`，`hc_write_mesh` 走无 normals 分支），UV 缝处有硬边。
 - 未重测与 Sparkle_Shoes 同穿。
-- 只做了 T-pose 离线验收；未做摆姿与游戏内实拍（`cloth_verify` 的 strain p99 = 0、split = 0 是静置几何读数，不证明摆姿不炸）。
+- 只做了 T-pose 离线验收；未做摆姿与游戏内实拍（M10 的 strain p99 = 0、split = 0 是静置几何读数，不证明摆姿不炸）。
 - 门禁 REVIEW 两条的原因：`identity.abName`——包内 `m_Name` 仍是模板件名 `chara/co_socks_010_00.unity3d`，游戏按 AB 名还是容器名装载未实证；`runtime.probe`——`work/probe/` 无合格真值（T02 尚未产出）。
 - 四域验收残留 19 条 HARD 未清零，性质与数值见上节。
 

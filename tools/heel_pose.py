@@ -8,7 +8,7 @@
     cf_j_toes_L/R.localRotation   = base * Euler(toe, 0, 0)    # L/R 同式同号
 
 `base` 是静置态的局部旋转。落地由 `tools/cloth_pose.Skeleton.set_heel` /
-`posed_world` 正向算世界矩阵，蒙皮用 `Skeleton.skin_*`（与 `cloth_check` 同一条 LBS）。
+`posed_world` 正向算世界矩阵，蒙皮用 `Skeleton.skin_*`（与 `fidelity_ops` 同一条 LBS）。
 
 usage:
     python tools/heel_pose.py --bundle D:\\game_copy\\HC\\abdata\\chara\\co_shoes_00.unity3d \\
@@ -84,11 +84,11 @@ def load_skel(path):
 
 def load_body(path):
     if not path or not os.path.isfile(path):
-        raise InputError("素体 npz 不存在：%s（先 `tools/cloth_verify.py prepare --game <dir>`）"
+        raise InputError("素体 npz 不存在：%s（先 `tools/fidelity_ops.py prepare --game <dir>`）"
                          % path)
     b = hm.load_npz(path)
     if b["W"] is None or b["I"] is None:
-        raise InputError("%s 没有 weights / bone_indices，不能摆姿；用 cloth_verify prepare 的产物"
+        raise InputError("%s 没有 weights / bone_indices，不能摆姿；用 fidelity_ops prepare 的产物"
                          % path)
     return b
 
@@ -130,11 +130,11 @@ def shoe_from_fit(path):
 
 
 def shoe_from_bundle(bundle, cache, mesh=None, prefab=None, min_verts=200):
-    """现场解码（`cloth_verify.dump_bundle` 是既有的取包路径：通道表来自 geom_dump）。"""
-    import cloth_verify as cv
+    """现场解码（`fidelity_ops.dump_bundle` 是取包路径：通道表来自 geom_dump）。"""
+    import fidelity_ops as fo
     if not os.path.isfile(bundle):
         raise InputError("包不存在：%s" % bundle)
-    slots = cv.dump_bundle(bundle, cache, min_verts, prefab=prefab)
+    slots = fo.dump_bundle(bundle, cache, min_verts, prefab=prefab)
     cand = [s for s in slots if "fit" in s]
     if mesh:
         cand = [s for s in cand if mesh in (s.get("mesh") or "") or mesh in (s.get("go") or "")]
@@ -154,7 +154,7 @@ def shoe_from_bundle(bundle, cache, mesh=None, prefab=None, min_verts=200):
 
 
 def ensure_bones(sk, doc, shoe, bundle, cache, skel_path):
-    """鞋件若用了素体骨架没有的骨（裙/飘带/配件自带的链），按 `cloth_verify.merged_skel`
+    """鞋件若用了素体骨架没有的骨（裙/飘带/配件自带的链），按 `fidelity_ops.merged_skel`
     的同一口径把包里的 Transform 并进来；鞋件的骨本来就在素体骨架上时直接跳过。"""
     need = set()
     if shoe["weights4"]:
@@ -168,9 +168,9 @@ def ensure_bones(sk, doc, shoe, bundle, cache, skel_path):
     if not bundle:
         out["unresolved"] = missing
         return sk, out
-    import cloth_verify as cv
+    import fidelity_ops as fo
     try:
-        merged = cv.merged_skel(skel_path, bundle, cache)
+        merged = fo.merged_skel(skel_path, bundle, cache)
     except Exception as exc:                                    # noqa: BLE001
         out["unresolved"] = missing
         out["error"] = "%s: %s" % (type(exc).__name__, exc)
@@ -535,7 +535,7 @@ def print_readings(read, vd):
 def build_parser():
     ap = argparse.ArgumentParser(
         prog="heel_pose", description="HC 高跟鞋插件的摆脚语义 -> 读数 + 图（离线，不启动游戏）")
-    ap.add_argument("--bundle", help="鞋/服装包（现场解码，走 cloth_verify.dump_bundle）")
+    ap.add_argument("--bundle", help="鞋/服装包（现场解码，走 fidelity_ops.dump_bundle）")
     ap.add_argument("--fit", help="fit json（带 weights4）或 geom_dump 的 npz（配 --fit-bones）")
     ap.add_argument("--fit-bones", dest="fit_bones",
                     help="--fit 给 npz 时，该网格自己的 skel_dump.json（bone_indices 的骨序）")

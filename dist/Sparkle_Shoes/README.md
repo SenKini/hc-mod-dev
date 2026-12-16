@@ -33,7 +33,7 @@ BepInEx/plugins/SwdzHighheels/config/o_shoes_huahuo01_618.json  高跟预设（1
 - 高跟参数：`height 0.034` / `angle 21.2` / `toe 0`（21.2° = 源件鞋腔自身倾角）。预设与渲染器名、顶点数三处互相印证：`o_shoes_huahuo01` / 618 / `o_shoes_huahuo01_618.json`。
 - 校验（对**成品包**复跑）：
   - `heel_pose`：鞋底最低 **−0.0 mm**（目标 0 ± 2）、脚出鞋外 **0/1128**（原版基线 48 点 / 6.5 mm）、鞋进身体 **0/618**（最深 −0.9 mm，原版基线 138 点 / 12.2 mm）、边长比 `1.000…1.000` 出带 0 条，VERDICT OK。
-  - `cloth_verify --poses tpose`：陷入 0、像素穿模 0.00%、T-pose 应变 p99 0.000、缝分裂 0、浮空 0.3 cm²，PASS。
+  - 四域 M10（`--poses tpose`）：陷入 0、像素穿模 0.00%、T-pose 应变 p99 0.000、缝分裂 0、浮空 0.3 cm²，PASS。
   - `hc_equiv`：主包 / 缩略图包 / 列表行包 HARD=0（整目录 batch 亦 HARD=0）；`hc_validate_bundle` 三包全 OK。
 
 ## 已知限制
@@ -65,7 +65,7 @@ BepInEx/plugins/SwdzHighheels/config/o_shoes_huahuo01_618.json  高跟预设（1
 鞋包**未修改**（sha1 `276bde8f4eb2f52233f64d3af9e3134576828427` 未变，部署轮的 `deploy_report.json` 里 `shoes_untouched` 两项均同此值），同穿问题在袜侧解决：
 当前配套袜包 `hanabi_socks.unity3d` = sha1 `61173ce5b5fcc1f188d2342c24226c66771df59a` / 2 734 534 B（源件忠实 + **脚部保持源开口态**，**1440 v / 1972 t**，见 `dist/Sparkle_Socks/README.md`）。
 同穿已于本轮对当前 1440 v 包复测（鞋包解码 `o_shoes_huahuo01` 618 v / 900 t，与摆姿输入逐点差 `0.000000 mm`；两态 `height 0.034 / angle 21.2 / toe 0`）。
-判据：`tools/cloth_pair.py --inner a` + 归类脚本 `classify_pair.py`（过程脚本，不入库）（`docs/common/06 §20.4`；`collar-cut 3 mm / band 10 mm / poke-tol 1 mm / poke-gate 20 mm`；u 门槛 `floor+margin 0.4 mm`）。
+判据：件间交叉（M9 `inter_component`）+ 归类口径（过程脚本，不入库）（`docs/common/06 §10.4`；`collar-cut 3 mm / band 10 mm / poke-tol 1 mm / poke-gate 20 mm`；u 门槛 `floor+margin 0.4 mm`）。
 
 | 版本 | 静态 相交 / 露头 / c | 高跟 相交 / 露头 / c | 静态 三角内部下沉 | 高跟 三角内部下沉 |
 | --- | --- | --- | --- | --- |

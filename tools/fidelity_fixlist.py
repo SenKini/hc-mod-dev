@@ -260,7 +260,7 @@ SPEC = {
         forbidden="只按顶点判"),
     "m10_sink_disputed": dict(
         label="陷入争议点（射线奇偶与法向提示不一致）",
-        op="先仪器复核（换符号口径 tools/cloth_check.py TriQuery.signed），再决定是否动几何",
+        op="先仪器复核（换符号口径 `mw.core.mesh.TriQuery.signed`），再决定是否动几何",
         basis="docs/common/01 §6（符号用 TriQuery.signed，射线奇偶在未焊合边界上不可靠）",
         forbidden="按争议点直接推几何"),
     # ---- 浮空

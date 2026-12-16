@@ -4,7 +4,7 @@
 The vertex-based sink test only looks at vertices, so a garment whose vertices sit
 `clearance` outside the body can still show skin through it: a large flat triangle
 chording across a concave body region (lumbar curve, waist) dips below the body's own
-polygon surface.  The pixel test (cloth_check's poke-through) sees it, the vertex test
+polygon surface.  The pixel test (`fidelity_ops.poke_through`) sees it, the vertex test
 does not.
 
 This tool samples each triangle's interior, finds the ones that cut in, and pushes the
