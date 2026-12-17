@@ -48,7 +48,7 @@ abdata/list/characustom/000_845050_hanabi_head01.unity3d   列表行（ID 845050
 | 眉 / 睫 / 眼睑 | 材质 + 贴图 | `cm_m_mayuge_hanabi` → `cf_eyebrow_abs`、`cm_m_eyelash_up_hanabi` → `cf_eyelash_up_03`、`cm_m_eyelid_hanabi` → `cf_t_head` |
 | 脸型 | 51 个 `shapeValueFace`（预设）→ shape 表 → 骨 TRS | 交付包内表为 stock `cf_anmShapeHead_00`；脸型随**预设**而非网格 |
 
-**两条实测约束**（详见 `docs/parts/26B-面部-脸皮与妆面通道.md`）：
+**两条实测约束**（详见 `docs/parts/26C-面部-路线定案与整头合并.md` 附录 B）：
 
 1. 脸皮只有"头件自带材质 + 包内静态图集"这条路能上屏。默认材质 `cf_m_head_00` 的 `_Create_jm_main_skin_head` 是游戏运行时合成的 RenderTexture，`bo_head` 第 11–14 列的贴图不参与（贴图纸上画标记两轮实测均不显）。
 2. 图集与网格成对：`cf_t_head` 的 UV 属于本包那颗 `cf_O_face`，不是 `oo_base` 的 stock 网格。

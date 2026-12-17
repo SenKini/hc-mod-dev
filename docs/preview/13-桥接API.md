@@ -109,7 +109,7 @@ pos   = target + dist * (cos(pitch)sin(yaw), sin(pitch), cos(pitch)cos(yaw))
 
 | 键 | 类型/默认 | 含义 |
 | --- | --- | --- |
-| `cloth` | `"top:<行id>,bot:<行id>"` | 按列表行穿衣服：`<槽>:<行 id>`，槽名 `top`/`bot`/`bra`/`shorts`/`gloves`/`panst`/`socks`/`shoes`，值 `-1` = 脱掉。走游戏自己的 `ChangeClothes*`，等价于在 maker 里点那件 |
+| `cloth` | `"top:<行id>,bot:<行id>"` | 按列表行穿衣服：`<槽>:<行 id>`，槽名 `top`/`bot`/`bra`/`shorts`/`gloves`/`panst`/`socks`/`shoes`，值 `-1` = 脱掉。走游戏自己的 `ChangeClothes*`，等价于在 maker 里点那件。**注意**：maker 内 `HumanCustom.Human` 在 `LoadCharaFile` 后失效（见 §13.4）；视觉验收需插件 v85+ 重绑活 Human（`await LoadChara` 的 `UniTask<Human>` 再 `AssignCoordinate`/`Reload`/重绑骨与渲染器），旧插件下 maker 里只做数据层断言 |
 | `clothPath` | `reload` | 穿不上时的备选路径：`reload` = 重读 coordinate（`ReloadCoordinate`）再把 `cloth` 的槽逐个套上 |
 | `cstate` | `"top:half"`、`"all:clothing"` | 驱动 `ChaFileDefine.ClothesState`：`clothing`(=`0`，全着衣) / `half`(=`1`，半脱) / `naked`(=`2`，脱掉)；`all`/`*` 走 `SetClothesStateAll`，日志回读 `GetClothesStateType` |
 | `clothRend` | 名字子串，如 `o_cf_top_parker01` | 把下面三个键的改动**只**限到名字含该子串的渲染器；不给 = 全身上所有穿着材质（会误伤内衣） |
@@ -121,7 +121,7 @@ pos   = target + dist * (cos(pitch)sin(yaw), sin(pitch), cos(pitch)cos(yaw))
 | `scene` | `maker`/`freeh`/`title` | 切场景（`Manager.Game.LoadSceneAsync`，等场景就绪再回执） |
 | `hstart` / `hmap` / `hmale` | 卡路径 / int / 男卡路径 | 自由H开局：填 `HSceneManager.PngFemales[0]`+`PngMale`+`MapID` 调 `LoadHScene()`；`hmap` 默认 0，`hmale` 不给则自动取 `UserData/chara/male` 第一张 |
 | `cardNew` | 1 | 新建默认角色（`HumanData` 重置） |
-| `cardLoad` / `cardSave` | 卡路径 | 加载（`LoadCharaFile`，Edit flags）/ 保存（`SaveCharaFile`，目录相对 `UserData`） |
+| `cardLoad` / `cardSave` | 卡路径 | 加载（`LoadCharaFile`，Edit flags）/ 保存（`SaveCharaFile`，目录相对 `UserData`）。`cardLoad` 路径只给相对 `UserData/chara/female` 的**文件名**（如 `<卡名>.png`）：插件基址已含 `chara/female/`，给全相对路径会二次拼接失败 |
 | `cardEdit` | `"姓,名,性格"` | 改 `Parameter`（性格 -1=不改） |
 | `cardInfo` | 1 | 把 `Parameter` 快照写进 `result.json` 的 `card` |
 | `shot` | 0 | 0=只做动作不截图（纯场景/卡操作） |
@@ -138,7 +138,7 @@ pos   = target + dist * (cos(pitch)sin(yaw), sin(pitch), cos(pitch)cos(yaw))
 ## 3b. 场景控制、角色卡与机器回执
 
 - **全局驱动**：`Manager.Sound.Update` 的 postfix 驱动 `GlobalTick`，maker 之外（title/freeh/hscene）也能跑队列；maker 内仍由 `HumanCustom.Update` 驱动。切场景用 step 97 挂起队列、`WaitScene` 轮询就绪（90s 超时写错误回执）。
-- **`result.json`**：每条命令处理完写 `{seq,i,out,ok,scene,card,errors,ts,pos,hstate}`。`scene`∈maker/freeh/hscene/title/boot/…；`card` 是卡操作时的 `Parameter` 快照；`errors` 收集命令级异常；H 场景下 `pos` = 女角色 0 号的世界坐标、`hstate` = 一行 H 运行时状态（`mode/modeCtrl/ccFem/cf0/ft0/cm0`…），**不看图也能判定开局是否真的摆好位**。**外部工具按 `seq` 等回执，不要只数 PNG**。
+- **`result.json`**：每条命令处理完写 `{seq,i,out,ok,scene,card,errors,ts,pos,hstate}`；数组**逐条覆盖、只留末条**（不是累积历史）。逐 `seq` 审计请用 `bridge.log` 行 + PNG 清点，不要等 `result.json` 数组凑齐。`scene`∈maker/freeh/hscene/title/boot/…；`card` 是卡操作时的 `Parameter` 快照；`errors` 收集命令级异常；H 场景下 `pos` = 女角色 0 号的世界坐标、`hstate` = 一行 H 运行时状态（`mode/modeCtrl/ccFem/cf0/ft0/cm0`…），**不看图也能判定开局是否真的摆好位**。**外部工具按 `seq` 等回执，不要只数 PNG**（注意回执文件只保留末条，见上）。
 - **非 maker 截图**：`ShootCam` 优先 `ScreenCapture.CaptureScreenshotAsTexture()`（含 UI），失败回退 `camera.Render`+`ReadPixels`；`frame:0` 保留游戏相机，适合拍 FreeH/标题界面。
 - **角色卡 API 口径**：`SaveCharaFile`/`LoadCharaFile` 的 `Nullable<byte> sex` **不能传 null**（会 NRE），传卡内 `Parameter.sex`（女=1）；路径相对 `UserData`（`UserData/chara/female`）。
 - **自由H开局坑**（三条都会让角色停在原点，且**都不报错**）：
@@ -151,7 +151,7 @@ pos   = target + dist * (cos(pitch)sin(yaw), sin(pitch), cos(pitch)cos(yaw))
 
 ## 3c. 能力层：`python -m mw live`
 
-桥接的 Python 侧在 `mw/live/`：`endpoints.py`（路径 / 门控 / 回执 / 日志）、`process.py`（起停与残留核对）、`commands.py`（键表与取值校验）、`round.py`（一轮的编排）、`driver.py`（对上层暴露的能力对象）。没有中间协议层，直接用命令行驱动：
+桥接的 Python 侧在 `mw/bridge/`：`endpoints.py`（路径 / 门控 / 回执 / 日志）、`process.py`（起停与残留核对）、`commands.py`（键表与取值校验）、`round.py`（一轮的编排）、`driver.py`（对上层暴露的能力对象）。没有中间协议层，直接用命令行驱动：
 
 | 子命令 | 作用 |
 | --- | --- |
@@ -292,11 +292,8 @@ anim.Update(0f);
 $py = '<python>'            # 见 common/01
 $work = '<work>'            # 过程根，默认 <仓库根>/work
 
-# 一轮抓图：清旧图 -> 启动(-hcbridge) -> 进 maker -> 投 cmd.json -> 等出齐 -> 收图 -> 杀进程
+# 一轮抓图：清旧图 -> 启动(-hcbridge，默认经 shell) -> 进 maker -> 投 cmd.json -> 等出齐 -> 收图 -> 杀进程
 & $py -m mw live round --cmd-json <work>\bridge\cmd_<轮次>.json --dest <work>\bridge\round<N>
-
-# 宿主是沙盒/无交互会话时：改用 shell 启动，命令文件先落位、用 enable.flag 武装（脚本现默认即此路，--no-via-shell 才直接 spawn）
-& $py -m mw live round --cmd-json <work>\bridge\cmd_<轮次>.json --dest <work>\bridge\round<N> --via-shell
 
 # 已在游戏里（带 -hcbridge 启动）：只投命令
 & $py -m mw live send --cmd-json $work\bridge\cmd_<轮次>.json
@@ -304,9 +301,9 @@ $work = '<work>'            # 过程根，默认 <仓库根>/work
 
 命令文件放哪都行，`--cmd-json` 接路径（`-` 读 stdin）；`--dest` 缺省时收到 `<work>\bridge\<命令文件名>/`。全部子命令见 §3c。
 
-**为什么要 `--via-shell`**：从被注入的环境里起的子进程会带上宿主的 `tsbx.dll`，游戏一加载就 `0xc0000005` 崩在它里面（事件查看器里能看到"错误模块 tsbx.dll"）。`explorer.exe` 走用户 shell，子进程不继承这层注入；代价是 shell 没法传命令行参数，所以改用 `enable.flag` 武装，插件读过即删。脚本在**任何退出路径**都会清掉这个 flag 并核对残留进程数。
+**为什么默认经 shell 启动**：从被注入的环境里起的子进程会带上宿主的 `tsbx.dll`，游戏一加载就 `0xc0000005` 崩在它里面（事件查看器里能看到"错误模块 tsbx.dll"）。`explorer.exe` 走用户 shell，子进程不继承这层注入（现行 `mw live round` 默认走此路，无额外参数）；代价是 shell 没法传命令行参数，所以改用 `enable.flag` 武装，插件读过即删。脚本在**任何退出路径**都会清掉这个 flag 并核对残留进程数。
 
-`python -m mw live send` 是轻量客户端（投命令 + 轮询出图 + tail 日志），命令样例见 `mw/live/plugin/cmd.sample.json`。
+`python -m mw live send` 是轻量客户端（投命令 + 轮询出图 + tail 日志），命令样例见 `mw/bridge/plugin/cmd.sample.json`。
 
 ## 10. 限制与口径
 
@@ -317,7 +314,7 @@ $work = '<work>'            # 过程根，默认 <仓库根>/work
 | 姿势 | 只有 `tpose` / `default` 两档（手臂水平那个 T 字与进本轮时的原站姿）；原控制器会被钉在隐藏对象上直至进程退出 |
 | 表情 | 通道名按子串匹配，写错名字只记 `expr: no channel`；预设表覆盖常用的笑/闭眼/怒/悲/心/真面目/嘟嘴/吻，其余用 `exprSet` 直写 |
 | NSFW | 渲染级过滤，只挡渲染器；贴图级的裸露（素体本身）不处理，靠 `subject=head` 或 `hide` 收窄 |
-| 分辨率 | `size` 会传给 `TakeScreenshot`，但出图实测恒为 1280×720（渲染目标上限），不要指望靠它出 4K |
+| 分辨率 | `size` 会传给 `TakeScreenshot`，但会被渲染目标上限覆盖（实测 1280×720 或 1920×1080），不要指望请求尺寸 |
 | 进程 | 每轮开始前必须没有残留的 `HoneyCome` 进程；`mw live round` 结束时杀进程并核对为 0，同时清 `enable.flag` |
 
 ## 11. 故障排查
@@ -328,7 +325,7 @@ $work = '<work>'            # 过程根，默认 <仓库根>/work
 | 改了插件源码但行为一点没变 | 只重编没部署：`python -m mw live build --deploy` 会把 DLL 同时写到 `<work>/bridge/` 与 `<HC>/BepInEx/plugins/`；只写了前者的话游戏跑的还是旧 DLL，日志首行的 `Load ok vNN` 能看出跑的是哪个构建（见 §12） |
 | 插件完全没动作 | 启动参数里有没有 `-hcbridge`；日志首行应是 `Load ok vNN active=True`（NN 为插件源码里写死的当前版本号），否则是 `idle: not a bridge launch` |
 | 新加的命令字段完全无效（日志版本号也不变） | `BepInEx/plugins/` 里是不是有同一插件的第二份 DLL（如 `*.backup.dll`）：BepInEx 会加载旧那份，且不报错。备份要移出 plugins |
-| 游戏一启动就退出，BepInEx 一行日志都没有 | 启动方式：直接 spawn 的子进程带 `tsbx.dll` 注入会崩；改用 `--via-shell`（explorer） |
+| 游戏一启动就退出，BepInEx 一行日志都没有 | 启动方式：直接 spawn 的子进程带 `tsbx.dll` 注入会崩；改用默认的 shell（explorer）启动 |
 | 图里空无一人 | `cullingMask` 被算成 0（可见性把该层全关了）：看日志 `frame ... mask=` |
 | 身体出图叠了多套衣服 | 用成了强制 `enabled=true` 的旧语义；body 模式应回放初始状态，日志 `visibility mode=body` |
 | 换头后头件全丢 / `expr: no face renderers` | 渲染器缓存没重建：日志应有 `renderer cache N -> N (headpieces=11 face=1)`；没有就是跑的是旧 DLL |
@@ -413,13 +410,9 @@ csc.exe /nologo /noconfig /nostdlib+ /unsafe /target:library /deterministic+ /ou
 2. 修法：写坐标 `Hair.parts` 时按 `HumanHair` 次序落槽（槽0←后发、槽1←前发，`id` 与 `bundleId` 同写），
    再 `HumanCoordinate.AssignCoordinate(Plain, coord)` + `ChangeHair(true)`；不要用 `ChangeHair(kind,id,bool)` 逐槽写。
 
-### 13.4 maker 的视觉限制（路线 A）
+### 13.4 maker 内的视觉验收
 
-maker（`CharaCustom`）里 `HumanCustom.Human` 处于 `_disposed`，`cloth.Clothess[*]._objClothes/_infoClothes`、
-`hair.Hairs[*]._objHair/_renderers` 全为 `null`，`HumanComponent` 计数 0 —— 任何 `ChangeClothes*`/`ChangeHair`
-都会 `NullReferenceException`，`ChangeCoordinateTypeAndReload` 会 `ObjectDisposedException`。
-maker 侧因此**只做数据层断言**（卡里读出的 id 列表、坐标槽位），视觉验收一律迁到 H 场景做；不要为"让 maker 变好看"
-反复试写入接口（实测：所有入口调用成功但像素变化 0.0215，等于没变）。
+v85+ 插件在 `LoadCharaFile` 后重绑活 Human（`await LoadChara` 的 `UniTask<Human>` 再 `AssignCoordinate`/`Reload`/重绑骨与渲染器），可在 maker 内做服装/头发视觉验收（见 §3.7 `cloth` 注）。旧插件下 maker 内 `HumanCustom.Human` 处于 `_disposed`，只能做数据层断言。
 
 ### 13.5 场传递工具（表情通道）用法
 

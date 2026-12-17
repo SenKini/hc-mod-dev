@@ -16,7 +16,7 @@ and before any merge or reorder.
 
 Usage
 -----
-  blender --background <head.blend> --python tools\\head_src_export.py -- out\\scratch\\src_head.npz
+  blender --background <head.blend> --python tools\\head_src_export_v2.py -- out\\scratch\\src_head.npz
   python tools\\head_expr.py --bundle out\\scratch\\h67.unity3d --out out\\scratch\\h68.unity3d
   python tools\\head_expr.py --bundle ... --out ... --list      # print the channel table only
 """

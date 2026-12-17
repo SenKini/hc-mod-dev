@@ -2,11 +2,16 @@
 
 只保留服装制作**当前在用**的脚本 + `ab/`（打包与写网格核心）。预览 / 门禁 / 离线内核 / 桥接**不在这个目录**：它们在独立中间件 **hc-mw**（模块名 `mw`，见 [`docs/common/01-环境与工具链.md`](../docs/common/01-环境与工具链.md) §1），本目录的脚本一律 `import mw` 而不是自带一份。完整用途与命令见 [`docs/common/01`](../docs/common/01-环境与工具链.md)，流程见 [`docs/parts/21-服装-上衣与下装.md`](../docs/parts/21-服装-上衣与下装.md)。
 
+**已知缺陷 / 坑**：
+- `head_fix._SRC_FACE_GROUPS` 的组名写死花火中文；新源需运行时补组名或传 `--src-face-mat`。
+- `mw geom dump` 对 `m_IndexFormat=1`（u32）误按 u16 解析索引（已知中间件缺陷）；核对三角数请用自写 u32 解析。
+- `mw preview render --fit` 入口崩溃（`material_color` AttributeError），已知缺陷。
+
 ## 取证 / 查看
 
 | 脚本 | 作用 |
 | --- | --- |
-| `mw geom list\|dump`（中间件） | 查 bundle 内容；把某网格导出成 npz（顶点/法线/UV/权重/三角形）。**任何离线分析前先 dump**；多段顶点流（发型）也能解，维度按 offset **分 stream** 反推 |
+| `mw geom list\|dump`（中间件） | 查 bundle 内容；把某网格导出成 npz（顶点/法线/UV/权重/三角形）。**任何离线分析前先 dump**；多段顶点流（发型）也能解，维度按 offset **分 stream** 反推。⚠️ `m_IndexFormat=1`（u32）索引会被误按 u16 解析，三角数核对用自写 u32 解析 |
 | `skel_dump.py <bundle> <mesh> <out.json>` | 导出骨架 rest 变换（每个 Transform 的局部 pos/rot/scale + father）与某网格的 SMR 骨序（Unity 四元数是 x,y,z,w） |
 | `blend_geom_export.py` | Blender 无头：`.blend` 任一 obj → 同格式 npz（世界坐标、按材质记 tri_mat），基线/视图工具的源侧输入 |
 | `probe_cloth.py list\|bundle` | 解列表行（ChaListData）/ 丢包内 GameObject、SMR、材质、贴图 |
@@ -116,7 +121,7 @@
 | `mw gate check\|batch\|neg` | **等价门禁**：`check --bundle <包>` 逐行给 `HARD`/`REVIEW`/`PASS` 并带 `data-equal:` / `unverifiable:` 证据；`batch --root <交付目录>` 扫整套；`neg` 跑 13 个负样本回归。退出码 0 PASS / 1 HARD / 2 REVIEW / 3 输入错误。`runtime.probe` 在没有运行时真值时恒为 REVIEW |
 | `mw kernel selftest\|snapshot\|lists`（中间件） | **离线内核**：`selftest` 跑 9 项不依赖游戏的自检；`snapshot --all-samples --out <目录>` 按统一 schema 出 6 件快照；`lists` 校验全部列表链 |
 | `mw kernel compare`（中间件） | 内核快照 vs 运行时真值的逐字段 `max\|Δ\|` 表；缺真值即 `NO-TRUTH` |
-| `mw preview render\|check`（中间件） | **预览调试器（唯一渲染入口）**：`render` 一条命令出图，三种输入（`--bundle` 现场解码 / `--snapshot` 只读快照 / `--fit + --body` 旧摆姿几何）共用同一颗光栅，六类部位 × 五模式（`game/texture/flat/heat/nofill`；**默认 `game`** = 游戏口径：单 z-buffer、按材质 `_Cull` 单双面、不遮素体、按颜色槽相乘（`_Main_texture × lerp(_Main_color_01, _Main_color_02, _Main_color_mask.g)`，线性空间，色槽没置白就照实发暗/染色）；所有模式都按包内 `activeSelf` / `activeInHierarchy` / `Renderer.enabled` 剔除游戏不画的件）× 默认三视图/真值机位/近景（`waist`/`neck`/`hem`/`feet`）；**姿势只两档**（原姿势 / T-pose，`--pose`）；`check` 对单包/整目录一次出 `HARD/REVIEW/PASS` 逐行证据（与 `mw gate` 同源）+ 有真值时三判据 + `debug.json`。`flat` 分样本件色（`--flat-color`）与参照件色（`--flat-body-color`） |
+| `mw preview render\|check`（中间件） | ⚠️ `render --fit` 入口崩溃（`material_color` AttributeError，已知缺陷）。**预览调试器（唯一渲染入口）**：`render` 一条命令出图，三种输入（`--bundle` 现场解码 / `--snapshot` 只读快照 / `--fit + --body` 旧摆姿几何）共用同一颗光栅，六类部位 × 五模式（`game/texture/flat/heat/nofill`；**默认 `game`** = 游戏口径：单 z-buffer、按材质 `_Cull` 单双面、不遮素体、按颜色槽相乘（`_Main_texture × lerp(_Main_color_01, _Main_color_02, _Main_color_mask.g)`，线性空间，色槽没置白就照实发暗/染色）；所有模式都按包内 `activeSelf` / `activeInHierarchy` / `Renderer.enabled` 剔除游戏不画的件）× 默认三视图/真值机位/近景（`waist`/`neck`/`hem`/`feet`）；**姿势只两档**（原姿势 / T-pose，`--pose`）；`check` 对单包/整目录一次出 `HARD/REVIEW/PASS` 逐行证据（与 `mw gate` 同源）+ 有真值时三判据 + `debug.json`。`flat` 分样本件色（`--flat-color`）与参照件色（`--flat-body-color`） |
 | `mw iou check` | 真值三判据（位置/形状/贴图）核对；真值出图经内部后端 `mw/preview/truth.py`（无独立 CLI/页面），被 `mw preview check --truth` 复用，阈值不变 |
 
 ## 验收
