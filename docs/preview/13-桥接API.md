@@ -1,6 +1,6 @@
 # 13 桥接 API
 
-让**游戏自己**画出你要看的那一帧：零点击进 maker、按命令数组摆机位、出 PNG、测毕杀进程。离线部分见 [12-离线预览器](12-离线预览器.md)。本篇只讲接口与用法（改插件源码本身的编译配方 / 注入约束 / IL2CPP 限制在 §12），面部判据表在 [26-头部-面部与头](../parts/26-头部-面部与头.md)。
+让**游戏自己**画出你要看的那一帧：零点击进 maker、按命令数组摆机位、出 PNG、测毕杀进程。最终视觉验收统一走本篇（§14）；离线预检与诊断见 [12-离线预览器](12-离线预览器.md)。本篇只讲接口与用法（改插件源码本身的编译配方 / 注入约束 / IL2CPP 限制在 §12），面部判据表在 [26-头部-面部与头](../parts/26-头部-面部与头.md)。
 
 ## 1. 启动门控：不用就不生效
 
@@ -23,11 +23,11 @@
   └ +12s  进 maker（LoadSceneAsync CharaCustom，默认角色 chaF_00，非角色卡）
   └ step0 关掉制作者轨道相机 / 按 subject 设可见性 / 读 cmd.json（无则跑内置 demo）
   └ step1 逐条命令：换头 → 姿势 → 表情 → 面部材质键 → 重建渲染器清单 → 可见性 → 取景
-  └ step2 等 3s 让重绘稳定 → 再贴一次姿势/表情（游戏每帧会盖）→ 摆机位 → TakeScreenshot → 写 PNG → 下一条
+  └ step2 等 3s 让重绘稳定 → 再贴一次姿势/表情（游戏每帧会盖）→ 摆机位 → 按请求 w×h 渲染 → 写 PNG → 下一条
   └ step99 空闲：cmd.json 的 mtime 变了就热重载，不需要重启游戏
 ```
 
-出图走 `ScreenshotHandlerBase.TakeScreenshot(w,h,cb)`，只取相机画面，不碰桌面。跑完由调用方杀掉进程并核对进程数为 0（`mw live round` 走 `taskkill /F /IM HoneyCome.exe`，再数一遍剩余进程）。
+取景截图由插件把相机渲染到请求 `w×h` 的 RenderTexture（`frame:0` 保留整屏 `ScreenCapture`，含 UI），只取相机画面，不碰桌面；落盘 PNG 尺寸与 `size` 一致，取景宽高比也按 `size` 计算。`mw live round` 收图后自动写 `round.log`（启动偏移之后的会话切片）与 `round_audit.json`（逐 `seq` 回执、PNG 存在/非空/非单色/尺寸、日志失败键），任一不过整轮返回 1。跑完由调用方杀掉进程并核对进程数为 0（`mw live round` 走 `taskkill /F /IM HoneyCome.exe`，再数一遍剩余进程）。
 
 ## 3. 命令接口 `cmd.json`
 
@@ -38,7 +38,7 @@
 | 键 | 类型 / 默认 | 含义 |
 | --- | --- | --- |
 | `out` | 文件名，`shot.png` | 写到 `HeadBridge_out\` 的 PNG 名 |
-| `size` | `[w,h]` 或 `[n]`，`512` | 截图尺寸（`[768,1024]` 出竖构图全身） |
+| `size` | `[w,h]` 或 `[n]`，`512` | 输出分辨率；取景宽高比与落盘 PNG 尺寸均按它（`[768,1024]` 出竖构图全身）；`frame:0` 抓整屏时按屏幕尺寸 |
 | `bg` | `[r,g,b(,a)]` 0–1，0.5 灰 | 纯色背景；`cullingMask` 同步收到"只画人" |
 | `head` | `default`\|`<注册别名>`\|整数 ID | 目标头：`default` = 原版头（id 0）；别名 = 插件内置注册过的某角色头（读它的列表行把交付头挂进游戏，见 `HeadBridgePlugin.cs` 的注册函数）；整数 = 直接给该头的列表 ID |
 | `subject` | `head`\|`body`\|`full`，`head` | 可见性范围，见 §4 |
@@ -142,7 +142,7 @@ pos   = target + dist * (cos(pitch)sin(yaw), sin(pitch), cos(pitch)cos(yaw))
 ## 3b. 场景控制、角色卡与机器回执
 
 - **全局驱动**：`Manager.Sound.Update` 的 postfix 驱动 `GlobalTick`，maker 之外（title / freeh / hscene）也能跑队列；maker 内仍由 `HumanCustom.Update` 驱动。切场景用 step 97 挂起队列、`WaitScene` 轮询就绪（90s 超时写错误回执）。
-- **`result.json`**：每条命令处理完写 `{seq,i,out,ok,scene,card,errors,ts,pos,hstate}`；数组**逐条覆盖、只留末条**（不是累积历史）。逐 `seq` 审计请用 `bridge.log` 行 + PNG 清点。`scene`∈maker/freeh/hscene/title/boot/…；`card` 是卡操作时的 `Parameter` 快照；`errors` 收集命令级异常；H 场景下 `pos` = 女角色 0 号的世界坐标、`hstate` = 一行 H 运行时状态（`mode/modeCtrl/ccFem/cf0/ft0/cm0`…），**不看图也能判定开局是否真的摆好位**。**外部工具按 `seq` 等回执，不要只数 PNG**。
+- **`result.json`**：每条命令处理完写 `{seq,i,out,ok,scene,card,errors,ts,pos,hstate}`；数组**逐条覆盖、只留末条**（不是累积历史）。逐 `seq` 审计用 `mw live round` 产出的 `round.log` 切片与 `round_audit.json`（或 `bridge.log` 行 + PNG 清点）。`scene`∈maker/freeh/hscene/title/boot/…；`card` 是卡操作时的 `Parameter` 快照；`errors` 收集命令级异常；H 场景下 `pos` = 女角色 0 号的世界坐标、`hstate` = 一行 H 运行时状态（`mode/modeCtrl/ccFem/cf0/ft0/cm0`…），**不看图也能判定开局是否真的摆好位**。**外部工具按 `seq` 等回执，不要只数 PNG**。
 - **非 maker 截图**：`ShootCam` 优先 `ScreenCapture.CaptureScreenshotAsTexture()`（含 UI），失败回退 `camera.Render`+`ReadPixels`；`frame:0` 保留游戏相机，适合拍 FreeH / 标题界面。
 - **角色卡 API 口径**：`SaveCharaFile`/`LoadCharaFile` 的 `Nullable<byte> sex` **不能传 null**（会 NRE），传卡内 `Parameter.sex`（女=1）；路径相对 `UserData`（`UserData/chara/female`）。
 - **自由H开局坑**（三条都会让角色停在原点，且**都不报错**）：
@@ -391,3 +391,25 @@ csc.exe /nologo /noconfig /nostdlib+ /unsafe /target:library /deterministic+ /ou
 ### 13.4 maker 内的视觉验收
 
 v85+ 插件在 `LoadCharaFile` 后重绑活 Human（`await LoadChara` 的 `UniTask<Human>` 再 `AssignCoordinate`/`Reload`/重绑骨与渲染器），可在 maker 内做服装 / 头发视觉验收（见 §3.7 `cloth` 注）。旧插件下 maker 内 `HumanCustom.Human` 处于 `_disposed`，只能做数据层断言。
+
+## 14 统一验收出口
+
+- 最终视觉验收统一在游戏内完成：`mw live round` 出多角度实拍，逐视角与源 `.blend` 同源渲染 / 原版同机位对照；头部与面部同样走桥接。离线 `mw preview render` 仅用于制作期预检、几何/贴图诊断与回归，不作交付签核依据。
+- 机审是签核前置：`mw live round` 产出 `round.log` 与 `round_audit.json`，缺图 / 空白图 / PNG 尺寸与 `size` 不符 / 逐 `seq` 回执缺失或 `ok=false` / 会话日志失败键任一命中，整轮返回 1，必须先修复再签；`live verify` 另核对 `--cmd-json` 与轮次目录内 `cmd.json` 哈希一致。
+- 按部位签核用 `mw live checklist --profile <名>` 生成 `mw-live-checklist/1` 检查表，逐项填 `verdict`（`pass` / `fail` / `na`）+ `reason` + `views`（必须是本轮有效 PNG）；再用 `mw live verify --profile <名>` 汇总机审、机位/状态覆盖、检查表、基线与运行时证据、门禁豁免，写 `mw-live-accept/1` 验收记录并绑定各输入 SHA-256。`--profile`：`top` / `bottom` / `gloves` / `socks` / `shoes` / `hair` / `accessory` / `head`（profile 定义在 `mw/live/profiles.py`）。
+- 运行时几何复核在同一轮桥接里取：`meshDump` 写 `meshBaked:1`，`runtime_fit_audit` / `garment_coverage_audit` 判贴合与覆盖（[common/14 §4.1–§4.2](../common/14-四域验收仪器.md)）；对 `top / bottom / gloves / socks / shoes` 这四个需要基线/运行时证据的 profile，`live verify` 要求 `fidelity.json` 基线 `is_runtime=true` 且非 `fallback`、`runtime_fit` 全 `mode=baked`、`coverage` 带参考件并有 front/back 的 `ref_cover_body_px`。
+- 与游戏无关的门仍离线：包结构 / 列表 / 缩略图门禁走 `mw gate batch --json <gate.json>` 与交付校验脚本；每条 REVIEW 必须用 `mw gate waive` 按包 SHA-256 结构化豁免（运行期关键键不得 `design` 豁免，须给 `live-round` / `mesh-dump` / `tool-output` 证据并绑定 SHA-256），`live verify` 同时校验门禁与豁免；真值三判据走 `mw iou`；拟合阶段直接对未打包几何出 `heat` / `flat` / `texture` / `nofill` 诊断图。
+- 验收姿态仅限 `default` / `tpose`（鞋另含静置 / 高跟两态）；动态、物理摆动与其他姿势不在机审内，写进交付说明的已知限制。视觉与数据冲突时以游戏内多角度实拍为准（[common/14 §8.1](../common/14-四域验收仪器.md)）。
+
+```powershell
+& $py -m mw live round --cmd-json <work>\bridge\cmd_<轮次>.json --dest <work>\bridge\round<N>
+& $py -m mw live checklist --profile <部位> --out <work>\bridge\round<N>\checklist.json
+& $py -m mw gate batch --root <交付目录> --json <work>\bridge\round<N>\gate.json
+& $py -m mw gate waive --gate <work>\bridge\round<N>\gate.json --template <work>\bridge\round<N>\waivers.json
+# 填完检查表与豁免后：
+& $py -m mw live verify --cmd-json <cmd> --round <work>\bridge\round<N> --profile <部位> `
+       --checklist <checklist.json> --gate <gate.json> --waiver <waivers.json> `
+       --asset <交付包> --out <work>\bridge\round<N>\acceptance.json
+# top / bottom / gloves / socks / shoes 另加：
+#   --fidelity <fidelity.json> --runtime-fit <runtime_fit.json> --coverage <coverage.json>
+```

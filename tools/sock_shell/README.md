@@ -15,12 +15,12 @@
 | 6 | `../ab/hc_write_mesh.py` → `../ab/hc_package.py bundle` | 写回 Mesh → 重打包（主图 / 常量掩码 / 平法线 / 换 CAB） | `sock_mesh.json`、`tex_new.png` | 交付 bundle |
 
 诊断（只读）：`shell_stat.py`（新壳纹素密度 / 各向异性 / 退化三角）、`shell_an.py`（FINAL5 几何 / UV / 加权覆盖 / 到素体 sd）、`shell_bnd.py`（自由边环 + 出图）、`shell_render.py [视角名…]`（新图集逐像素渲染 `RN_*.png` / 接缝近景 `SM_*.png`）、`shell_sameworn.py`（袜 × 鞋两态同穿冲突计数 a/b/c/u → `sameworn.json`）、`atlas_free.py`（图集空矩形与最大可放大倍数）。
-交付预览与实拍复核：
+离线预检与游戏内验收实拍（最终视觉验收以 `mw live round` 的多角度实拍为准）：
 
 | 脚本 | 作用 | 入口 | 输出 |
 | --- | --- | --- | --- |
 | `shell_preview.py` | 交付预览（素体 + FINAL5 + 新图集渲染 + 源/交付差异三联） | 直接跑 | `dist/Sparkle_Socks/preview/01…05` |
-| `game_shots.py` + `game_sheets.py` | 离线游戏口径多角度（整袜 8 方位 / 脚部 6 向 / 踝口 5 向 / 袜口 6 向）+ 3 张总览 | 先 `mw preview render --bundle <交付包> --mode game --out out/scratch/sock_prev`，再 `game_shots.py` | `dist/Sparkle_Socks/preview/game/` |
+| `game_shots.py` + `game_sheets.py` | 离线预检（游戏口径多角度，不作验收；整袜 8 方位 / 脚部 6 向 / 踝口 5 向 / 袜口 6 向）+ 3 张总览 | 先 `mw preview render --bundle <交付包> --mode game --out out/scratch/sock_prev`，再 `game_shots.py` | `dist/Sparkle_Socks/preview/game/` |
 | `live_shots_cmd.py` + `live_sheets.py` | 桥接实拍机位清单 + 实拍图与 4 张总览归档 | `mw live round --cmd-json work/bridge/cmd_socks_live.json --dest out/scratch/sock_live` 后跑 `live_sheets.py` | `dist/Sparkle_Socks/preview/live/` |
 | `live_diag_cmd.py` + `gamepose_diag.py` | 游戏姿态下袜 vs 素体（BakeMesh）穿透诊断：顶点 sd + 面内 N=10 采样 | `mw live round --cmd-json work/bridge/cmd_sock_diag2.json --dest out/scratch/sock_diag` 后跑 `gamepose_diag.py` | `out/scratch/sock_foot/gamepose_diag2.json` |
 

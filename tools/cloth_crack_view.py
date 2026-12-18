@@ -740,7 +740,7 @@ def cmd_atlas(a):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(
-        description="裂缝的看图口径：暗细线/暗块计数、裂缝掩码、截面环数表（渲染口径 hc_preview）",
+        description="裂缝的看图口径：暗细线/暗块计数、裂缝掩码、截面环数表（渲染口径 mw preview render）",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="示例：\n"
                "  python tools/cloth_crack_view.py thin --png view.png --out thin.json\n"

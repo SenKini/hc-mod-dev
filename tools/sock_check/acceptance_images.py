@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""出 R5 验收图：r5_legs（整腿）、r5_cuff（袜口剖面+特写）、r5_ring（R3 包 vs 终稿，同机位）。"""
+"""出 R5 离线预检图：r5_legs（整腿）、r5_cuff（袜口剖面+特写）、r5_ring（R3 包 vs 终稿，同机位）。"""
 import json
 import sys
 

@@ -14,8 +14,8 @@
 | 容器键、可见性、文件桥、角色卡 | [common/11](common/11-容器一致性与运行时验收.md) |
 | 制作期前置门禁 | [common/13](common/13-制作期缺陷预防与交付一致性.md) |
 | 四域读数与判决权 | [common/14](common/14-四域验收仪器.md) |
-| 离线出图 | [preview/12](preview/12-离线预览器.md) |
-| 游戏内实拍 | [preview/13](preview/13-桥接API.md) |
+| 离线预检与诊断 | [preview/12](preview/12-离线预览器.md) |
+| 游戏内实拍与最终验收（`live round` / `checklist` / `verify` / `gate waive`） | [preview/13](preview/13-桥接API.md)（§14） |
 | 制作某部位件 | `parts/` 对应篇 |
 
 ## 通用主干
@@ -32,7 +32,7 @@
 6 绑定（权重 / 挂点局部坐标 / 借骨链）
 7 打包（身份链：CAB / AB 名 / 容器 / PPtr）     common/08 §7
 8 列表行与缩略图
-9 验收：离线门禁 → 桥接实拍                      common/06、preview/*
+9 验收：离线门禁 → 游戏内实拍（最终出口）         common/06、preview/*
 ```
 
 ## 部位
