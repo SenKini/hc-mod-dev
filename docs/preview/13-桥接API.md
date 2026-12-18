@@ -95,7 +95,12 @@ pos   = target + dist * (cos(pitch)sin(yaw), sin(pitch), cos(pitch)cos(yaw))
 | `probe` | 1 = 在 `HeadBridge_out\facts.txt` 落一份现场事实：每个渲染器的名字 / 类型 / 层 / 初始可见性 / 材质、脸部各网格的 blendshape 全名、`cf_*` 骨名清单、`HumanCustom`/`Human`/face/姿势相关类型的成员表；同时把 `fbsCtrl`（`ILLGames.Unity.FaceBlendShape`）的成员表和角色上的 Animator 写进 `bridge.log` |
 | `skinSave` | `皮肤 RT 名.png`：把 live 的 RenderTexture 落盘（走 `TryCast<RenderTexture>` + `ReadPixels`）。判"当前脸的 albedo 到底是什么"的第一证据；例：`skinSave: "rt_face.png"` → `HeadBridge_out\rt_face.png`，日志 `skinsave wrote rt_face.png 1024x1024 ... how=readpixels` |
 | `probeStr` | `"bundle|asset;bundle|asset"`：逐条查 `ListInfoBase.IsSuccess` 与 `sibFace` 的 `type/sex/initEnd/keys`，用来判"资产名在容器里能不能 Load 到" |
+| `meshDump` | 渲染器名子串（取遍历到的第一个命中 SkinnedMeshRenderer），落该网格文本：头行 `mesh <名> verts N tris M mode <baked\|bind>`，随后 `matrix` / `root` 与逐行 `v x,y,z` / `t a b c` |
+| `meshBaked` | 默认 `1`：`BakeMesh`（当前姿势的蒙皮结果）；`0`：`sharedMesh`（绑定姿势）。烘焙失败记 `meshDump bake FAIL ... -> bind` 且 mode 为 `bind(bakefail)` |
+| `meshFile` | 落盘文件名，默认 `mesh_<渲染器名>.txt`，写到 `HeadBridge_out\`；成功日志 `meshDump -> <文件> verts=N tris=M mode=baked` |
 | `createChara` | `"<headId>"`：调游戏自己的 `LoadChara` 全量重建 Human（副作用：表情重置为闭眼；dump 目标失效） |
+
+`meshDump` 每条命令只导出一个渲染器；件与素体分别发命令，每条仍需 `shot: 1` 与 `out`。导出前用 `pose` / `cloth` / `cstate` 固定同一状态，`mode` 必须为 `baked`；`meshDump: no human` / `meshDump: miss <子串>` 表示未导出。运行时贴合与覆盖复核见 [common/14 §4](../common/14-四域验收仪器.md)。
 
 `facts.txt` 是**改代码前先看事实**的入口：骨名、渲染器名、blendshape 名、姿势控制器类型都以它为准，不靠猜。
 

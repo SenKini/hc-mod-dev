@@ -25,7 +25,7 @@
   3) **逐轮收口只能在「与输入顶点同一空间」的状态里量**：拿静置空间的顶点去量摆位状态的素体
      是跨空间读数，无意义；第一版就是在这一步发散的。摆位状态只参与定 target。
 
-外件开口豁免（--collar-cut）：高于「外件最高点 − collar-cut」的里层件部分是从外件口里穿出去
+外件开口区（--collar-cut）：高于「外件最高点 − collar-cut」的里层件部分是从外件口里穿出去
 的，属正常穿着，不参与顶点约束。不能改用「贴近开口边界的三角形」当判据：外件边界环一多，
 rim 扩散会吃掉大半三角形，等于把外件壁约束全关掉。
 
@@ -50,13 +50,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mw.core import mesh as hm                                   # noqa: E402
 from cloth_snap import neighbours, geodesic, TriQuery  # noqa: E402
 
-
 def load_npz_geom(path):
     d = np.load(path, allow_pickle=True)
     V = np.asarray(d["positions"], np.float64)
     T = np.asarray(d["triangles"], np.int64).reshape(-1, 3)
     return d, V, T
-
 
 def state_constraint(Vin, bodyV, bodyT, outV, outT, margin, floor, reach, maxd,
                      collar_cut):
@@ -67,7 +65,7 @@ def state_constraint(Vin, bodyV, bodyT, outV, outT, margin, floor, reach, maxd,
     d_hit, _ = sqo.ray_hits(cp, -n, maxd=maxd)
     tq = TriQuery(outV, outT)
     d_out, sd_outer, _n_outer, _cp_outer = tq.signed(Vin)
-    # 外件开口以上：从口里穿出的部分不算穿模（见模块注释「外件开口豁免」）
+    # 外件开口以上：从口里穿出的部分不算穿模（见模块注释「外件开口区」）
     above = Vin[:, 1] > (outV[:, 1].max() - collar_cut)
     allowed = np.where(np.isfinite(d_hit), d_hit - margin, np.inf)
     deficit = np.where(above, 0.0, np.maximum(0.0, sd_outer + margin))
@@ -76,7 +74,6 @@ def state_constraint(Vin, bodyV, bodyT, outV, outT, margin, floor, reach, maxd,
     target = np.minimum(target, sd)                     # 只收不放
     return dict(sd=sd, cp=cp, n=n, d_out=d_out, d_hit=d_hit, sd_outer=sd_outer,
                 above=above, target=target, region=d_out < reach, allowed=allowed)
-
 
 def laplace(field, nbl, iters, mask):
     """逐轮 Laplacian 平滑（只对 mask 内的顶点生效；区域外 delta=0 天然形成过渡）。"""
@@ -93,13 +90,11 @@ def laplace(field, nbl, iters, mask):
         f = np.where(mask, 0.5 * f + 0.5 * avg, f)
     return f
 
-
 def stat(x):
     if len(x) == 0:
         return dict(n=0)
     return dict(n=int(len(x)), p50_mm=float(np.percentile(x, 50) * 1000),
                 p95_mm=float(np.percentile(x, 95) * 1000), max_mm=float(x.max() * 1000))
-
 
 def main(argv=None):
     ap = argparse.ArgumentParser(
@@ -294,7 +289,6 @@ def main(argv=None):
                  v["verts_outside_outer"], v["worst_outside_outer_mm"], v["sd_min_mm"]))
     print("FIT> wrote %s" % a.out)
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

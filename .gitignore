@@ -1,5 +1,6 @@
 # 中间产物
 work/
+.pi-upload-*/
 *.bak
 *_bak0_unity3d
 __pycache__/

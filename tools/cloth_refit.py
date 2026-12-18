@@ -10,7 +10,7 @@
     UV 缝把同一个空间点拆成多个顶点，各自邻域不同；按索引平滑会把它们重新拉开、
     在渲染里表现为沿缝裂开（本项目反复踩过）。
   * 位移方向 = 素体表面法向（单值、光滑），大小 = 逐顶点净空需求经拉普拉斯平滑后的值。
-    只对**外表面**顶点推；内壁（顶点法向与素体法向反向）豁免，避免把里布推出去。
+    只对**外表面**顶点推；内壁（顶点法向与素体法向反向）跳过，避免把里布推出去。
   * 每轮跑一次折叠门禁：翻转三角数、自交对数不得多于源自身，边长比 max 不得超限，
     组内位移必须一致。任一条不过就把该区域位移砍半重平滑（绝不硬压）。
 
@@ -54,7 +54,6 @@ A_ALIAS = {"-xzy": np.array([[-1.0, 0, 0], [0, 0, 1.0], [0, -1.0, 0]])}
 
 AXES = {"x": (0, 1.0), "y": (1, 1.0), "z": (2, 1.0)}
 
-
 def parse_prior_A(txt):
     """把 "xz-y" / "-xzy" 这种三轴写法解析成 3x3 的 A。
 
@@ -77,7 +76,6 @@ def parse_prior_A(txt):
         A[row, AXES[ax][0]] = sign
     return A
 
-
 def load_prior(a):
     """返回 (s, A, t)。--prior-json 优先，其次 --prior-s/--prior-A/--prior-t。"""
     if a.prior_json:
@@ -89,7 +87,6 @@ def load_prior(a):
     A = parse_prior_A(a.prior_A) if a.prior_A else np.eye(3)
     t = np.asarray([float(x) for x in str(a.prior_t).replace(" ", "").split(",")], float)
     return float(a.prior_s), A, t
-
 
 # ---------------------------------------------------------------- 源网格读取
 
@@ -109,7 +106,6 @@ def load_src_mesh(path):
     T = np.asarray(d[pick("triangles", "tri")], np.int64).reshape(-1, 3)
     UV = np.asarray(d[pick("uv0", "uv")], np.float64) if ("uv0" in d.files or "uv" in d.files) else None
     return P, T, UV
-
 
 # ---------------------------------------------------------------- 组 / 图 / 法线
 
@@ -143,11 +139,9 @@ def weld_groups(P, tol=1e-6):
     _, inv = np.unique(roots, return_inverse=True)
     return inv.astype(np.int64), int(inv.max()) + 1 if len(inv) else 0
 
-
 def unique_edges(T):
     return np.unique(np.sort(np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]]), axis=1),
                      axis=0)
-
 
 def group_edges(T, lab):
     """(顶点边, 组边)：组边去掉两端同组的（组内边在平滑里没意义）。"""
@@ -155,7 +149,6 @@ def group_edges(T, lab):
     gu, gv = lab[E[:, 0]], lab[E[:, 1]]
     m = gu != gv
     return E, np.stack([gu[m], gv[m]], axis=1)
-
 
 def group_normals(P, T, lab, ng):
     """面积加权顶点法向 -> 按组平均 -> 归一。返回 (ng, 3)。"""
@@ -173,14 +166,12 @@ def group_normals(P, T, lab, ng):
     ln[ln < 1e-12] = 1.0
     return ga / ln[:, None]
 
-
 def group_mean_scalar(vals, lab, ng):
     s = np.zeros(ng)
     c = np.zeros(ng)
     np.add.at(s, lab, vals)
     np.add.at(c, lab, 1)
     return s / np.maximum(c, 1)
-
 
 def group_smooth_scalar(vals, E, lab, ng, lam=0.5, passes=30, ret="vertex"):
     """把逐顶点标量投到组图上做 Laplacian 平滑。
@@ -206,7 +197,6 @@ def group_smooth_scalar(vals, E, lab, ng, lam=0.5, passes=30, ret="vertex"):
         ga = (1.0 - lam) * ga + lam * (s / np.maximum(c, 1))
     return ga[lab] if ret == "vertex" else ga
 
-
 # ---------------------------------------------------------------- 三角-三角相交
 
 def _seg_interval(P2, d):
@@ -228,7 +218,6 @@ def _seg_interval(P2, d):
                       np.where(cross[:, None], np.maximum(hi, pnt), hi))
         got |= cross
     return lo, hi, got
-
 
 def tri_tri_hit(A, B, eps=1e-5):
     """逐对三角相交（Möller 平面法，向量化）。共面/只切一点不算相交。"""
@@ -262,7 +251,6 @@ def tri_tri_hit(A, B, eps=1e-5):
             out |= (np.maximum(loA[:, c], loB[:, c]) < np.minimum(hiA[:, c], hiB[:, c]) - eps)
     return np.nan_to_num((out & okA & okB & ~sameA & ~sameB).astype(float)).astype(bool)
 
-
 def self_intersections(P, T, sel=None):
     """网格自身三角相交对（排除共享顶点/共点相邻对）。返回 (k,2) 三角索引。"""
     ids = np.flatnonzero(sel) if sel is not None else np.arange(len(T))
@@ -291,14 +279,12 @@ def self_intersections(P, T, sel=None):
         out.extend([(int(ids[s]), int(ids[j])) for j in a[h]])
     return np.array(out, np.int64).reshape(-1, 2)
 
-
 # ---------------------------------------------------------------- 折叠门禁
 
 def _face_normals_areas(P, T):
     n = np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]])
     ln = np.linalg.norm(n, axis=1)
     return n / np.maximum(ln, 1e-12)[:, None], 0.5 * ln
-
 
 def fold_guard(P, T, srcP, srcT=None, max_edge_ratio=1.5, disp=None, lab=None, tol_deg=90.0,
                src_self_pairs=None):
@@ -341,7 +327,6 @@ def fold_guard(P, T, srcP, srcT=None, max_edge_ratio=1.5, disp=None, lab=None, t
         rec["group_ok"] = bool(np.isfinite(np.asarray(disp, float)).all())
     return rec
 
-
 def gate_check(rec, flips_src, self_src, max_edge_ratio):
     """把 fold_guard 的读数压成通过/不通过。"""
     fails = []
@@ -352,7 +337,6 @@ def gate_check(rec, flips_src, self_src, max_edge_ratio):
     if rec["edge"]["max"] > max_edge_ratio:
         fails.append("edge")
     return fails
-
 
 # ---------------------------------------------------------------- 主算子
 
@@ -367,14 +351,12 @@ def _parse_region(txt):
             return (ax.lower(), op, float(val))
     raise SystemExit("--only-region 写法示例：y<0.4")
 
-
 def _region_mask(P, reg):
     if reg is None:
         return np.ones(len(P), bool)
     ax, op, val = reg
     col = P[:, {"x": 0, "y": 1, "z": 2}[ax]]
     return {"<": col < val, ">": col > val, "<=": col <= val, ">=": col >= val}[op]
-
 
 def angular_coverage(Q, sectors=12):
     """件内角向覆盖扇区数 + 平均半径（绕件自己的 XZ 质心）。"""
@@ -383,7 +365,6 @@ def angular_coverage(Q, sectors=12):
     ang = np.degrees(np.arctan2(dz, dx)) % 360.0
     sec = np.floor(ang / (360.0 / sectors)).astype(int) % sectors
     return int(len(np.unique(sec))), float(np.hypot(dx, dz).mean()), c
-
 
 def classify_components(P, T, sq, min_sectors=10, ring_ratio=0.6, sectors=12, log=print):
     """按 common/04 “附件先分类再定判据”把网格分成：主壳 / 环件 / 飘带蝴蝶结散件。
@@ -445,10 +426,8 @@ def classify_components(P, T, sq, min_sectors=10, ring_ratio=0.6, sectors=12, lo
                r["sd_min_mm"], r["n_below"]))
     return info, clab
 
-
 def _rigid_translate(P, idx, tvec):
     P[idx] = P[idx] + np.asarray(tvec, float)
-
 
 def _max_pair_drift(P0, P1, idx, cap=400, rng=None):
     """件内两两距离最大变化（m）。件大时用边 + 抽样对。"""
@@ -470,7 +449,6 @@ def _max_pair_drift(P0, P1, idx, cap=400, rng=None):
     d0 = np.linalg.norm(P0[idx][Ia] - P0[idx][Ib], axis=1)
     d1 = np.linalg.norm(P1[idx][Ia] - P1[idx][Ib], axis=1)
     return float(np.abs(d1 - d0).max())
-
 
 def refit(P_src, T, bodyV, bodyT, clearance=0.0012, weld_tol=1e-6, passes=30, lam=0.5,
           max_rounds=12, max_edge_ratio=1.5, only_region=None, exempt_components=None,
@@ -523,7 +501,7 @@ def refit(P_src, T, bodyV, bodyT, clearance=0.0012, weld_tol=1e-6, passes=30, la
     outer_g = np.einsum("ij,ij->i", vn, nb_g) > 0
     outer = outer_g[lab]
     reg = _region_mask(P_src, _parse_region(only_region))
-    # 附件一律豁免：不参与逐顶点净空推（否则薄壳件必自交）
+    # 附件一律跳过：不参与逐顶点净空推（否则薄壳件必自交）
     outer = outer & ~acc_mask
     if exempt_components:
         idsw = [int(x) for x in str(exempt_components).replace(" ", "").split(",") if x != ""]
@@ -836,7 +814,6 @@ def refit(P_src, T, bodyV, bodyT, clearance=0.0012, weld_tol=1e-6, passes=30, la
                    metrics_zipped=fold_guard(pz, tz, P_src, T))
     return out
 
-
 # ---------------------------------------------------------------- CLI
 
 def main(argv=None):
@@ -857,7 +834,7 @@ def main(argv=None):
     ap.add_argument("--max-edge-ratio", type=float, default=1.5)
     ap.add_argument("--fold-zip", action="store_true")
     ap.add_argument("--only-region", default=None, help="只在该区域贴合，如 y<0.4")
-    ap.add_argument("--exempt-components", default=None, help="豁免的连通件 id（逗号分隔）")
+    ap.add_argument("--exempt-components", default=None, help="排除在外的连通件 id（逗号分隔）")
     ap.add_argument("--no-classify", action="store_true",
                     help="关掉主壳/环件/附件分类（全部走逐顶点净空算子）")
     ap.add_argument("--min-sectors", type=int, default=10, help="主壳/环件的角向覆盖扇区门槛（共 12 扇区）")
@@ -935,9 +912,6 @@ def main(argv=None):
         print("REPORT> %s" % a.report)
     return 0 if res["converged"] else 3
 
-
 if __name__ == "__main__":
     sys.exit(main())
-
-
 

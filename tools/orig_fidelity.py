@@ -272,9 +272,9 @@ TH_FLOAT_DEFECT = dict(review_mm=10.0, hard_mm=20.0, hug_mm=12.03,
                        sens_src="clearance 敏感性 0.6/1.2/2.0 mm 三档读数见 REPORT §E1")
 
 # ---------------------------------------------------------------- 门禁契约（R6）
-# 把每项的判决口径钉死：线 / 豁免口径 / 依据文档章节。REPORT 原样输出这张表。
+# 把每项的判决口径钉死：线 / 判定口径 / 依据文档章节。REPORT 原样输出这张表。
 # **数值一律由 TH / TH_MCD 现算**（不再手写数字）：手写过的后果就是散文写 ≤2.0 而门禁读 0.040。
-# 豁免不是放过，是换成另一条计量。
+# 特殊情形不是放过，是换成另一条计量。
 def gate_contract():
     _stp, _sts = shape_tol("top"), shape_tol("sock")
     return [
@@ -328,7 +328,7 @@ def gate_contract():
          exempt="件间设计性交叉（吊带跨衣身、蝴蝶结跨袜筒）单列 inter_component，"
                "只在「源无、产物有」时定罪，并必须列出是哪两件", doc="common/06 §7（假阴性）；§20.4"),
     dict(key="new_flip_tris", line="=0 PASS；占比 >10% HARD",
-         exempt="源基准本身就是 0，无豁免口径；翻转必须用产物自身绕向测",
+         exempt="源基准本身就是 0，无特殊口径；翻转必须用产物自身绕向测",
          doc="common/06 §3"),
     dict(key="solo_iou_min", line="≥0.95 PASS", exempt="无（形状硬指标）", doc="common/06 §20.2"),
     dict(key="m10_*", line="顶点级与**面级弦切**必须都过；面级由 N=10 重心采样决定",
@@ -365,13 +365,13 @@ def gate_contract():
          doc="common/13 §6·§7；common/14 §阈值语义"),
     # ---------------- C5（判决权 / 适配声明）
     dict(key="adaptation 声明", line="--declare-adaptation 显式给出区域与理由；区内不计 HARD，区外照旧 HARD",
-         exempt="没有声明文件 → 一处都不豁免。声明必须能划范围（y 带或 box），否则拒收",
+         exempt="没有声明文件 → 一处都不计入。声明必须能划范围（y 带或 box），否则拒收",
          doc="common/13 §6"),
-    dict(key="必要区（陷体处）", line="允许拉伸，但**须无折叠、无自交**；量值如实报，不豁免",
+    dict(key="必要区（陷体处）", line="允许拉伸，但**须无折叠、无自交**；量值如实报，不另计",
          exempt="stretch_frac/texel_frac 在必要区放开，new_flip_tris/new_selfint_pairs 一处不放",
          doc="common/13 §6"),
     dict(key="内壁在肉里", line="法线朝内 + 半径贴近体轴 + 被同件外壁包住（任何视角不可见）→ 设计",
-         exempt="必须给可见性结论；不可见才豁免 sink 线", doc="common/04 §6·§7"),
+         exempt="必须给可见性结论；不可见才不计 sink 线", doc="common/04 §6·§7"),
     dict(key="源设计开口", line="源件本就有的开口（脚底环/趾端/下摆）不因「没封口」定罪",
          exempt="不得 invent 源件没有的封闭结构来刷覆盖率/边界线", doc="common/06 §20.2"),
     dict(key="件间设计性交叉", line="只看 intra_component；inter_component 单列并列出是哪两件",
@@ -398,7 +398,6 @@ def gate_contract():
          exempt="Umeyama 相似拟合（s = 1.084462）只作交叉核对，不作定标来源",
          doc="authority.json:d5_bake_scale；D5（滑条 0 → 0.840/0.880/0.920/0.960/1.000）"),
     ]
-
 
 # ---------------------------------------------------------------- 判决权（E2 并入：authority.json + B1 + D3/D5）
 # 只做「读数 → 判决权」的翻译，不新增读数。数字全部抄自：
@@ -440,7 +439,6 @@ AUTHORITY = dict(
                     note="hanabi 卡 slider0=0.62 读自卡片文件；第二角色实测重量未拿到（换卡 meshDump NRE）"),
 )
 
-
 # ---------------------------------------------------------------- 相机表（与 tex_render.VIEWS 同名同值）
 # tex_render 的 VIEWS 定义在它的 main() 里（不可改），这里按名字取同值，保证同机位。
 CAMERAS = {
@@ -468,13 +466,11 @@ DEFAULT_VIEWS = {"sock": "legs,footF,ankleL", "top": "torsoF,torso3Q,hipF"}
 # 逐机位数值在 REPORT C4 表里全部列出。
 TH_RENDER_SIZE = 760
 
-
 def mm_per_px_of(cam, size=None):
     eye, target, fov = cam
     d = float(np.linalg.norm(np.asarray(eye, float) - np.asarray(target, float)))
     return 1000.0 * 2.0 * d * float(np.tan(np.radians(float(fov) / 2.0))) / float(
         size or TH_RENDER_SIZE)
-
 
 def shape_tol(group="top", views=None, size=None):
     """形状距离类的 TOL = 验收机位 1 像素（REVIEW）/ 2 像素（HARD）的世界尺寸。"""
@@ -490,7 +486,6 @@ def shape_tol(group="top", views=None, size=None):
                 review_mm=round(mmpp, 4), hard_mm=round(2.0 * mmpp, 4),
                 rule="REVIEW = 1 px（最粗验收机位）/ HARD = 2 px",
                 formula="mm/px = 1000·2·d·tan(fov/2)/size；d = |eye−target|")
-
 
 for _g in ("top", "sock"):
     _st = shape_tol(_g)
@@ -510,12 +505,10 @@ for _k in ("shape_p95_mm", "shape_max_mm", "shape_hausdorff_mm"):
                      _st["hard_mm"],
                      "、".join("%s %.4f" % (k, v) for k, v in _st["mm_per_px"].items())))
 
-
 # ---------------------------------------------------------------- 小工具
 def group_of(name):
     n = (name or "").lower()
     return "top" if ("top" in n or "cloth" in n or "shirt" in n) else "sock"
-
 
 def pct(v, keys=("p50", "p95", "p99", "max"), scale=1.0, nd=3):
     v = np.asarray(v, np.float64)
@@ -524,7 +517,6 @@ def pct(v, keys=("p50", "p95", "p99", "max"), scale=1.0, nd=3):
     d = {"p50": np.percentile(v, 50), "p95": np.percentile(v, 95), "p99": np.percentile(v, 99),
          "max": v.max(), "min": v.min(), "mean": v.mean()}
     return {k: round(float(d[k]) * scale, nd) for k in keys}
-
 
 def load_npz_generic(path):
     """读源导出 / 产物导出（兼容 pos/positions、uv/uv0、tri/triangles 两套键名）。"""
@@ -541,7 +533,6 @@ def load_npz_generic(path):
     if "tex" in d.files:
         tex = np.asarray(d["tex"], np.uint8)
     return dict(pos=pos, uv=uv, tri=t.reshape(-1, 3), tex=tex)
-
 
 # ---------------------------------------------------------------- M0 对应
 def pos_weld_groups(pos, tol=1.0e-6):
@@ -571,7 +562,6 @@ def pos_weld_groups(pos, tol=1.0e-6):
     _u, inv = np.unique(root, return_inverse=True)
     return inv.reshape(-1).astype(np.int64)
 
-
 def weld_representatives(pos, tol=1.0e-6):
     """返回 (gid, rep)：rep[i] = i 所在焊接组的最小下标（组代表）。"""
     gid = pos_weld_groups(pos, tol)
@@ -582,7 +572,6 @@ def weld_representatives(pos, tol=1.0e-6):
             first[g] = i
         rep[i] = first[g]
     return gid, rep
-
 
 def build_correspondence(S_pos, S_uv, P_pos, P_uv, digits=4, fit_min_y=0.0, uv_tol=1.0e-3,
                          weld_tol=1.0e-6, corr_gap_mm=0.05):
@@ -798,17 +787,14 @@ def build_correspondence(S_pos, S_uv, P_pos, P_uv, digits=4, fit_min_y=0.0, uv_t
                 uv_amb_examples=[dict(prod_vert=int(p), **v)
                                  for p, v in list(amb_by_p.items())[:8]])
 
-
 # ---------------------------------------------------------------- 渲染（M8）
 def _silhouette(img):
     return np.asarray(img.convert("RGB")).min(axis=2) < 245
-
 
 def render_one(pieces, cam, W, H, atlas):
     eye, target, fov = cam
     return tr.render(pieces, np.asarray(eye, float), np.asarray(target, float), float(fov),
                      W, H, atlas=atlas)
-
 
 def render_visual_sets(src, src_g, prod, a, out_dir):
     """solo_（无素体，源/产物同机位）+ asm_（产物+素体装配态）。"""
@@ -861,7 +847,6 @@ def render_visual_sets(src, src_g, prod, a, out_dir):
             C = render_one(pins, c, W, H, prod_atlas)
             Image.fromarray(C).save(os.path.join(out_dir, "asm_prod_%s.png" % view))
     return out
-
 
 # ---------------------------------------------------------------- M5 重投影
 def _raster_reproj(src_img, prod_img, S_uv, S_tri, P_uv, ps2p, tol=8.0, snap=True):
@@ -933,7 +918,6 @@ def _raster_reproj(src_img, prod_img, S_uv, S_tri, P_uv, ps2p, tol=8.0, snap=Tru
     smask[:] = sm
     return canvas, canvas_s, cmask, smask, n_done, n_skip
 
-
 # ---------------------------------------------------------------- M4 第二判据（缝合被拉开）
 def m4_seam_tear(S_pos, P_pos, pp2s, gap_thr_mm=None, top=10, S_tri=None):
     """M4 **第二判据**：源侧位置重合的顶点对（同一焊接组内的双份顶点 = 缝合线两侧）在产物里被拉开。
@@ -948,7 +932,7 @@ def m4_seam_tear(S_pos, P_pos, pp2s, gap_thr_mm=None, top=10, S_tri=None):
     必须用 pp2s：源侧同组顶点在 ps2p 里只留一个代表（UV 键按焊接组塌缩），
     只有**逐产物顶点**的 pp2s 才能看到「同一个源点被拉开成几份」。
 
-    **两层（与 M4 旧判据的豁免口径一致）**：
+    **两层（与 M4 旧判据的判定口径一致）**：
       interior = 源成员**不在源开边界**上的焊接组 → 真「缝合撕裂」，进 `seam_tear_mm` 门禁；
       design   = 源成员全在源开边界上（下摆/袖口/须口的双面折边，源本就开口）→ 只报读数，
                  当 INFO 列在门禁表里，不定罪（同 GATE_CONTRACT「源设计开口」）。
@@ -1020,7 +1004,6 @@ def m4_seam_tear(S_pos, P_pos, pp2s, gap_thr_mm=None, top=10, S_tri=None):
                 items_design=items_d[:int(top)],
                 design_note="源成员全在源开边界上（双面折边）= 设计开口，只报读数不定罪")
 
-
 # ---------------------------------------------------------------- M9 自交 / 翻面
 def _aabb_pairs(V, T, tol=1e-5):
     """均匀网格（三角 AABB 占格）求候选对；返回 (M,2) 三角下标对，a<b。
@@ -1057,7 +1040,6 @@ def _aabb_pairs(V, T, tol=1e-5):
           (lo[pr[:, 1]] <= hi[pr[:, 0]] + tol).all(1))
     return pr[ok]
 
-
 def _seg_tri_hit(p0, p1, a, b, c, tol):
     """线段 p0p1 是否严格穿过三角 abc（Möller–Trumbore，容差 tol 以米给）。"""
     d = p1 - p0
@@ -1079,7 +1061,6 @@ def _seg_tri_hit(p0, p1, a, b, c, tol):
     tt = tol / dlen
     return (ok & (u > eu) & (v > eu) & (u + v < 1.0 - eu) &
             (t > tt) & (t < 1.0 - tt))
-
 
 def _coplanar_overlap(A1, B1, C1, A2, B2, C2, tol):
     """共面两三角是否重叠（2D SAT）。"""
@@ -1104,7 +1085,6 @@ def _coplanar_overlap(A1, B1, C1, A2, B2, C2, tol):
             if p1.max() < p2.min() - tol or p2.max() < p1.min() - tol:
                 return False
     return True
-
 
 def self_intersections(V, T, tol=1e-5):
     """三角-三角自交对（排除共享顶点/边的相邻对）；返回 (M,2) 三角下标对。
@@ -1140,11 +1120,9 @@ def self_intersections(V, T, tol=1e-5):
                                    TB[i, 0], TB[i, 1], TB[i, 2], tol)
     return pr[hit]
 
-
 # ---------------------------------------------------------------- M10 穿模域
 # 所有算子来自 tools/fidelity_ops.py，本文件只做组织与两态。
 _PARITY_CACHE = {}
-
 
 def parity_cached(sq, P):
     """ray-parity 去重：同一（查询器 id, 点数组内容）只算一次。
@@ -1168,7 +1146,6 @@ def parity_cached(sq, P):
     _PARITY_CACHE[key] = (sq, sd)        # 强引用 sq：防 id 复用
     return sd
 
-
 def body_sd(P, B_pos, B_tri, cache={}):
     """点到素体**三角面**的有符号距离（负 = 在体内）。
 
@@ -1187,7 +1164,6 @@ def body_sd(P, B_pos, B_tri, cache={}):
         cache[key] = sq
     sd, _cp, _nr, _ti = sq.signed_parity(np.asarray(P, np.float64))
     return sd
-
 
 def sd_consensus(P, B_pos, B_nrm, B_tri, sq=None, sd_p=None):
     """A2 定号共识：ray-parity（面级最近点 + 奇偶）与 k=1 最近顶点法线两种定号**求同**。
@@ -1218,7 +1194,6 @@ def sd_consensus(P, B_pos, B_nrm, B_tri, sq=None, sd_p=None):
                 nearest=idx_n,
                 n_disputed=int((~same).sum()), n=int(len(P)))
 
-
 def disputed_report(P, disputed, band=0.10, top=8):
     """分歧顶点的分布：总数 / 占比 / 按 y 分带的计数 / 最深几个的位置与两口径读数。"""
     P = np.asarray(P, np.float64)
@@ -1239,7 +1214,6 @@ def disputed_report(P, disputed, band=0.10, top=8):
     return dict(n=int(idx.size), ratio=round(float(idx.size) / max(len(P), 1), 5),
                 bands=bands,
                 worst=[dict(i=int(i), pos=[round(float(x), 4) for x in P[i]]) for i in worst])
-
 
 def flip_metric(S_pos, S_uv, S_tri, P_pos, P_uv, P_tri, uv_digits=4, weld_tol=1e-5,
                 dot_min=0.5, vmap=None):
@@ -1331,7 +1305,7 @@ def flip_metric(S_pos, S_uv, S_tri, P_pos, P_uv, P_tri, uv_digits=4, weld_tol=1e
 
     # B3 收窄：coincident 只认「产物自己另有一份同位置、朝向与源一致的双面片」。
     # 旧口径只看「质心距 < min(2 mm, 0.2×边长)」就放行，于是「被推/折到源位置附近、但产物里
-    # 并没有第二份面片」的真翻面也被一并豁免（注入验证 K=58 漏的 2 个就属这一类：逐顶点离源
+    # 并没有第二份面片」的真翻面也被一并放行（注入验证 K=58 漏的 2 个就属这一类：逐顶点离源
     # 0.6–2.1 mm，却没有孪生面片）。没有孪生面片 = 该处表面只有一份，法向反了就是真翻面。
     _pcent = P_pos[P_tri].mean(1)
 
@@ -1351,7 +1325,7 @@ def flip_metric(S_pos, S_uv, S_tri, P_pos, P_uv, P_tri, uv_digits=4, weld_tol=1e
                 continue
             # 孪生必须是**逐顶点一一对应重合**（同一份面被存了两遍）：
             # 只比质心会把邻三角当孪生；只比“每个顶点各自最近”也不行 —— 共享一条边的邻三角
-            # 会有两个顶点天然重合，几何折叠（绕对边镜像）就被错豁免（实测 25->24 就卡在这）。
+            # 会有两个顶点天然重合，几何折叠（绕对边镜像）就被错放行（实测 25->24 就卡在这）。
             Vi = P_pos[P_tri[i]]
             mm = np.linalg.norm(Vi[:, None, :] - Vp[None, :, :], axis=2)
             best = min(max(mm[0, p0], mm[1, p1], mm[2, p2])
@@ -1463,36 +1437,33 @@ def flip_metric(S_pos, S_uv, S_tri, P_pos, P_uv, P_tri, uv_digits=4, weld_tol=1e
                                note="三点全对应；面积权叉积法向；多数票归一全局绕向；"
                                     "|dot|<=%.1f 入 grazing" % dot_min))
 
-
 def flip_metric_self(S_pos, S_uv, S_tri, uv_digits=4, weld_tol=1e-5, dot_min=0.5):
     """源侧同口径基线：源自己批自己，必须为 0。"""
     return flip_metric(S_pos, S_uv, S_tri, S_pos, S_uv, S_tri,
                        uv_digits=uv_digits, weld_tol=weld_tol, dot_min=dot_min)["flips"]
 
-
 def load_adaptation(path):
-    """A4 适配豁免的**显式声明**文件。区内不计 HARD，区外照旧 HARD。
+    """A4 适配区声明的**显式文件**。区内不计 HARD，区外照旧 HARD。
 
     格式（json）：
       {"keys": ["shape_p95_mm", "shape_hausdorff_mm"],
        "regions": [{"name": "踬脚带", "reason": "跟高 34 mm 改变了脚背高度",
                     "y": [0.00, 0.12],          # 米，闭区间；与 box 二选一或并用
                     "box": [[x0,x1],[y0,y1],[z0,z1]]}]}
-    没有 `y` 也没有 `box` 的区间不合法（必须能把范围说清楚，否则等于全豁免）。
+    没有 `y` 也没有 `box` 的区间不合法（必须能把范围说清楚，否则等于全件范围）。
     """
     d = json.load(open(path, encoding="utf-8"))
     regs = []
     for r in d.get("regions", []):
         if "y" not in r and "box" not in r:
-            raise SystemExit("declare-adaptation: 区域 %r 既没 y 也没 box（不允许全豁免）"
+            raise SystemExit("declare-adaptation: 区域 %r 既没 y 也没 box（不允许覆盖全件）"
                              % r.get("name", "?"))
         regs.append(r)
     return dict(keys=list(d.get("keys") or ["shape_p95_mm", "shape_hausdorff_mm"]),
                 regions=regs, src=path)
 
-
 def adaptation_mask(P, dec):
-    """哪些顶点落在已声明适配区内（用作豁免掩码）。"""
+    """哪些顶点落在已声明适配区内（用作掩码）。"""
     m = np.zeros(len(P), bool)
     for r in dec["regions"]:
         sub = np.ones(len(P), bool)
@@ -1504,7 +1475,6 @@ def adaptation_mask(P, dec):
                 sub &= (P[:, ax] >= lo) & (P[:, ax] <= hi)
         m |= sub
     return m
-
 
 def apply_adaptation(rep, dec, P_pos):
     """把已声明适配区从 shape_p95 / shape_hausdorff 里扣除，并留下区内外两份读数。"""
@@ -1521,7 +1491,7 @@ def apply_adaptation(rep, dec, P_pos):
             continue
         if field == "hausdorff_mm":
             out[key] = dict(all=m1["hausdorff_mm"],
-                            note="Hausdorff 是单点极值，区内顶点被豁免后需重算；"
+                            note="Hausdorff 是单点极值，区内顶点被扣除后需重算；"
                                  "这里只报受影响顶点数，不重算极值（避免把极值搬来搬去）")
             continue
         d = np.asarray(m1["dist_prod_vert_mm"], float) if "dist_prod_vert_mm" in m1 else None
@@ -1537,10 +1507,9 @@ def apply_adaptation(rep, dec, P_pos):
     rep["adaptation"] = out
     return out
 
-
 def float_design_check(Vp, T, bsqp, lab=None, hug_mat=None, auto_float=True,
                        clr=None, excess_tol=0.008, loose=0.025, bnd_tol_mm=3.0):
-    """A4 float 豁免判定：fo.float_mask 给出的浮空块是否**连到自由边界环**。
+    """A4 float 判定：fo.float_mask 给出的浮空块是否**连到自由边界环**。
 
     连到边界 = 那块浮空是“边自由地飞起来”（下摆/袖口/领口），属设计；不连 = 从中间
     鼓起来的孤立浮空，才是缺陷。浮空掩码直接用 fo.float_mask。
@@ -1586,7 +1555,6 @@ def float_design_check(Vp, T, bsqp, lab=None, hug_mat=None, auto_float=True,
                 comps=int(ncomp), largest_cm2=round(best.get("area", 0.0) * 1e4, 3),
                 rule="浮空块（fo.float_mask）里面积最大的一块；其顶点距产物自由边界边 "
                      "≤%.0f mm = 连边界 = design_float，否则进门禁" % bnd_tol_mm)
-
 
 def float_defect_src(P_pos, P_tri, bsqp, S_pos, S_tri, vmap, th_defect=None, th_hug=None,
                      probe_verts=None):
@@ -1683,12 +1651,10 @@ def float_defect_src(P_pos, P_tri, bsqp, S_pos, S_tri, vmap, th_defect=None, th_
                                       if pv.size else None)
     return res
 
-
 def m10_edges(V0, T):
     edges = np.unique(np.sort(np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]]), axis=1), axis=0)
     rest_len = np.linalg.norm(V0[edges[:, 0]] - V0[edges[:, 1]], axis=1)
     return edges, rest_len
-
 
 def prod_weights(path, P_pos, bundle_cache, want_mesh=""):
     """取产物的 weights4（包 → dump_bundle 的 fit json；npz + --prod-weights-from）。"""
@@ -1710,7 +1676,6 @@ def prod_weights(path, P_pos, bundle_cache, want_mesh=""):
     if best is None:
         return None, [], "包内没有顶点数 = %d 的 SMR" % len(P_pos)
     return best.get("weights4") or None, best.get("mats") or [], None
-
 
 def run_m10(P_pos, P_tri, weights4, body_npz, skel_path, heel=(0.034, 21.2, 0.0),
             n_chord=10, auto_float=True, excess_tol=0.008, loose=0.025, log=print,
@@ -1885,7 +1850,6 @@ def run_m10(P_pos, P_tri, weights4, body_npz, skel_path, heel=(0.034, 21.2, 0.0)
     out["posed"] = bool(weights4)
     return out
 
-
 # ---------------------------------------------------------------- 门禁
 def grade(value, thr, kind="hi"):
     """hi = 越大越坏（thr 为上限）；lo = 越小越坏（thr 为下限，HARD 用 thr-0.05）。"""
@@ -1900,7 +1864,6 @@ def grade(value, thr, kind="hi"):
         return "HARD"
     return "REVIEW" if value > thr else "PASS"
 
-
 def _TAG(key):
     """fidelity_tear 门禁项 → 层标（REPORT 里分组用）。"""
     if key.startswith("tear"):
@@ -1908,7 +1871,6 @@ def _TAG(key):
     if key.startswith("component"):
         return "M13"
     return "G3"
-
 
 def build_gate(rep):
     items = []
@@ -2071,7 +2033,7 @@ def build_gate(rep):
         else:
             add("m11_attach_rigid_mm", rmax, 0.05, unit="mm",
                 status=("PASS" if rmax <= 0.05 else "HARD"),
-                note="飘带/蝴蝶结/散件 件内两两距离变化 max；环件已豁免 %d 件"
+                note="飘带/蝴蝶结/散件 件内两两距离变化 max；环件已排除 %d 件"
                      % m11["summary"].get("attach_ring_exempt", 0))
         per = m11["summary"].get("pattern_period_ratio_worst")
         if per is None:
@@ -2187,7 +2149,6 @@ def build_gate(rep):
              "把「看得见」当成「可以容忍」；本轮按四类取值重定")
     return dict(items=items, total=total)
 
-
 # ---------------------------------------------------------------- M11 设计特征保源（R5）
 def ring_profile(pts, nbin=24, sigma=2.0):
     """边界环齿形剖面，口径 = common/04 §13：
@@ -2219,7 +2180,6 @@ def ring_profile(pts, nbin=24, sigma=2.0):
     r = int(np.argmax(sm))
     sm = np.roll(sm, -r)
     return sm, c, float(sm.max() - sm.min())
-
 
 def _uv_islands(P_uv, P_tri, min_tris=8):
     """UV 岛 = UV 缝切开的连通块（按 UV 位置焊接后）分组件；返回列表 [{tris, bbox}]。"""
@@ -2253,7 +2213,6 @@ def _uv_islands(P_uv, P_tri, min_tris=8):
                         n_tris=int(len(ts))))
     out.sort(key=lambda d: -d["n_tris"])
     return out
-
 
 def pattern_period(img, uv, tri, bbox, max_px=256, scale=None):
     """岛内图案的二维周期（自相关最强非零峰的最短格向量长度，px）。
@@ -2330,7 +2289,6 @@ def pattern_period(img, uv, tri, bbox, max_px=256, scale=None):
     return dict(period_px=round(float(np.linalg.norm(v1) * scale), 3), v1_px=[int(v1[0]), int(v1[1])],
                 v2_px=None if v2 is None else [int(v2[0]), int(v2[1])], peak=round(pk, 4),
                 n_peaks=len(cand), scale=int(scale), crop=[int(x0), int(y0), int(x1 - x0), int(y1 - y0)])
-
 
 def m11_design(rep, src, prod, S_pos, S_uv, S_tri, Sg, P_pos, P_uv, P_tri, s, pp2s):
     """M11 设计特征保源：环剖面幅度比 / 附件刚体性 / 图案尺度比。"""
@@ -2506,7 +2464,6 @@ def m11_design(rep, src, prod, S_pos, S_uv, S_tri, Sg, P_pos, P_uv, P_tri, s, pp
     )
     return out
 
-
 # ---------------------------------------------------------------- 主流程
 def patch_stats(P_pos, T, mask, area_cm2=None):
     """C3：把「逐三角是否越界」聚成**连续块**，返回块数 / 最大块面积 / 总面积。
@@ -2558,8 +2515,6 @@ def patch_stats(P_pos, T, mask, area_cm2=None):
                 total_area_cm2=round(float(area_cm2[mask].sum()), 4),
                 max_centroid=None if cen is None else [round(float(x), 4) for x in cen])
 
-
-
 def umeyama_all(A, B):
     """全点 Umeyama（不放外点、不反射）：求 A -> B 的 s / R / t。"""
     A = np.asarray(A, np.float64)
@@ -2579,7 +2534,6 @@ def umeyama_all(A, B):
     t = mb - s * (R @ ma)
     return s, R, t
 
-
 def fit_report(A, B, s, R, t):
     """拟合残差 + 逐轴缩放（判「是不是纯均匀缩放」）。"""
     Ar = (R @ np.asarray(A, np.float64).T).T
@@ -2596,7 +2550,6 @@ def fit_report(A, B, s, R, t):
                 axis_scale=[round(float(x), 6) for x in ax],
                 axis_spread=round(float((max(ax) - min(ax)) / max(abs(np.mean(ax)), 1e-12)), 6))
 
-
 def resolve_base(a, out_dir):
     """判定/解析验收基线，返回 (a, provenance)。
 
@@ -2608,18 +2561,38 @@ def resolve_base(a, out_dir):
     """
     bind = os.path.join(REPO, "work", "verify", "body.npz")
     rtb = os.path.join(REPO, "work", "verify", "base_runtime.npz")
-    path = getattr(a, "base_mesh", "") or getattr(a, "body", "") or rtb
-    if not os.path.exists(path):
-        if not os.path.exists(bind):
-            raise SystemExit("基线 npz 不存在：%s" % path)
-        path = bind
+    base_mesh = getattr(a, "base_mesh", "") or ""
+    body_arg = getattr(a, "body", "") or ""
+    explicit_base = bool(base_mesh) and os.path.abspath(base_mesh) != os.path.abspath(rtb)
+    fallback_note = ""
+    if base_mesh and os.path.exists(base_mesh):
+        path = base_mesh
+    elif explicit_base:
+        raise SystemExit("基线 npz 不存在（--base-mesh 显式指定）：%s" % base_mesh)
+    else:
+        cand = []
+        if body_arg and os.path.exists(body_arg):
+            cand.append(("--body", body_arg))
+        if os.path.exists(bind):
+            cand.append(("body.npz", bind))
+        if not cand:
+            raise SystemExit("基线 npz 不存在：%s（且无 --body / body.npz 可降级）" % rtb)
+        src_name, path = cand[0]
+        fallback_note = ("默认运行时基线不存在（%s）；降级为 %s（%s）。"
+                         "降级读数只作绑定姿势参考，不能作为运行时贴合最终判决；"
+                         "运行时贴合须用桥接 meshDump（meshBaked:1）复核"
+                         % (rtb, src_name, path))
     prov = dict(path=os.path.abspath(path), bind_path=os.path.abspath(bind),
-                space="authored", resolved_from=os.path.abspath(path))
+                space="authored", resolved_from=os.path.abspath(path),
+                fallback=bool(fallback_note), fallback_note=fallback_note)
     # 只有「运行时基线」（base_runtime.npz，含形态差）才需要映回绑定姿势空间；
     # 其它传入的基线（body.npz / 自定义 npz）原样使用，不做任何变换。
     if os.path.basename(path) != "base_runtime.npz":
         prov.update(is_runtime=False, s_to_bind=1.0,
                     note="基线原样使用（绑定姿势参考或自定义 npz）；读数即该 npz 的标度")
+        if fallback_note:
+            prov["note"] = fallback_note
+            print("BASE> WARN " + fallback_note)
         a.body = path
         print("BASE> %s（原样使用；无标度换算）" % prov["path"])
         return a, prov
@@ -2659,7 +2632,6 @@ def resolve_base(a, out_dir):
         print("BASE> 注意：不是纯均匀缩放（轴间差 %.3f%%），形态差按几何如实保留"
               % (fr["axis_spread"] * 100.0))
     return a, prov
-
 
 def run_core(src, prod, a, out_dir, do_visual=True):
     """src/prod 都是 dict(pos, uv, tri, tex)。返回读数 dict（不含门禁）。"""
@@ -2727,7 +2699,7 @@ def run_core(src, prod, a, out_dir, do_visual=True):
                              mm=round(float(d_p2s[i] * 1000), 3)) for i in w2],
         note="d_src2prod 大 = 源有的形状产物丢了；d_prod2src 大 = 产物长出了源没有的形状",
     )
-    # 逐产物顶点 d_prod2src（热图用；也留给 A4 适配豁免扣除区内部分）
+    # 逐产物顶点 d_prod2src（热图用；也留给 A4 适配区扣除区内部分）
     dv_p2s, _cpv, _tv, _e = fg.query_closest(P_pos, Sg, S_tri)
     rep["M1"]["dist_prod_vert_mm"] = [round(float(x), 4) for x in (dv_p2s * 1000.0)]
     if not a.json_only:
@@ -3331,7 +3303,6 @@ def run_core(src, prod, a, out_dir, do_visual=True):
     rep["_corr"] = dict(S_pos=Sg, S_tri=S_tri, vmap=ps2p, vmap_p2s=pp2s)
     return rep
 
-
 # ---------------------------------------------------------------- 报告
 def write_report(rep, gate, out):
     L = []
@@ -3356,6 +3327,8 @@ def write_report(rep, gate, out):
         L.append("| 基线文件 | `%s` |" % _bp.get("path"))
         L.append("| 是否运行时基线 | **%s** |" % ("是（默认滑条 BakeMesh）"
                                                 if _bp.get("is_runtime") else "否（绑定姿势参考）"))
+        if _bp.get("fallback"):
+            L.append("| 基线降级 | **是（非权威）**：%s |" % _bp.get("fallback_note"))
         L.append("| 读数空间 | %s（%s） |" % (_bp.get("space"),
                                           "基线映回绑定姿势空间，阈值不动"
                                           if _bp.get("is_runtime") else "基线原样使用"))
@@ -3412,9 +3385,9 @@ def write_report(rep, gate, out):
                                           censored=v["censored"]) for k, v in _tm.items()},
                                     ensure_ascii=False))
         L.append("")
-    L.append("### 门禁契约（GATE_CONTRACT：判决口径 + 豁免口径 + 依据）")
+    L.append("### 门禁契约（GATE_CONTRACT：判决线 + 判定口径 + 依据）")
     L.append("")
-    L.append("| 项 | 线 | 豁免口径 | 依据 |")
+    L.append("| 项 | 线 | 判定口径 | 依据 |")
     L.append("|---|---|---|---|")
     for ct in gate_contract():
         L.append("| `%s` | %s | %s | %s |" % (ct["key"], ct["line"], ct["exempt"], ct["doc"]))
@@ -3831,7 +3804,7 @@ def write_report(rep, gate, out):
                              % (r["perim_mm"], r["centroid"], r["prod_amp_mm"], r["src_amp_mm"],
                                 r["amplitude_ratio"], r["profile_rmse_mm"],
                                 r["profile_max_dev_mm"]))
-            L.append("- (2) 附件刚体性：刚体件 %d 个，max 两两距离变化 **%s mm**；环件豁免 %d 个"
+            L.append("- (2) 附件刚体性：刚体件 %d 个，max 两两距离变化 **%s mm**；环件不计 %d 个"
                      % (sm["attach_rigid_checked"], sm["attach_rigid_max_mm"], sm["attach_ring_exempt"]))
             for r in m11["attachments"][:6]:
                 L.append("  - comp %d %s：%d 顶点（对上 %d），角向 %d/12 扇区，均半径 %.2f mm"
@@ -3860,7 +3833,6 @@ def write_report(rep, gate, out):
     with open(os.path.join(out, "REPORT.md"), "w", encoding="utf-8") as f:
         f.write("\n".join(L) + "\n")
 
-
 # ---------------------------------------------------------------- selftest
 # ---------------------------------------------------------------- 阈值语义注入（TOL vs MCD）
 def _inj_plate(n=31, step=4.0e-4):
@@ -3874,7 +3846,6 @@ def _inj_plate(n=31, step=4.0e-4):
             T.append([a, a + 1, a + n + 1])
             T.append([a, a + n + 1, a + n])
     return P, np.array(T, np.int64)
-
 
 def inject_new_boundary(a_mm=5.0, n=41, step=5.0e-4):
     """注入一条**已知周长**的新增边界：挖掉中心正方形（边长 a，a 是步长整数倍）内的三角。
@@ -3899,7 +3870,6 @@ def inject_new_boundary(a_mm=5.0, n=41, step=5.0e-4):
                 detected=bool(L > 0 and abs(L - analytic) <= 0.02 * analytic),
                 verdict=grade(L, TH["new_boundary_mm"]))
 
-
 def inject_shape(offset_mm=0.5, n=41, step=1.0e-3):
     """注入整片法向偏移：产物测值 p95 应 = 注入量（检出）；再用 TOL 判是否超容差。"""
     P, T = _inj_plate(n, step)
@@ -3912,7 +3882,6 @@ def inject_shape(offset_mm=0.5, n=41, step=1.0e-3):
                 tol_mm=TH["shape_p95_mm"], hard_mm=2.0 * TH["shape_p95_mm"],
                 detected=bool(abs(p95 - offset_mm) <= max(0.05, 0.10 * offset_mm)),
                 verdict=grade(p95, TH["shape_p95_mm"]))
-
 
 def selftest():
     from mw.core import mesh as hm
@@ -4106,7 +4075,6 @@ def m4_boundary(S_tri, P_pos, P_tri, pp2s):
                 is_design=is_design, is_unpaired=is_unpaired, is_prod_only=is_prod_only,
                 new_be=P_be[~is_design])
 
-
 def m4_new_boundary_mm(P_pos, S_tri, P_tri, pp2s):
     b = m4_boundary(S_tri, P_pos, P_tri, pp2s)
     nan = len(b["new_be"])
@@ -4114,17 +4082,14 @@ def m4_new_boundary_mm(P_pos, S_tri, P_tri, pp2s):
                 new_boundary_length_mm=round(float(cod.edge_len(P_pos, b["new_be"]).sum() * 1000)
                                              if nan else 0.0, 3))
 
-
 # ---------------------------------------------------------------- 标定（三档）
 def _rot_y(deg):
     c, s = np.cos(np.radians(deg)), np.sin(np.radians(deg))
     return np.array([[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]], np.float64)
 
-
 def _known_transform(pos, s=1.05, deg=3.0, t=(0.002, 0.0, 0.0)):
     """已知相似变换：s=1.05、绕 y 轴 3°、平移 2 mm。"""
     return (s * (_rot_y(deg) @ np.asarray(pos, np.float64).T)).T + np.asarray(t, np.float64)
-
 
 def _cal_args(a):
     """标定档专用参数：不渲染、不出图。"""
@@ -4134,7 +4099,6 @@ def _cal_args(a):
     b.views = ""
     b.size = "320"
     return b
-
 
 def calibrate(a, out_dir):
     """三档标定：self（自比）/ pair（两个原版同族件）/ transform（已知相似变换后自比）。
@@ -4248,7 +4212,6 @@ def calibrate(a, out_dir):
     print("CALIB> %s" % path)
     return 0
 
-
 def apply_thresholds(path):
     """--th-from：只读入 **mcd 注记**（仪器灵敏度），**不改 TH（容差）**。
 
@@ -4264,7 +4227,6 @@ def apply_thresholds(path):
     cal["applied"] = "mcd 注记 only（TH 容差未改）"
     print("TH> --th-from 只记 mcd 注记；容差不改（计数/长度=0、形状=1px、比值=策略、贴图=源下限）")
     return cal
-
 
 # ---------------------------------------------------------------- 输入组装
 def load_src(a, out_dir):
@@ -4285,7 +4247,6 @@ def load_src(a, out_dir):
         d["tex"] = np.asarray(Image.open(a.src_tex).convert("RGB"))
     return d
 
-
 def load_prod_any(a):
     if a.prod_npz:
         d = load_npz_generic(a.prod_npz)
@@ -4302,7 +4263,6 @@ def load_prod_any(a):
     tex = p["tex"]
     return dict(pos=p["pos"], uv=p["uv"], tri=p["tri"], mesh_name=p["mesh_name"],
                 tex=None if tex is None else np.asarray(tex.convert("RGB")))
-
 
 def main():
     ap = argparse.ArgumentParser(description="mod 产物 vs 源模型 精确差异验收（M0..M9）")
@@ -4322,6 +4282,7 @@ def main():
     ap.add_argument("--body", default=os.path.join(REPO, "work", "verify", "body.npz"))
     ap.add_argument("--base-mesh", default=os.path.join(REPO, "work", "verify", "base_runtime.npz"),
                     help="验收基线 npz（默认 = 运行时默认滑条下的 BakeMesh；"
+                         "显式路径不存在则报错；默认缺失时降级到 --body 或绑定姿势参考并标警告；"
                          "传 work/verify/body.npz 回到绑定姿势参考）")
     ap.add_argument("--base-scale", type=float, default=0.0,
                     help="覆盖自动量到的基线相似 s（0 = 自动）")
@@ -4487,7 +4448,6 @@ def main():
         print("  %-22s %10s  thr %-8s  %s" % (it["key"], it["value"], it["thr"], it["status"]))
     print("OUT> %s" % os.path.join(out_dir, "fidelity.json"))
     return {"PASS": 0, "REVIEW": 1, "HARD": 2}.get(gate["total"], 1)
-
 
 if __name__ == "__main__":
     sys.exit(main())

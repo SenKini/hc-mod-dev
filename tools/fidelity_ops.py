@@ -54,16 +54,13 @@ TH_SPLIT_GAP = 0.001     # paired vertices 1 mm apart
 TH_SPLIT_W = 0.3         # L1 weight difference across a seam
 VIEWS = [("front", 0, 6), ("back", 180, 6), ("left", 90, 6), ("right", 270, 6), ("three", 35, 12)]
 
-
 # ------------------------------------------------------------------ 网格算子
-
 
 def front_faces(V, T, view, eye):
     """Triangles whose normal points at the camera."""
     n = np.cross(V[T[:, 1]] - V[T[:, 0]], V[T[:, 2]] - V[T[:, 0]])
     c = V[T].mean(axis=1)
     return (n * (eye - c)).sum(axis=1) > 0
-
 
 def patch_areas(V, T, mask_vert):
     """Area of the triangles fully inside mask_vert, plus the largest connected patch."""
@@ -80,7 +77,6 @@ def patch_areas(V, T, mask_vert):
         largest = max(largest, float(areas[comp == c].sum()))
     return total, largest, int(tri_ok.sum())
 
-
 def seam_pairs(V, T, maxd=0.0005):
     """Vertices that are duplicates (UV seams / material splits) and must not drift apart.
 
@@ -94,7 +90,6 @@ def seam_pairs(V, T, maxd=0.0005):
         return np.zeros((0, 2), dtype=np.int64)
     d = np.linalg.norm(V[pairs[:, 0]] - V[pairs[:, 1]], axis=1)
     return pairs[d <= maxd]
-
 
 def poke_through(Vp, T, bVp, bT):
     """四视角像素级 poke：只取前向面，body 赢在 cloth 前 0.5–12 mm 的像素计为露皮。"""
@@ -121,9 +116,8 @@ def poke_through(Vp, T, bVp, bT):
             "depth_p95_mm": float(np.percentile(gaps, 95)) * 1000 if gaps.size else 0.0,
             "depth_max_mm": float(gaps.max()) * 1000 if gaps.size else 0.0}
 
-
 def float_mask(sd, lab, hug_mat, auto_float=False, clr=None, excess_tol=0.008, loose=0.025):
-    """float 掩码与读数；A4 豁免判定（浮空块是否连到自由边界环）也用它。
+    """float 掩码与读数；A4 判定（浮空块是否连到自由边界环）也用它。
 
     float: only where the garment is meant to hug the body.  A vertex that sits
     further than --loose from the body belongs to a loose or hanging part, where the
@@ -145,7 +139,6 @@ def float_mask(sd, lab, hug_mat, auto_float=False, clr=None, excess_tol=0.008, l
         fl = np.where(hug, np.clip(sd - clr, 0, None), 0.0)
         fl_mask = fl > TH_FLOAT
     return dict(fl_mask=fl_mask, fl=fl, hug=hug, excess=excess)
-
 
 def measure_pose(V0, T, Vp, bsqp, bVp, bT, edges, rest_len, rest_area, pairs, lab,
                  clr, hug_mat, auto_float=False, excess_tol=0.008, loose=0.025):
@@ -215,7 +208,6 @@ def measure_pose(V0, T, Vp, bsqp, bVp, bT, edges, rest_len, rest_area, pairs, la
     entry["flags"] = flags
     return entry, {"pen": pen}
 
-
 def chord_metrics(V, T, bsq, n=10):
     """面级弦切：每三角取 N=10 个重心采样点，测它们相对素体的有符号距离。
 
@@ -246,7 +238,6 @@ def chord_metrics(V, T, bsq, n=10):
             "tris_centroid_inside": int((cen < 0).sum()),
             "tri_inside_ratio": float((cen < 0).mean())}
 
-
 def short_edge_metrics(V0, Vp, T, edges, rest_len, weight_l1, thresh=0.002):
     """短边单列：rest < thresh 的边两端权重 L1 差 + 逐姿势应变。
 
@@ -266,7 +257,6 @@ def short_edge_metrics(V0, Vp, T, edges, rest_len, weight_l1, thresh=0.002):
             "weight_l1_p50": float(np.median(l1)), "weight_l1_max": float(l1.max()),
             "high_weight": int((l1 > TH_SPLIT_W).sum())}
 
-
 def weight_l1_vector(weights4, bones):
     """逐顶点权重向量（按 bones 名排序展开），用来算短边两端的 L1 差。"""
     name_ix = {b: i for i, b in enumerate(bones)}
@@ -278,14 +268,11 @@ def weight_l1_vector(weights4, bones):
                 W[i, j] = float(w)
     return W
 
-
 # ------------------------------------------------------------------ 包解码
-
 
 def ensure_dir(p):
     if p:
         os.makedirs(p, exist_ok=True)
-
 
 def mat_names(env, smr_tree):
     out = []
@@ -299,7 +286,6 @@ def mat_names(env, smr_tree):
         out.append(nm or "mat%d" % len(out))
     return out
 
-
 def mat_info(env, name):
     """材质名 -> {"name", "cull"}。`_Cull` 实机决定单面/双面，预览的 `game` 口径照它走。"""
     for o in env.objects:
@@ -311,7 +297,6 @@ def mat_info(env, name):
         fl = {k: v for k, v in (t.get("m_SavedProperties", {}).get("m_Floats") or [])}
         return {"name": name, "cull": float(fl.get("_Cull", 2.0))}
     return {"name": name, "cull": None}
-
 
 def transform_names(env):
     names = {}
@@ -327,7 +312,6 @@ def transform_names(env):
             names[o.path_id] = nm
     return names
 
-
 def tri_mat_from_submeshes(t, ntris):
     subs = t.get("m_SubMeshes") or []
     if len(subs) <= 1:
@@ -338,7 +322,6 @@ def tri_mat_from_submeshes(t, ntris):
         count = int(s.get("indexCount", 0)) // 3
         tm[first:first + count] = mi
     return tm, len(subs)
-
 
 def dump_bundle(bundle, cache, min_verts=200, prefab=None, tag=None):
     """Every sizable SkinnedMeshRenderer -> npz + fit json (positions/triangles/mats/weights4)."""
@@ -414,7 +397,6 @@ def dump_bundle(bundle, cache, min_verts=200, prefab=None, tag=None):
                       "skinned": bool(weights4)})
     return slots
 
-
 def merged_skel(body_skel, bundle, cache):
     """Body skeleton + the article's own bones (skirt/ribbon bones live in the article, not in
     the body bundle).  Without this, every vertex weighted to a bone the body never heard of
@@ -456,7 +438,6 @@ def merged_skel(body_skel, bundle, cache):
     print("     merged skeleton: %d transforms (%s)" % (len(tf), os.path.basename(body_skel)))
     return out
 
-
 def prepare(game, cache, force=False):
     """Cache the body mesh + its skeleton (the measuring stick for every reading)."""
     ensure_dir(cache)
@@ -497,7 +478,6 @@ def prepare(game, cache, force=False):
     print("PREP> skeleton -> %s" % body_skel)
     return body_npz, body_skel
 
-
 def main():
     import argparse
     ap = argparse.ArgumentParser()
@@ -510,7 +490,6 @@ def main():
     if a.cmd == "prepare":
         prepare(a.game, a.cache, force=a.force)
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

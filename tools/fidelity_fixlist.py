@@ -2,20 +2,20 @@
 """源忠实门禁 → 可执行修复工单（fixlist）。
 
 读 `<out>/fidelity.json`（`tools/orig_fidelity.py` 的产物），把每条非 PASS 的门禁读数翻成
-「指哪改哪」的工单：定位（bbox / y 带 / 左右 / 连通件 / 顶点三角数）+ 推荐算子 + 豁免判定 +
+「指哪改哪」的工单：定位（bbox / y 带 / 左右 / 连通件 / 顶点三角数）+ 推荐算子 + 口径判定 +
 判决权 + 验收目标与回归护栏 + 优先级。
 
 产物：
   <out>/fixlist.json   机器可读
   <out>/FIXLIST.md     人读（表格 + 每条一段）
-  终端摘要：HARD 工单 N / REVIEW M / EXEMPT K / UNVERIFIABLE J
+  终端摘要：HARD 工单 N / REVIEW M / 非缺陷 K / UNVERIFIABLE J
 
 原则（与仓库文档一致，改映射前先改这里的依据）：
   * 只读 discipline：本工具不改任何网格、不跑修复，只出清单。
-  * 豁免不是放过，是换成另一条计量；每条豁免必须带依据字符串。
+  * 非缺陷项不是放过，是换成另一条计量；每条都必须带依据字符串。
   * UNVERIFIABLE 的项只标「需视觉裁决」，不计入硬工单。
   * 算子映射见 docs/common/01 §5–§6 的工具地图、docs/common/13 §7（保源剖面）、
-    docs/common/06 §20.3/§20.4/§20.7（接缝三模式 / 件间 pair 豁免 / 裂痕定罪顺序）。
+    docs/common/06 §20.3/§20.4/§20.7（接缝三模式 / 件间 pair 另计 / 裂痕定罪顺序）。
 
 usage:
   python tools/fidelity_fixlist.py --fid out/scratch/fid_wire/gate_top/fidelity.json \
@@ -296,7 +296,7 @@ SPEC = {
     "m11_attach_rigid_mm": dict(
         label="附件刚体性出带（件内形状被拉歪）",
         op="刚体复位：tools/cloth_deform.py --rigid（件内刚体化，只动该件）",
-        alt="环状件（kind=ring）不适用刚体性，按豁免处理",
+        alt="环状件（kind=ring）不适用刚体性，不计刚体性",
         basis="docs/common/01 §5（cloth_deform --rigid/--cyl*）；M11 attach_ring_exempt",
         forbidden="把环状件当刚体硬掰"),
     "m11_pattern_period_ratio": dict(
@@ -349,7 +349,6 @@ ATT_CAP = 6       # 每件最多列多少个刚体性出带的附件
 PART_BANDS = [(0.13, "脚部"), (0.25, "踝部"), (0.45, "小腿"), (0.56, "膝"),
               (0.75, "大腿"), (0.95, "髋/腰部"), (1.12, "躯干"), (99.0, "上胸")]
 
-
 def part_of(y=None, region=""):
     if region and region in PART_BY_REGION:
         return PART_BY_REGION[region]
@@ -360,7 +359,6 @@ def part_of(y=None, region=""):
             return name
     return "全身"
 
-
 def side_of(xs):
     xs = [float(x) for x in xs if x is not None]
     if not xs:
@@ -369,7 +367,6 @@ def side_of(xs):
     if lo < -0.01 and hi > 0.01:
         return "双侧"
     return "左(L)" if hi <= 0.01 else "右(R)"
-
 
 def bbox_of(pts):
     pts = [p for p in pts if p and len(p) >= 3]
@@ -381,22 +378,18 @@ def bbox_of(pts):
     return [[round(v, 4) for v in lo], [round(v, 4) for v in hi]], c, \
            [round(lo[1], 3), round(hi[1], 3)]
 
-
 def load(path):
     with open(path, "r", encoding="utf-8") as f:
         return json.load(f)
 
-
 def gate_map(fid):
     return {it["key"]: it for it in fid.get("gate", {}).get("items", [])}
-
 
 def _f(v, nd=3):
     try:
         return round(float(v), nd)
     except (TypeError, ValueError):
         return v
-
 
 # ---------------------------------------------------------------------------
 # 定位取数：每个缺陷类从对应 M 段拿最差点 / 块
@@ -421,7 +414,6 @@ def loc_shape(fid, key):
             a.get("p95") for a in (m2.get("attachments") or [])][:5])
     return pts, regions, detail
 
-
 def loc_stretch(fid, key):
     m3 = fid.get("M3", {})
     band = (float(fid.get("thresholds", {}).get("stretch_lo", 0.85)),
@@ -438,7 +430,6 @@ def loc_stretch(fid, key):
                               note="位置取自 M3.texel.hotspots（同一批三角的 area_ratio），"
                                    "M3.edge 未给热点列表")
 
-
 def loc_texel(fid, key):
     m3 = fid.get("M3", {})
     hot = m3.get("texel", {}).get("hotspots", []) or []
@@ -450,7 +441,6 @@ def loc_texel(fid, key):
             and not (band[0] <= float(h["texel"]) <= band[1])]
     return pts, regs, dict(table="M3.texel", band=list(band), hotspots=hot[:10],
                            count=m3.get("texel", {}).get("count"))
-
 
 def loc_selfint(fid, key):
     si = fid.get("M9", {}).get("selfint", {}) or {}
@@ -464,8 +454,7 @@ def loc_selfint(fid, key):
     return pts, regs, dict(table="M9.selfint.intra_component", ybin=yb,
                            new_pairs=intra.get("new_pairs"),
                            src_baseline=intra.get("src_baseline"),
-                           note="intra = 同一连通件内部（缺陷栅）；inter = 不同件之间（设计性交叉栅，见豁免）")
-
+                           note="intra = 同一连通件内部（缺陷栅）；inter = 不同件之间（设计性交叉栅）")
 
 def loc_flip(fid, key):
     fl = fid.get("M9", {}).get("flips", {}) or {}
@@ -476,7 +465,6 @@ def loc_flip(fid, key):
                                        grazing=fl.get("grazing"),
                                        coincident=fl.get("coincident"),
                                        flip_coverage=fl.get("flip_coverage"))
-
 
 def loc_crack(fid, key):
     m4 = fid.get("M4", {}) or {}
@@ -491,7 +479,6 @@ def loc_crack(fid, key):
                         prod_only_mm=m4.get("new_boundary_prod_only_mm"),
                         split=m4.get("split"))
 
-
 def loc_tex(fid, key):
     m5 = fid.get("M5", {}) or {}
     hot = m5.get("a_hotspots", []) or []
@@ -502,7 +489,6 @@ def loc_tex(fid, key):
         table="M5", a_diff=m5.get("a_diff"), b_reproj=m5.get("b_reproj"),
         a_hotspots_uv=[[h.get("uv"), h.get("diff"), h.get("region")] for h in hot[:6]],
         note="贴图热点只有 UV 坐标（无世界坐标），定位用 UV + 区域")
-
 
 def loc_sink(fid, key):
     m10 = fid.get("M10", {}).get("tpose", {}) or {}
@@ -520,7 +506,6 @@ def loc_sink(fid, key):
                            chord=m10.get("chord"), poke=m10.get("poke"),
                            sink_disputed=m10.get("sink_disputed"))
 
-
 def loc_float(fid, key):
     m10 = fid.get("M10", {}).get("tpose", {}) or {}
     fd = m10.get("float_defect", {}) or {}
@@ -534,17 +519,14 @@ def loc_float(fid, key):
                         blocks=fd.get("blocks", [])[:8],
                         floats=m10.get("floats"), float_design=m10.get("float_design"))
 
-
 def loc_ring(fid, key):
     return [], [], dict(table="M11.rings", rings=fid.get("M11", {}).get("rings", []),
                         summary=fid.get("M11", {}).get("summary"))
-
 
 def loc_attach(fid, key):
     return [], [], dict(table="M11.attachments",
                         attachments=fid.get("M11", {}).get("attachments", []) or [],
                         summary=fid.get("M11", {}).get("summary"))
-
 
 def loc_sole(fid, key):
     m6 = fid.get("M6", {}) or {}
@@ -557,13 +539,11 @@ def loc_sole(fid, key):
                         prod_min_y=m6.get("prod_min_y"),
                         body_sole_y=m6.get("body_sole_y"), note=loop.get("note"))
 
-
 def loc_weights(fid, key):
     m10 = fid.get("M10", {}).get("tpose", {}) or {}
     se = m10.get("short_edge", {}) or {}
     return [], [], dict(table="M10.tpose.short_edge/strain", short_edge=se,
                         strain=m10.get("strain"))
-
 
 def loc_tear(fid, key):
     """H1：M12 可见裂痕（渲染层，无世界坐标；给逐视角增量与分流结论）。"""
@@ -580,7 +560,6 @@ def loc_tear(fid, key):
     return [], [], dict(table="tear.M12.tpose", layer=g.get("layer"), views=rows,
                         thresholds=g.get("thresholds"),
                         note="渲染层读数没有世界坐标，定位只能到视角/像素；先看 layer 分流")
-
 
 def loc_split(fid, key):
     t = fid.get("tear") or {}
@@ -599,7 +578,6 @@ def loc_split(fid, key):
                            note="gap.d_mm = 两件之间的最小点对距离（断口宽度）；"
                                 "subtol = 断口 < gap_tol_mm，不进 HARD")
 
-
 def loc_crease(fid, key):
     t = fid.get("tear") or {}
     g3 = t.get("G3") or {}
@@ -610,7 +588,6 @@ def loc_crease(fid, key):
                          total_length_mm=g3.get("total_length_mm"),
                          longest=g3.get("longest"), top_edges=g3.get("top_edges"),
                          map_edges=g3.get("map_edges"))
-
 
 def loc_seam(fid, key):
     st = ((fid.get("M4") or {}).get("seam_tear") or {})
@@ -625,10 +602,8 @@ def loc_seam(fid, key):
         note="每一对 = 一个源焊接组（缝合双份顶点）在产物里被拉开的量；"
              "design 层（两端在源开边界上）只记录不定罪")
 
-
 def loc_default(fid, key):
     return [], [], dict(table="gate", note="无专用定位段，取门禁读数")
-
 
 LOCATORS = {
     "shape_p95_mm": loc_shape, "shape_hausdorff_mm": loc_shape, "normal_p95_deg": loc_shape,
@@ -680,12 +655,11 @@ GUARD_GROUP = {
     "crease_new_length_mm": "HARD_GEOM", "crease_max_delta_deg": "HARD_GEOM",
 }
 
-
 # ---------------------------------------------------------------------------
-# 豁免判定
+# 非缺陷判定
 # ---------------------------------------------------------------------------
 def exemptions(fid, gate, auth, ev=None):
-    """返回 (exempt 列表, 豁免掉的 key 集合)。每条带依据字符串。ev = 外部证据文件（key=文件名）。"""
+    """返回 (exempt 列表, 排除掉的 key 集合)。每条带依据字符串。ev = 外部证据文件（key=文件名）。"""
     out, killed = [], set()
     ev = ev or {}
     m10 = fid.get("M10", {}).get("tpose", {}) or {}
@@ -742,7 +716,7 @@ def exemptions(fid, gate, auth, ev=None):
     rings = [a for a in atts if a.get("kind") == "ring"]
     if rings:
         out.append(dict(kind="环状件不适用刚体性", key="m11_attach_rigid_mm",
-                        title="%d 个 kind=ring 附件豁免刚体性" % len(rings),
+                        title="%d 个 kind=ring 附件不计刚体性" % len(rings),
                         measure=len(rings),
                         basis="M11.summary.attach_ring_exempt=%s；环状件（袖口/袜口环）沿周向连续，"
                               "刚体性判据不适用" % (fid.get("M11", {}).get("summary", {})
@@ -756,7 +730,6 @@ def exemptions(fid, gate, auth, ev=None):
                                                   + str(r.get("reason", ""))))
     return out, killed
 
-
 def adapt_bands(auth):
     bands = []
     for r in (((auth or {}).get("adaptation") or {}).get("mask", {}) or {}).get("regions", []):
@@ -764,7 +737,6 @@ def adapt_bands(auth):
         if y and len(y) == 2:
             bands.append((float(y[0]), float(y[1]), r.get("name", "适配区")))
     return bands
-
 
 # ---------------------------------------------------------------------------
 # 主流程
@@ -806,7 +778,7 @@ def make_orders(fid, auth, ev=None):
         if locate:
             o["locate"] = locate
         o["title"] = title_prefix or ("%s（读数 %s，线 %s）" % (spec["label"], val, thr))
-        # 适配区豁免
+        # 适配区判定
         y = (locate or {}).get("y")
         if y and bands:
             for lo, hi, nm in bands:
@@ -922,7 +894,7 @@ def make_orders(fid, auth, ev=None):
             band_lo, band_hi, float(r.get("src_amp_mm") or 0), float(r.get("src_amp_mm") or 0))
         o["ring_centroid"] = [round(float(v), 4) for v in p]
 
-    # ---- 3) 逐附件工单：刚体性（环状件豁免；只列最差的若干件）
+    # ---- 3) 逐附件工单：刚体性（环状件不计；只列最差的若干件）
     atts_bad = [a for a in fid.get("M11", {}).get("attachments", []) or []
                 if a.get("kind") != "ring"
                 and float(a.get("rigid_max_mm") or 0) > float(
@@ -1125,7 +1097,7 @@ def make_orders(fid, auth, ev=None):
                         action="需视觉裁决：不进硬工单",
                         basis="authority.json:verdict / reason / aggregate"))
 
-    # ---- 排序 + 去豁免
+    # ---- 排序 + 去非缺陷项
     live, dead = [], list(exempt)
     for o, size in orders:
         if o.get("exempt"):
@@ -1148,13 +1120,11 @@ def make_orders(fid, auth, ev=None):
                      % (dropped_atts, ATT_CAP))
     return [o for o, _ in live], dead, unv, notes
 
-
 def summarize(orders, dead, unv):
     hard = [o for o in orders if o["severity"] == "HARD"]
     rev = [o for o in orders if o["severity"] == "REVIEW"]
     return dict(hard=len(hard), review=len(rev), exempt=len(dead), unverifiable=len(unv),
                 total=len(orders))
-
 
 def write_md(res, path):
     L = ["# 修复工单（由 tools/fidelity_fixlist.py 从 fidelity.json 生成）", ""]
@@ -1163,7 +1133,7 @@ def write_md(res, path):
     for piece, d in res["pieces"].items():
         s = d["summary"]
         L += ["## %s" % piece, "",
-              "HARD %d / REVIEW %d / EXEMPT %d / UNVERIFIABLE %d" %
+              "HARD %d / REVIEW %d / 非缺陷 %d / UNVERIFIABLE %d" %
               (s["hard"], s["review"], s["exempt"], s["unverifiable"]), "",
               "| # | 优先级 | 缺陷类 | 读数 → 目标 | 定位 | 算子 |",
               "|---|---|---|---|---|---|"]
@@ -1201,7 +1171,7 @@ def write_md(res, path):
                                               "、".join(o["accept"]["must_not_worsen"]) or "—"),
                   ""]
         if d["exempt"]:
-            L += ["### EXEMPT（不进工单，附依据）", "",
+            L += ["### 非缺陷（不进工单，附依据）", "",
                   "| 类 | 项 | 量 | 依据 |", "|---|---|---|---|"]
             for e in d["exempt"]:
                 L.append("| %s | %s | %s | %s |" % (e["kind"], e.get("title"),
@@ -1218,7 +1188,6 @@ def write_md(res, path):
             L.append("")
     with open(path, "w", encoding="utf-8") as f:
         f.write("\n".join(L) + "\n")
-
 
 def build(paths, auth_path, out_dir, evidence=None):
     auth = load(auth_path) if (auth_path and os.path.exists(auth_path)) else {}
@@ -1261,7 +1230,6 @@ def build(paths, auth_path, out_dir, evidence=None):
     write_md(res, mp)
     return res, jp, mp
 
-
 # ---------------------------------------------------------------------------
 # 自测
 # ---------------------------------------------------------------------------
@@ -1297,17 +1265,17 @@ def selftest(auth_path, out_dir):
     chk.append(("上衣工单含「intra 自交」", r))
     ok &= r
 
-    # 豁免：上衣绝对浮空 71.994 不进工单
+    # 非缺陷：上衣绝对浮空 71.994 不进工单
     top = next((d for k, d in res["pieces"].items() if k.lower().startswith("top")), None)
     ex_keys = [e.get("key") for e in (top or {}).get("exempt", [])]
     r = ("m10_float_absolute_hint_cm2" in ex_keys and
          not any(o["key"] == "m10_float_absolute_hint_cm2" for o in (top or {}).get("orders", [])))
-    chk.append(("上衣绝对浮空 71.994 标 EXEMPT 不进工单", r))
+    chk.append(("上衣绝对浮空 71.994 标非缺陷不进工单", r))
     ok &= r
     sock = next((d for k, d in res["pieces"].items() if "sock" in k.lower()), None)
     inter = [e for e in (sock or {}).get("exempt", []) if e.get("kind") == "件间设计交叉"]
     r = bool(inter) and int(inter[0].get("measure") or 0) == 297
-    chk.append(("袜子件间 297 对交叉标 EXEMPT", r))
+    chk.append(("袜子件间 297 对交叉标非缺陷", r))
     ok &= r
 
     # 反例：把 intra 自交改成 0，工单应消失
@@ -1334,10 +1302,8 @@ def selftest(auth_path, out_dir):
     print("  => %s" % ("PASS" if ok else "FAIL"))
     return ok, res, jp, mp
 
-
 def default_evidence():
     return [os.path.join(ROOT, "out", "scratch", "fid_body", "b2_float_src.json")]
-
 
 def main():
     ap = argparse.ArgumentParser(description="源忠实门禁 → 修复工单")
@@ -1346,7 +1312,7 @@ def main():
     ap.add_argument("--authority", default="out/scratch/fid_authority/authority.json")
     ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--evidence", action="append", default=[],
-                    help="豁免判定用外部证据 json（默认 b2_float_src.json）")
+                    help="口径判定用外部证据 json（默认 b2_float_src.json）")
     a = ap.parse_args()
     auth = a.authority if os.path.isabs(a.authority) else os.path.join(ROOT, a.authority)
     if a.selftest:
@@ -1367,13 +1333,12 @@ def main():
     t = res["totals"]
     for piece, d in res["pieces"].items():
         s = d["summary"]
-        print("%-14s HARD %d / REVIEW %d / EXEMPT %d / UNVERIFIABLE %d"
+        print("%-14s HARD %d / REVIEW %d / 非缺陷 %d / UNVERIFIABLE %d"
               % (piece, s["hard"], s["review"], s["exempt"], s["unverifiable"]))
-    print("合计：HARD 工单 %d 条 / REVIEW %d 条 / EXEMPT %d 条 / UNVERIFIABLE %d 条"
+    print("合计：HARD 工单 %d 条 / REVIEW %d 条 / 非缺陷 %d 条 / UNVERIFIABLE %d 条"
           % (t["hard"], t["review"], t["exempt"], t["unverifiable"]))
     print("OUT>", jp)
     print("OUT>", mp)
-
 
 if __name__ == "__main__":
     main()
