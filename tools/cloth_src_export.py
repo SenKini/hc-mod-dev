@@ -245,10 +245,17 @@ for i, mat in enumerate(me.materials):
         if img.name not in [u["name"] for u in used_images]:
             fn = "tex_%02d.png" % (len(used_images))
             path = os.path.join(tex_dir, fn)
-            img_copy = img.copy()
-            img_copy.filepath_raw = os.path.abspath(path)
-            img_copy.file_format = "PNG"
-            img_copy.save()
+            try:
+                img_copy = img.copy()
+                img_copy.filepath_raw = os.path.abspath(path)
+                img_copy.file_format = "PNG"
+                img_copy.save()
+            except Exception:
+                import shutil
+                srcp = bpy.path.abspath(img.filepath)
+                if not os.path.isfile(srcp):
+                    raise
+                shutil.copyfile(srcp, path)
             used_images.append({"name": img.name, "file": fn, "size": list(img.size)})
         entry["file"] = [u["file"] for u in used_images if u["name"] == img.name][0]
     tex_info.append(entry)
