@@ -5,12 +5,6 @@ work/
 *_bak0_unity3d
 __pycache__/
 tools/_*.py
-tools/bin/
-tools/dotnet-sdk/
-tools/dotnet-home/
-tools/ilspy/
-tools/nuget/
-tools/temp/
 src/**/bin/
 src/**/obj/
 blender/
@@ -21,3 +15,5 @@ dist/
 
 # 过程产物（中间几何、读数、热图；随时可由 tools/ 重跑）
 out/*
+
+AGENTS.md

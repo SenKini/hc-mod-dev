@@ -19,7 +19,6 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, '..', '..'))
 sys.path.insert(0, os.path.join(REPO, 'tools'))
-sys.path.insert(0, os.environ.get('MW_ROOT', r'C:/Users/SenKini/文件/pi_workspace/hc-mw'))
 from mw.preview import snapshot as ps  # noqa: E402
 from mw.preview import render as pr  # noqa: E402
 from mw.preview.render import compose, SAMPLE, SKIN  # noqa: E402
